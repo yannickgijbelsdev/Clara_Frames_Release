@@ -3,7 +3,9 @@ If one fails, the broadcast goes on and only that input restarts."""
 import sys
 import time
 
-from .browser import ScreencastBrowser
+from PIL import Image
+
+from .browser import ScreencastBrowser, plain_colours
 from .gst import Gst, has, quote, set_props
 from .runner import Runner, peaks
 
@@ -45,6 +47,7 @@ class Source(Runner):
         self._level_at = 0
         self._last_frame = 0
         self._browser = None
+        self._page = None
 
     # -- pipelines per kind
     def build(self):
@@ -92,17 +95,29 @@ class Source(Runner):
 
     def _overlay(self, fmt, url):
         width, height, num, den = fmt
+        # Every changed picture comes in here, with plain colours (see plain_colours).
+        page = ("appsrc name=page is-live=true do-timestamp=true format=time max-buffers=2 leaky-type=downstream "
+                f"caps=video/x-raw,format=RGBA,width={width},height={height},framerate=0/1 ! "
+                + video_tail(fmt, thumbs=False, alpha=True, steady=False))
         if sys.platform == "win32" and has("webview2src"):
-            # The browser gives colours that are already multiplied by their transparency.
             return (f"webview2src location={quote(url)} ! "
-                    f"video/x-raw(memory:D3D11Memory),width={width},height={height},framerate={num}/{den} ! "
-                    "d3d11convert src-alpha-mode=premultiplied dest-alpha-mode=straight ! "
-                    # With the same pixels in and out it would skip the transparency, so not BGRA here.
-                    "video/x-raw(memory:D3D11Memory),format=RGBA ! d3d11download ! "
-                    + video_tail(fmt, thumbs=False, alpha=True))
+                    f"video/x-raw(memory:D3D11Memory),format=BGRA,width={width},height={height},framerate={num}/{den} ! "
+                    "d3d11download ! video/x-raw,format=BGRA ! "
+                    "appsink name=raw sync=false async=false max-buffers=1 drop=true emit-signals=true " + page)
         self._browser = ScreencastBrowser(url, width, height)
-        return ("appsrc name=page is-live=true do-timestamp=true format=time max-buffers=2 leaky-type=downstream "
-                f"caps=video/x-raw,format=RGBA,width={width},height={height},framerate=0/1 ! " + video_tail(fmt, thumbs=False, alpha=True, steady=False))
+        return page
+
+    def _on_page(self, sink, appsrc):
+        """A picture of the browser in Windows. Most are the same as the one before: skip those."""
+        sample = sink.emit("pull-sample")
+        if sample:
+            buf = sample.get_buffer()
+            data = buf.extract_dup(0, buf.get_size())
+            if data != self._page:
+                self._page = data
+                picture = Image.frombuffer("RGBa", self.engine.fmt[:2], data, "raw", "BGRa", 0, 1)
+                appsrc.emit("push-buffer", Gst.Buffer.new_wrapped(plain_colours(picture)))
+        return Gst.FlowReturn.OK
 
     # -- pictures and sound to the mixer
     def _connect(self, pipeline):
@@ -110,6 +125,10 @@ class Source(Runner):
             sink = pipeline.get_by_name(name)
             if sink is not None and appsrc is not None:
                 sink.connect("new-sample", self._forward, appsrc, name == "video")
+        raw = pipeline.get_by_name("raw")
+        if raw is not None:
+            self._page = None
+            raw.connect("new-sample", self._on_page, pipeline.get_by_name("page"))
         thumb = pipeline.get_by_name("thumb")
         if thumb is not None:
             thumb.connect("new-sample", self._on_thumb)

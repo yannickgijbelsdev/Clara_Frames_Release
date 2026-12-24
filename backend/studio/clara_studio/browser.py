@@ -28,6 +28,16 @@ def find_browser() -> str:
     raise RuntimeError("Overlays need Google Chrome or Microsoft Edge on this computer")
 
 
+def plain_colours(picture: Image.Image) -> bytes:
+    """Browsers multiply colours by their transparency ("RGBa"), the mixer wants them plain ("RGBA").
+    GStreamer can do this on the graphics card, but in 1.28 that gives the colours back unchanged."""
+    out = Image.new("RGBA", picture.size)
+    box = picture.getbbox()  # an overlay is mostly empty: only work on the part that is not
+    if box:
+        out.paste(picture.crop(box).convert("RGBA"), box[:2])
+    return out.tobytes()
+
+
 class ScreencastBrowser:
     def __init__(self, url: str, width: int, height: int):
         self.url, self.width, self.height = url, width, height
@@ -87,11 +97,10 @@ class ScreencastBrowser:
             self._error = f"The overlay stopped: {e}"
 
     def _straight(self, png: bytes) -> bytes:
-        """The browser multiplies colours by their transparency ("RGBa"), the mixer wants them plain."""
         image = Image.open(io.BytesIO(png)).convert("RGBA")
         if image.size != (self.width, self.height):
             image = image.resize((self.width, self.height))
-        return Image.frombytes("RGBa", image.size, image.tobytes()).convert("RGBA").tobytes()
+        return plain_colours(Image.frombytes("RGBa", image.size, image.tobytes()))
 
     def check(self):
         if self._error:

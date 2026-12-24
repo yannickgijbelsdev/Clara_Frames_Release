@@ -37,9 +37,10 @@ def test_output(engine, kind, element):
 def test_every_sdi_mode_exists(engine):
     if not has("decklinkvideosink"):
         pytest.skip("no DeckLink support in this GStreamer")
-    modes = Gst.ElementFactory.make("decklinkvideosink").find_property("mode").enum_class
-    known = {v.value_nick for v in modes.__enum_values__.values()} if hasattr(modes, "__enum_values__") else {v.value_nick for v in modes}
-    assert set(SDI_MODES.values()) | {"1080i50"} <= known
+    sink = Gst.ElementFactory.make("decklinkvideosink")
+    for mode in {*SDI_MODES.values(), "1080i50"}:
+        Gst.util_set_object_arg(sink, "mode", mode)
+        assert sink.get_property("mode").value_nick == mode
 
 
 def test_1080i50_comes_from_50_pictures_per_second():
