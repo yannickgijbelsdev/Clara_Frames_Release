@@ -169,7 +169,7 @@ export default function NowPlayingEditor() {
           {tab === "Effects" && (
             <div className="space-y-4">
               <Pick label="When the song changes" value={s.transition} onChange={(v) => set({ transition: v })} testId="np-transition"
-                options={[["ripple", "Spread from the middle"], ["fade", "Fade"], ["zoom", "Zoom"], ["flip", "Turn around"], ["none", "Cut"]]} />
+                options={[["bounce", "Shrink and shoot out"], ["ripple", "Spread from the middle"], ["fade", "Fade"], ["zoom", "Zoom"], ["flip", "Turn around"], ["none", "Cut"]]} />
               {s.transition !== "none" && range("transitionSec", "Duration", " s", 0.1)}
               {range("glow", "Glow", "", 0.01)}
               <Toggle label="Shadow behind the cover" checked={s.shadow} onChange={(v) => set({ shadow: v })} />

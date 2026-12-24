@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2';
+  var VERSION = '3';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -33,7 +33,7 @@
     // Movement
     pulse: 4, speed: 5.5, delay: 0.45, spin: 0,
     // Effects
-    glow: 0, shadow: false, snow: 0, transition: 'ripple', transitionSec: 1.2,
+    glow: 0, shadow: false, snow: 0, transition: 'bounce', transitionSec: 1.2,
     accentCover: true, accent: '#5fa8ff',
     // Background
     background: 'none', bgColor: '#0a3a6b', bgOpacity: 1, radius: 0,
@@ -72,6 +72,17 @@
   function pulseAt(t, i, s) { return (1 - Math.cos(((t - i * s.delay) / s.speed) * Math.PI * 2)) / 2; }
   // Size of ring i compared to the innermost ring.
   function ringRatio(i, spread) { return 1 + (RINGS[i][0] / RINGS[0][0] - 1) * spread; }
+
+  // The size of the ball while the cover changes, from 0 to 1 in time: it swells a little, shrinks to
+  // nothing, and shoots out again past its own size. The covers change places at BOUNCE_TURN.
+  var BOUNCE_TURN = 0.34;
+  function bounce(p) {
+    if (p <= 0 || p >= 1) return 1;
+    var q;
+    if (p < BOUNCE_TURN) { q = p / BOUNCE_TURN; return Math.max(0, 1 + 1.7 * q * q - 2.7 * q * q * q); }
+    q = (p - BOUNCE_TURN) / (1 - BOUNCE_TURN);
+    return 1 - Math.pow(2, -8 * q) * Math.cos(q * Math.PI * 3) * (1 - q);
+  }
 
   function ease(p) { return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2; }
   function imageUrl(u) {
@@ -374,6 +385,7 @@
       var p = clamp((t - changedAt) / s.transitionSec, 0, 1); if (s.transition === 'none') p = 1;
       if (p >= 1) old = null;
       var changing = p < 1, e = ease(p);
+      var ball = changing && s.transition === 'bounce' ? Math.max(0.001, bounce(p)) : 1;
 
       origin(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
       ctx.clearRect(V.x * k, V.y * k, canvas.width, canvas.height);
@@ -396,21 +408,22 @@
         var cx = W * s.coverX / 100, cy = H * s.coverY / 100, breath = pulseAt(t, 0, s);
         if (s.glow > 0) {
           origin(k, 0, 0, k, cx * k, cy * k);
-          var g = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 2);
+          var g = ctx.createRadialGradient(0, 0, R * 0.6 * ball, 0, 0, R * 2 * ball);
           g.addColorStop(0, accent()); g.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.globalAlpha = s.glow * (0.55 + 0.45 * breath); ctx.fillStyle = g;
-          ctx.beginPath(); ctx.arc(0, 0, R * 2, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(0, 0, R * 2 * ball, 0, Math.PI * 2); ctx.fill();
           ctx.globalAlpha = 1;
         }
         // Thin lines of the rings, from the outside in, like on grk.fm.
         if (s.ringLine > 0 && s.fill !== 'lines') {
-          for (i = s.ringCount - 1; i >= 1; i--) strokeRing(i, t, R, k);
+          for (i = s.ringCount - 1; i >= 1; i--) strokeRing(i, t, R, k, s.fill === 'bands' ? ball : 1);
         }
         if (s.shadow) {
-          ctx.save(); onRing(0, t, R, k); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = R * 0.22 * k; ctx.shadowOffsetY = R * 0.07 * k;
+          ctx.save(); onRing(0, t, R, k); ctx.scale(ball, ball); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = R * 0.22 * k; ctx.shadowOffsetY = R * 0.07 * k;
           ctx.fillStyle = '#000'; ctx.globalAlpha = 0.9; if (s.fill !== 'lines') ctx.fill(paths[0]); ctx.restore();
         }
         if (!changing) drawArt(cover, t, R, k, 1, 1, 1);
+        else if (s.transition === 'bounce') drawArt(p < BOUNCE_TURN ? old : cover, t, R, k, 1, ball, 1);
         else if (s.transition === 'flip') drawArt(p < 0.5 ? old : cover, t, R, k, 1, 1, Math.max(0.001, Math.abs(Math.cos(e * Math.PI))));
         else if (s.transition === 'zoom') { drawArt(old, t, R, k, 1 - e, 1 + 0.25 * e, 1); drawArt(cover, t, R, k, e, 0.8 + 0.2 * e, 1); }
         else if (s.transition === 'ripple') {
@@ -426,8 +439,8 @@
           ctx.stroke(paths[0]); ctx.restore();
         } else { drawArt(old, t, R, k, 1, 1, 1); drawArt(cover, t, R, k, e, 1, 1); }
         if (s.ringLine > 0 && s.fill !== 'lines') {
-          if (s.fill === 'bands') for (i = s.ringCount - 1; i >= 1; i--) strokeRing(i, t, R, k);
-          if (s.shape !== 'vinyl') strokeRing(0, t, R, k);
+          if (s.fill === 'bands') for (i = s.ringCount - 1; i >= 1; i--) strokeRing(i, t, R, k, ball);
+          if (s.shape !== 'vinyl') strokeRing(0, t, R, k, ball);
         }
         ctx.globalAlpha = 1;
       }
@@ -442,8 +455,9 @@
       }
     }
 
-    function strokeRing(i, t, R, k) {
-      var f = onRing(i, t, R, k);
+    function strokeRing(i, t, R, k, zoom) {
+      var f = onRing(i, t, R, k) * zoom;
+      ctx.scale(zoom, zoom);
       ctx.globalAlpha = s.ringLine * (0.5 + 0.5 * pulseAt(t, i, s));
       ctx.strokeStyle = s.ringColorCover ? accent() : s.ringColor; ctx.lineWidth = s.ringWidth / f;
       ctx.stroke(paths[i]);
@@ -485,5 +499,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -38,3 +38,12 @@ test("a song comes from the source and fields of the design", () => {
   expect(engine.songOf({ source_id: "a" }, values)).toEqual({ title: "T", artist: "A", artwork: "C" });
   expect(engine.songOf({ source_id: "b", fields: { title: "track" } }, values).title).toBe("X");
 });
+
+test("the ball shrinks to nothing and shoots out past its size when the cover changes", () => {
+  const at = Array.from({ length: 201 }, (_, i) => engine.bounce(i / 200));
+  expect([at[0], at[200]]).toEqual([1, 1]);
+  expect(Math.min(...at)).toBeLessThan(0.02);
+  expect(Math.max(...at.slice(100))).toBeGreaterThan(1.08);
+  at.slice(1).forEach((v, i) => expect(Math.abs(v - at[i])).toBeLessThan(0.12)); // no jump, also not at the end
+  expect(engine.settings({}).transition).toBe("bounce");
+});
