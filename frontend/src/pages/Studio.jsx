@@ -214,30 +214,63 @@ function EditInput({ input, onClose, send, live }) {
   );
 }
 
+/** Where the automatic cuts work: in the Studio itself, or in vMix. */
+function autoCutTarget(state, place) {
+  if (place === "vmix") {
+    const { inputs } = state.vmix;
+    return { rules: state.vmix, command: "set_vmix", title: "Cut automatically in vMix",
+      sounds: inputs.filter((i) => i.sound), cameras: inputs.filter((i) => i.picture) };
+  }
+  return { rules: state.auto_cut, command: "set_auto_cut", title: "Cut automatically to who is speaking",
+    sounds: state.inputs, cameras: state.inputs.filter((i) => i.kind !== "audio") };
+}
+
 /** Cuts to the camera of whoever is speaking. */
-function AutoCut({ state, send, onEdit }) {
-  const auto = state.auto_cut;
-  const names = Object.fromEntries(state.inputs.map((i) => [i.id, i.name]));
+function AutoCut({ state, place, send, onEdit }) {
+  const { rules: auto, command, title, sounds } = autoCutTarget(state, place);
+  const names = Object.fromEntries(sounds.map((i) => [i.id, i.name]));
+  const lost = place === "vmix" && !auto.connected;
   const ready = Object.keys(auto.links).length > 0;
-  const status = !ready ? "Choose which camera belongs to which microphone."
-    : !auto.on ? "Off. You choose the pictures yourself."
-      : auto.speaking.length ? `Speaking: ${auto.speaking.map((id) => names[id]).join(", ")}` : "On. Nobody is speaking.";
+  const status = lost ? `vMix does not answer${auto.host === "127.0.0.1" ? " on this computer" : ` on ${auto.host}`}.`
+    : !ready ? "Choose which camera belongs to which microphone."
+      : !auto.on ? "Off. You choose the pictures yourself."
+        : state.paused_until ? "Paused, because somebody cut by hand."
+          : auto.speaking.length ? `Speaking: ${auto.speaking.map((id) => names[id]).join(", ")}` : "On. Nobody is speaking.";
   return (
-    <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3" data-testid="studio-auto-cut">
+    <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3" data-testid={`${place}-auto-cut`}>
       <div className="mr-auto min-w-0">
-        <div className="text-[13px] font-semibold text-zinc-900">Cut automatically to who is speaking</div>
+        <div className="text-[13px] font-semibold text-zinc-900">{title}</div>
         <div className="text-[12px] text-zinc-500">{status}</div>
       </div>
-      <SecondaryButton onClick={onEdit} data-testid="studio-auto-edit">{ready ? "Change" : "Set up"}</SecondaryButton>
-      {ready && <Switch checked={auto.on} aria-label="Cut automatically" data-testid="studio-auto-on"
-        onCheckedChange={(on) => run(send("set_auto_cut", { on }))} />}
+      {!lost && <SecondaryButton onClick={onEdit} data-testid={`${place}-auto-edit`}>{ready ? "Change" : "Set up"}</SecondaryButton>}
+      {ready && <Switch checked={auto.on} aria-label={title} data-testid={`${place}-auto-on`}
+        onCheckedChange={(on) => run(send(command, { on }))} />}
     </div>
   );
 }
 
-function AutoCutDialog({ state, send, onClose }) {
-  const [auto, setAuto] = useState(state.auto_cut);
-  const cameras = state.inputs.filter((i) => i.kind !== "audio");
+/** After a cut by hand everything automatic waits. */
+function Pause({ until, send }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.ceil(until - Date.now() / 1000));
+  return (
+    <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3" data-testid="studio-pause">
+      <div className="mr-auto min-w-0">
+        <div className="text-[13px] font-semibold text-zinc-900">Somebody cut by hand</div>
+        <div className="text-[12px] text-zinc-500">Automatic cuts and overlays go on in <span className="tabular-nums">{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</span>, if nobody cuts again.</div>
+      </div>
+      <SecondaryButton onClick={() => run(send("end_pause"))} data-testid="studio-end-pause">Go on now</SecondaryButton>
+    </div>
+  );
+}
+
+function AutoCutDialog({ state, place, send, onClose }) {
+  const { rules, command, sounds, cameras } = autoCutTarget(state, place);
+  const [auto, setAuto] = useState(rules);
   const change = (changes) => setAuto((a) => ({ ...a, ...changes }));
   const link = (sound, camera) => {
     const { [sound]: _, ...rest } = auto.links;
@@ -246,21 +279,21 @@ function AutoCutDialog({ state, send, onClose }) {
   const save = (e) => {
     e.preventDefault();
     const { links, wide, min_shot, threshold, fade } = auto;
-    run(send("set_auto_cut", { links, wide, min_shot, threshold, fade }).then(onClose));
+    run(send(command, { links, wide, min_shot, threshold, fade }).then(onClose));
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Automatic cuts</DialogTitle>
-          <DialogDescription>The Studio shows the camera of whoever is speaking. When you cut yourself, it stops until you turn it on again.</DialogDescription>
+          <DialogTitle>{place === "vmix" ? "Automatic cuts in vMix" : "Automatic cuts"}</DialogTitle>
+          <DialogDescription>Shows the camera of whoever is speaking. When somebody cuts by hand, it waits until nobody has done that for a while.</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-5">
-          {state.inputs.length === 0 ? <p className="text-[13px] text-zinc-500">Add your cameras and microphones first.</p> : (
+          {sounds.length === 0 ? <p className="text-[13px] text-zinc-500">Add your cameras and microphones first.</p> : (
             <div>
               <div className="mb-1.5 text-[12px] font-medium text-zinc-500">When you hear this, show that camera</div>
               <div className="clara-well divide-y divide-black/[0.05]">
-                {state.inputs.map((i) => (
+                {sounds.map((i) => (
                   <div key={i.id} className="flex items-center gap-3 py-2 pl-3.5 pr-2">
                     <Meter name={i.id} className="h-8 w-3 shrink-0" />
                     <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{i.name}</span>
@@ -276,8 +309,8 @@ function AutoCutDialog({ state, send, onClose }) {
               </div>
             </div>
           )}
-          {state.inputs.some((i) => auto.links[i.id] && i.follow) && (
-            <p className="text-[12px] text-amber-700">Set these under Sound to “Always on”, or viewers miss the first words before a cut: {state.inputs.filter((i) => auto.links[i.id] && i.follow).map((i) => i.name).join(", ")}.</p>
+          {sounds.some((i) => auto.links[i.id] && i.follow) && (
+            <p className="text-[12px] text-amber-700">Set these under Sound to “Always on”, or viewers miss the first words before a cut: {sounds.filter((i) => auto.links[i.id] && i.follow).map((i) => i.name).join(", ")}.</p>
           )}
           <div className="space-y-1.5"><Label>Wide shot</Label>
             <Select value={auto.wide || "none"} onValueChange={(id) => change({ wide: id === "none" ? "" : id })}>
@@ -325,6 +358,7 @@ function TalkHold({ state, send, onEdit }) {
 
 function TalkDialog({ state, send, onClose }) {
   const [talk, setTalk] = useState(state.talk);
+  const sounds = [...state.inputs, ...(state.vmix?.inputs || []).filter((i) => i.sound).map((i) => ({ ...i, name: `${i.name} (vMix)` }))];
   const change = (changes) => setTalk((t) => ({ ...t, ...changes }));
   const save = (e) => {
     e.preventDefault();
@@ -342,7 +376,7 @@ function TalkDialog({ state, send, onClose }) {
           <div>
             <div className="mb-1.5 text-[12px] font-medium text-zinc-500">These are microphones</div>
             <div className="clara-well divide-y divide-black/[0.05]">
-              {state.inputs.map((i) => (
+              {sounds.map((i) => (
                 <label key={i.id} className="flex items-center gap-3 py-2 pl-3.5 pr-3">
                   <Meter name={i.id} className="h-8 w-3 shrink-0" />
                   <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{i.name}</span>
@@ -365,7 +399,7 @@ function TalkDialog({ state, send, onClose }) {
           <div>
             <div className="flex justify-between text-sm"><Label>Wait after a cut by hand</Label><span className="tabular-nums text-zinc-500">{talk.after_cut ? `${talk.after_cut / 60} minutes` : "Off"}</span></div>
             <Slider className="mt-3" min={0} max={30} step={1} value={[talk.after_cut / 60]} aria-label="Minutes after a cut by hand" onValueChange={([v]) => change({ after_cut: v * 60 })} />
-            <p className="mt-2 text-[12px] text-zinc-500">Every new cut starts this time again.</p>
+            <p className="mt-2 text-[12px] text-zinc-500">For automatic overlays and automatic cuts, in the Studio and in vMix. Every new cut starts this time again.</p>
           </div>
           <div className="flex justify-end"><PrimaryButton type="submit" data-testid="talk-save">Save</PrimaryButton></div>
         </form>
@@ -617,11 +651,13 @@ function SettingsDialog({ state, onClose, send }) {
   const [bitrate, setBitrate] = useState(String(state.bitrate));
   const [folder, setFolder] = useState(state.record_dir);
   const [fade, setFade] = useState(String(state.transition_ms));
+  const [vmix, setVmix] = useState(state.vmix?.host || "");
   const busy = state.outputs.some((o) => o.state !== "stopped");
   const save = async (e) => {
     e.preventDefault();
     await run((async () => {
       await send("set_transition", { ms: Number(fade) || 500 });
+      if (state.vmix && vmix.trim() !== state.vmix.host) await send("set_vmix", { host: vmix });
       if (!busy) await send("set_format", { format, bitrate: Number(bitrate) || state.bitrate, record_dir: folder });
       onClose();
     })());
@@ -645,6 +681,11 @@ function SettingsDialog({ state, onClose, send }) {
             <Input id="set-fade" type="number" min="100" max="5000" step="100" value={fade} onChange={(e) => setFade(e.target.value)} /></div>
           <div className="space-y-1.5"><Label htmlFor="set-dir">Folder for recordings</Label>
             <Input id="set-dir" disabled={busy} value={folder} onChange={(e) => setFolder(e.target.value)} /></div>
+          {state.vmix && (
+            <div className="space-y-1.5"><Label htmlFor="set-vmix">Computer with vMix</Label>
+              <Input id="set-vmix" value={vmix} onChange={(e) => setVmix(e.target.value)} placeholder="127.0.0.1" />
+              <p className="text-[12px] text-zinc-500">127.0.0.1 is this computer. {state.vmix.connected ? "vMix is connected." : "vMix is not connected."}</p></div>
+          )}
           <div className="flex justify-end"><PrimaryButton type="submit">Save</PrimaryButton></div>
         </form>
       </DialogContent>
@@ -760,8 +801,16 @@ export default function Studio({ operator = false }) {
             <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"} />
           </div>
 
-          {state.auto_cut && state.inputs.length > 0 && <AutoCut state={state} send={send} onEdit={() => setDialog({ type: "auto" })} />}
-          {state.talk && state.inputs.length > 0 && <TalkHold state={state} send={send} onEdit={() => setDialog({ type: "talk" })} />}
+          {(state.paused_until || state.auto_cut) && (
+            <div className="space-y-3">
+              {state.paused_until && <Pause until={state.paused_until} send={send} />}
+              {state.auto_cut && state.inputs.length > 0 && <AutoCut state={state} place="studio" send={send} onEdit={() => setDialog({ type: "auto", id: "studio" })} />}
+              {state.vmix && (state.vmix.connected || Object.keys(state.vmix.links).length > 0 || state.vmix.host !== "127.0.0.1") && (
+                <AutoCut state={state} place="vmix" send={send} onEdit={() => setDialog({ type: "auto", id: "vmix" })} />
+              )}
+              {state.talk && (state.inputs.length > 0 || state.vmix?.connected) && <TalkHold state={state} send={send} onEdit={() => setDialog({ type: "talk" })} />}
+            </div>
+          )}
 
           <Section title={operator ? "Sources" : "Inputs"} count={state.inputs.length}
             hint={operator ? "Click a picture or press its number for preview. Space cuts, F fades." : "Click a picture to put it in preview."}>
@@ -814,7 +863,7 @@ export default function Studio({ operator = false }) {
           {dialog?.type === "edit" && byId[dialog.id] && <EditInput input={byId[dialog.id]} live={onAir && state.live === dialog.id} onClose={close} send={send} />}
           {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
-          {dialog?.type === "auto" && <AutoCutDialog state={state} onClose={close} send={send} />}
+          {dialog?.type === "auto" && <AutoCutDialog state={state} place={dialog.id} onClose={close} send={send} />}
           {dialog?.type === "talk" && <TalkDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}
         </>

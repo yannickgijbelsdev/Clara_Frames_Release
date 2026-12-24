@@ -78,10 +78,14 @@ def test_automatic_cuts_in_the_studio(engine):  # noqa: F811
     assert engine.state()["auto_cut"]["speaking"] == [a]
 
     engine.take(b)  # somebody takes over
-    assert not engine.state()["auto_cut"]["on"]
+    assert engine.state()["auto_cut"]["on"] and engine.hands_on
     assert not wait_for(lambda: engine.live != b, 2)
-    engine.set_auto_cut(on=True)
+    engine.set_talk(after_cut=3)  # and nobody cuts for that long
+    assert wait_for(lambda: engine.live == a, 4) and not engine.hands_on
+
+    engine.fade_to_black()
+    engine.end_pause()
+    assert not wait_for(lambda: engine.live, 2)  # black stays black
+    engine.take(b)
     engine.remove_input(a)
     assert engine.state()["auto_cut"]["links"] == {b: b}
-    engine.fade_to_black()
-    assert not wait_for(lambda: engine.live, 2)

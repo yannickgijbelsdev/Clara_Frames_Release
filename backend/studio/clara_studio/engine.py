@@ -16,6 +16,7 @@ from .gst import Gst
 from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
 from .runner import CLOCK, Runner, peaks
 from .sources import AUDIO_CAPS, Source
+from .vmix import HOST, Vmix
 
 log = logging.getLogger("studio")
 
@@ -143,8 +144,11 @@ class Engine:
         self._heard_at = float("-inf")
         self.vmix_levels = {}       # vMix input -> dB, for the inputs that can be heard there
         self._manual_at = float("-inf")     # the last cut by hand
+        self._manual_time = 0               # the same as the clock on the wall
+        self._black = False         # somebody chose black, so the automatic cuts leave it
         self.picture = None         # the newest JPEG of the broadcast itself
         self.reporter = Reporter(self)
+        self.vmix = Vmix(self)
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -161,6 +165,7 @@ class Engine:
         threading.Thread(target=self._mix_loop, name="fades", daemon=True).start()
         threading.Thread(target=self._auto_cut_loop, name="auto cut", daemon=True).start()
         self.reporter.start()
+        self.vmix.start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
@@ -205,6 +210,7 @@ class Engine:
         with self.lock:
             self._mixing.set()
             self.reporter.stop()
+            self.vmix.stop()
             self._stop_all(list(self.outputs.values()))
             self.outputs_running = ()
             if self.encoder:
@@ -323,10 +329,9 @@ class Engine:
         self.on_change()
 
     def take(self, id=None, fade=False):
-        """Put an input live: at once, or with a fade. Whoever does this takes over from the automatic cuts."""
+        """Put an input live: at once, or with a fade. Whoever does this takes over: the automatic cuts pause."""
         with self.lock:
             self._cut(id, fade)
-            self.auto_cut = False
             self.manual_cut()
 
     def _cut(self, id, fade, keep_preview=False):
@@ -336,7 +341,7 @@ class Engine:
                 raise Problem("Choose an input for the preview first")
             if self._spec("inputs", target)["kind"] == "audio":
                 raise Problem("This input has no picture")
-            old, self.live = self.live, target
+            old, self.live, self._black = self.live, target, False
             self._cut_at = time.monotonic()
             if old != target:
                 if not keep_preview or self.preview in (None, target):
@@ -352,8 +357,8 @@ class Engine:
 
     def fade_to_black(self):
         with self.lock:
-            self.auto_cut = False
             self.manual_cut()
+            self._black = True
             self.preview, self.live = self.live or self.preview, None
             self._fade = self.conf["transition_ms"] / 1000
             self.on_change()
@@ -364,40 +369,61 @@ class Engine:
             self._save()
 
     # -- automatic cuts: the camera follows who is speaking
-    def set_auto_cut(self, on=None, links=None, wide=None, min_shot=None, threshold=None, fade=None, **_):
+    def set_auto_cut(self, on=None, **changes):
         with self.lock:
-            auto = dict(self.conf["auto_cut"])
             sounds = {s["id"] for s in self.conf["inputs"]}
             cameras = {s["id"] for s in self.conf["inputs"] if s["kind"] != "audio"}
-            if links is not None:
-                auto["links"] = {s: c for s, c in dict(links).items() if s in sounds and c in cameras}
-            if wide is not None:
-                auto["wide"] = wide if wide in cameras else ""
-            if min_shot is not None:
-                auto["min_shot"] = clamp(min_shot, 1, 60)
-            if threshold is not None:
-                auto["threshold"] = clamp(threshold, -60, -10)
-            if fade is not None:
-                auto["fade"] = bool(fade)
+            auto = auto_cut_rules(self.conf["auto_cut"], sounds, cameras, **changes)
             on = self.auto_cut if on is None else bool(on)
             if on and not auto["links"]:
                 raise Problem("Choose a camera for at least one microphone first")
             if on and not self.auto_cut:
-                self.director = Director()
+                self.director, self._black = Director(), False
+                self.end_pause()
             self.conf["auto_cut"], self.auto_cut = auto, on
             self._save()
+
+    def set_vmix(self, on=None, host=None, **changes):
+        """The automatic cuts in vMix, and on which computer vMix runs."""
+        with self.lock:
+            conf, vmix = dict(self.conf["vmix"]), self.vmix
+            if host is not None:
+                conf["host"] = text(host, 253) or "127.0.0.1"
+                if not HOST.fullmatch(conf["host"]):
+                    raise Problem("This is not the address of a computer")
+            if changes:
+                inputs = vmix.seen["inputs"] if vmix.seen else None
+                if inputs is None:
+                    raise Problem("vMix is not connected")
+                conf = auto_cut_rules(conf, {i["id"] for i in inputs if i["sound"]}, {i["id"] for i in inputs if i["picture"]}, **changes)
+            on = vmix.auto if on is None else bool(on)
+            if on and not conf["links"]:
+                raise Problem("Choose a camera for at least one microphone first")
+            if on and not vmix.auto:
+                vmix.director = Director()
+                self.end_pause()
+            moved = conf["host"] != self.conf["vmix"]["host"]
+            self.conf["vmix"], vmix.auto = conf, on
+            self._save()
+        if moved:
+            vmix.reconnect()
 
     # -- overlays wait while somebody speaks
     def talk_mics(self) -> list:
         """The inputs that count as a microphone. Not chosen yet: those of the automatic cuts, or every sound input."""
         chosen = self.conf["talk"]["mics"]
         if chosen is None:
-            chosen = list(self.conf["auto_cut"]["links"]) or [s["id"] for s in list(self.conf["inputs"]) if s["kind"] == "audio"]
+            chosen = [*self.conf["auto_cut"]["links"], *self.conf["vmix"]["links"]] or [s["id"] for s in list(self.conf["inputs"]) if s["kind"] == "audio"]
         return chosen
 
     def manual_cut(self):
-        """Somebody cut by hand, here or in another mixer. Overlays leave the picture alone for a while."""
-        self._manual_at = time.monotonic()
+        """Somebody cut by hand, here or in vMix. Automatic cuts and overlays leave the picture alone for a while."""
+        self._manual_at, self._manual_time = time.monotonic(), int(time.time())
+        self.on_change()
+
+    def end_pause(self):
+        self._manual_at = float("-inf")
+        self.on_change()
 
     @property
     def hands_on(self) -> bool:
@@ -409,7 +435,7 @@ class Engine:
             if on is not None:
                 talk["on"] = bool(on)
             if mics is not None:
-                known = {s["id"] for s in self.conf["inputs"]} | set(self.vmix_levels) | set(self.talk_mics())
+                known = {s["id"] for s in self.conf["inputs"]} | {i["id"] for i in self.vmix.state()["inputs"] if i["sound"]} | set(self.vmix_levels) | set(self.talk_mics())
                 talk["mics"] = [m for m in dict.fromkeys(mics) if m in known]
             if threshold is not None:
                 talk["threshold"] = clamp(threshold, -60, -10)
@@ -441,7 +467,7 @@ class Engine:
 
     def _auto_cut_step(self, now):
         auto = self.conf["auto_cut"]
-        if not self.auto_cut:
+        if not self.auto_cut or self._black:
             return
         sources = dict(self.sources)
         works = {i for i, s in sources.items() if s.state == "running" and (s.picture or s.kind == "audio")}
@@ -449,9 +475,9 @@ class Engine:
         links = {s: c for s, c in auto["links"].items() if c in works}
         wide = auto["wide"] if auto["wide"] in works else ""
         target = self.director.look(now, levels, links, wide, self.live, auto["threshold"])
-        if target and target != self.live and (now - self._cut_at >= auto["min_shot"] or self.live not in works):
+        if target and target != self.live and not self.hands_on and (now - self._cut_at >= auto["min_shot"] or self.live not in works):
             with self.lock:
-                if self.auto_cut:  # nobody took over in the meantime
+                if self.auto_cut and not self._black and not self.hands_on:  # nobody took over in the meantime
                     self._cut(target, auto["fade"], keep_preview=True)
 
     def _mix_loop(self):
@@ -695,6 +721,8 @@ class Engine:
             "outputs": [view_output(s) for s in list(conf["outputs"])],
             "encoder": {"name": self.encoder.used, "state": self.encoder.state, "error": self.encoder.error} if self.encoder else None,
             "clara": [{"id": c["id"], "name": c["name"]} for c in conf["clara"]],
+            "vmix": self.vmix.state(),
+            "paused_until": self._manual_time + conf["talk"]["after_cut"] if self.hands_on else None,
             "frames": conf["frames"] and conf["frames"]["account"],
             "devices": self.device_list, "can": self.capabilities,
         }
@@ -702,7 +730,24 @@ class Engine:
     def levels(self) -> dict:
         out = {i: s.level for i, s in list(self.sources.items()) if s.level}
         out["program"] = self.program.level if self.program else []
+        out.update({i: [db] for i, db in self.vmix_levels.items()})
         return out
+
+
+def auto_cut_rules(rules: dict, sounds: set, cameras: set, links=None, wide=None, min_shot=None, threshold=None, fade=None, **_) -> dict:
+    """The rules of the automatic cuts with these changes, for inputs that exist."""
+    rules = dict(rules)
+    if links is not None:
+        rules["links"] = {s: c for s, c in dict(links).items() if s in sounds and c in cameras}
+    if wide is not None:
+        rules["wide"] = wide if wide in cameras else ""
+    if min_shot is not None:
+        rules["min_shot"] = clamp(min_shot, 1, 60)
+    if threshold is not None:
+        rules["threshold"] = clamp(threshold, -60, -10)
+    if fade is not None:
+        rules["fade"] = bool(fade)
+    return rules
 
 
 def keep_awake(on: bool):
