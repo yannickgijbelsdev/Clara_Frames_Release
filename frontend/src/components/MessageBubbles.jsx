@@ -18,7 +18,7 @@ export function MessageBubblesElement({ el }) {
   const real = !!data?.items?.length;
   const items = real ? data.items : SAMPLES.map((m) => (formId && !nameField ? { ...m, name: "" } : m));
   const shown = JSON.stringify(items);
-  const look = JSON.stringify([el.props, el.style, el.w, el.h]);
+  const look = JSON.stringify([el.props, el.style, el.y, el.w, el.h]);
 
   useEffect(() => {
     if (!engine) return undefined;

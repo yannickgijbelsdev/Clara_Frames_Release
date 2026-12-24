@@ -72,3 +72,10 @@ def test_in_an_overlay_and_in_a_flow(api, victim):
     s = victim.post("/api/scenes", json={"name": "s", "flows": [{"flow_id": f["id"]}]}).json()
     for path in (f"overlay/{p['public_token']}", f"scene/{s['public_token']}"):
         assert api.session().get(f"/api/public/{path}/messages/b2").json()["items"][0]["text"] == "hello"
+
+
+def test_a_long_message_stays_whole(api, victim):
+    text = "groetjes " * 500 + "einde"
+    _, sub, _, url = setup(victim, api, text=text)
+    victim.post(f"/api/submissions/{sub}/bubble", json={"on": True})
+    assert api.session().get(url).json()["items"][0]["text"] == text

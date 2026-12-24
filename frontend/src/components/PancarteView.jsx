@@ -28,7 +28,7 @@ export default function PancarteView({ pancarte, sourceValues, animate = false }
 
   return (
     <div ref={ref} className="overlay-surface" style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
-      <div style={{
+      <div data-stage="" style={{
         position: "absolute", left: (box.w - sw) / 2, top: (box.h - sh) / 2,
         width: pw, height: ph, transformOrigin: "top left", transform: `scale(${scale})`,
         overflow: "hidden", background: bg.color || "#0b1020",

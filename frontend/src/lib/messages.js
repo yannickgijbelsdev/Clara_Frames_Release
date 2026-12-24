@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/messages.js and in the overlay page in server.py.
-export const MESSAGES_VERSION = "2";
+export const MESSAGES_VERSION = "3";
 
 let engine = null;
 /** The code that draws the bubbles. The vMix page loads the same file. */

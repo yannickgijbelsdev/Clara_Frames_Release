@@ -2131,7 +2131,7 @@ OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
 <script src="/engine/now-playing.js?v=2"></script>
-<script src="/engine/messages.js?v=2"></script>
+<script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -2192,7 +2192,7 @@ function exitAnim(p){
 }
 </script>
 <body>
-<div id="stage"></div>
+<div id="stage" data-stage></div>
 <script>
 const SCENE = __SCENE__;
 const TOKEN = "__TOKEN__";
@@ -2286,7 +2286,7 @@ function baseStyle(el){
   d.style.justifyContent = align === 'center' ? 'center' : (align === 'right' ? 'flex-end' : 'flex-start');
   d.style.alignItems = st.verticalAlign === 'top' ? 'flex-start' : (st.verticalAlign === 'bottom' ? 'flex-end' : 'center');
   d.style.textAlign = align;
-  d.style.overflow = 'hidden';
+  d.style.overflow = el.type === 'messages' ? 'visible' : 'hidden';  // a bubble grows with its text
   return d;
 }
 
@@ -2494,7 +2494,7 @@ function renderPancarte(pan, w, h){
   var pw = pan.width||1920, ph = pan.height||1080;
   var scale = Math.min(w/pw, h/ph);
   var sw = pw*scale, sh = ph*scale;
-  var st = document.createElement('div');
+  var st = document.createElement('div'); st.setAttribute('data-stage', '');
   st.style.position='absolute'; st.style.left=((w-sw)/2)+'px'; st.style.top=((h-sh)/2)+'px';
   st.style.width=pw+'px'; st.style.height=ph+'px'; st.style.transformOrigin='top left'; st.style.transform='scale('+scale+')'; st.style.overflow='hidden';
   applyBackground(st, pan.background);
@@ -3448,7 +3448,6 @@ async def public_overlay_ticker_items(token: str, form_id: str, fields: Optional
 
 # ---- Message bubbles: approved messages as speech bubbles on screen ----
 BUBBLES_KEPT = 20      # only the last approved ones take part
-BUBBLE_TEXT_MAX = 600
 _PRIVATE_FIELD = re.compile(r"\b(tel|telefoon\w*|telephone\w*|phone\w*|gsm\w*|mobiel\w*|mobile\w*|e ?mail\w*|mail\w*|adres\w*|address\w*"
                             r"|straat\w*|street\w*|postcode\w*|geboorte\w*|birth\w*|rijksregister\w*|iban|rekening\w*)\b", re.I)
 _EMAIL_IN_TEXT = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
@@ -3464,8 +3463,7 @@ def _bubble_fields(form: Optional[dict]) -> list:
 def _for_screen(text: str) -> str:
     """People also type their number or address in the message itself."""
     text = _EMAIL_IN_TEXT.sub("\u2022\u2022\u2022", text)
-    text = _PHONE_IN_TEXT.sub(lambda m: "\u2022\u2022\u2022" if sum(c.isdigit() for c in m[0]) >= 9 else m[0], text)
-    return text if len(text) <= BUBBLE_TEXT_MAX else text[:BUBBLE_TEXT_MAX].rstrip() + "\u2026"
+    return _PHONE_IN_TEXT.sub(lambda m: "\u2022\u2022\u2022" if sum(c.isdigit() for c in m[0]) >= 9 else m[0], text)
 
 async def _bubble_items(form: Optional[dict], name_key: Any, text_key: Any) -> list:
     """The approved messages, oldest approval first: [{id, at, name, text}]."""

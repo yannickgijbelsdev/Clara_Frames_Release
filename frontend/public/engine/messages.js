@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '2';
+  var VERSION = '3';
   var PAD = 20, GAP = 22;  // room for the shadow, and between two bubbles
 
   function number(v, fallback, lo, hi) { v = parseFloat(v); return Math.min(hi, Math.max(lo, isFinite(v) ? v : fallback)); }
@@ -16,6 +16,7 @@
   function settings(el) {
     var p = (el && el.props) || {}, st = (el && el.style) || {};
     return {
+      y: number(el && el.y, 0, -1e5, 1e5),
       seconds: number(p.seconds, 12, 3, 120), max: Math.round(number(p.max, 1, 1, 4)), repeat: !p.once,
       side: oneOf(p.side, ['left', 'right', 'alternate']), shadow: p.shadow !== false,
       bubble: p.bubbleColor || '#ffffff', nameColor: p.nameColor || '#5f6da6',
@@ -54,7 +55,7 @@
     var s = settings(element), items = [], hold = false, offset = 0, begun = {}, shown = [], refused = {}, count = 0, timer = null, gone = false;
     if (root.ClaraNowPlaying) root.ClaraNowPlaying.loadFonts();
     var box = document.createElement('div');
-    box.style.cssText = 'position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:flex-end;box-sizing:border-box;padding:' + PAD + 'px;overflow:hidden;';
+    box.style.cssText = 'position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:flex-end;box-sizing:border-box;padding:' + PAD + 'px;';
     host.appendChild(box);
 
     function bubble(m, right) {
@@ -68,38 +69,41 @@
       if (m.name) {
         var name = document.createElement('div');
         name.textContent = m.name;
-        name.style.cssText = 'font-size:.62em;font-weight:700;margin-bottom:.25em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        name.style.cssText = 'font-size:.62em;font-weight:700;margin-bottom:.25em;';
         name.style.color = s.nameColor;
         body.appendChild(name);
       }
       text.textContent = m.text;
-      text.style.cssText = 'white-space:pre-line;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;';
+      text.style.cssText = 'white-space:pre-line;';
       body.appendChild(text);
       tail.style.cssText = 'position:absolute;bottom:0;width:0;height:0;border-style:solid;border-color:transparent;';
       tail.style.borderBottomColor = s.bubble;
       wrap.appendChild(tail); wrap.appendChild(body); box.appendChild(wrap);
-      fit(wrap, body, text, tail, right);
-      return wrap;
+      return { node: wrap, body: body, tail: tail, right: right };
     }
 
-    // A long message gets smaller letters, and if that is not enough it ends in an ellipsis.
-    function fit(wrap, body, text, tail, right) {
-      var room = (box.clientHeight - 2 * PAD) / s.max - GAP, size = s.size;
-      function set() {
-        body.style.fontSize = size + 'px'; body.style.padding = size * 0.5 + 'px ' + size * 0.7 + 'px'; body.style.borderRadius = size * 0.75 + 'px';
-        body.style[right ? 'borderBottomRightRadius' : 'borderBottomLeftRadius'] = 0;  // the tail continues this corner
-        var t = size * 0.42;
-        body.style.marginLeft = right ? 0 : t + 'px'; body.style.marginRight = right ? t + 'px' : 0;
-        tail.style.borderWidth = right ? '0 ' + 2 * t + 'px ' + 2 * t + 'px 0' : '0 0 ' + 2 * t + 'px ' + 2 * t + 'px';
-        tail.style.left = right ? 'auto' : 0; tail.style.right = right ? 0 : 'auto';
-      }
-      set();
+    function dress(b, size) {
+      var body = b.body, tail = b.tail, right = b.right, t = size * 0.42;
+      body.style.fontSize = size + 'px'; body.style.padding = size * 0.5 + 'px ' + size * 0.7 + 'px'; body.style.borderRadius = size * 0.75 + 'px';
+      body.style[right ? 'borderBottomRightRadius' : 'borderBottomLeftRadius'] = 0;  // the tail continues this corner
+      body.style.marginLeft = right ? 0 : t + 'px'; body.style.marginRight = right ? t + 'px' : 0;
+      tail.style.borderWidth = right ? '0 ' + 2 * t + 'px ' + 2 * t + 'px 0' : '0 0 ' + 2 * t + 'px ' + 2 * t + 'px';
+      tail.style.left = right ? 'auto' : 0; tail.style.right = right ? 0 : 'auto';
+    }
+
+    // Nothing of a message is ever left out. The bubble grows with its text, upwards out of the element if
+    // needed, and down again at the top of the picture. Only what is too long for the whole picture gets smaller letters.
+    function layout() {
+      if (!shown.length) return;
+      var stage = host.closest('[data-stage]'), size = s.size, first = shown[0].node, last = shown[shown.length - 1].node;
+      var room = (stage ? stage.clientHeight : box.clientHeight) - 2 * PAD;
+      function dressAll() { shown.forEach(function (b) { dress(b, size); }); }
+      dressAll();
       if (room <= 0) return;
-      while (wrap.offsetHeight > room && size > s.size * 0.5) { size = Math.max(s.size * 0.5, size - Math.max(1, s.size * 0.04)); set(); }
-      if (wrap.offsetHeight > room) {
-        var line = size * 1.25, extra = wrap.offsetHeight - text.offsetHeight;
-        text.style.webkitLineClamp = String(Math.max(1, Math.floor((room - extra) / line)));
-      }
+      while (last.offsetTop + last.offsetHeight - first.offsetTop > room && size > 6) { size = Math.max(6, size * 0.95); dressAll(); }
+      var top = (stage ? s.y : 0) + first.offsetTop;
+      box.style.transition = quiet ? 'none' : 'transform .42s cubic-bezier(.2,.8,.2,1)';
+      box.style.transform = top < PAD ? 'translateY(' + (PAD - top) + 'px)' : 'none';
     }
 
     function animate(node, frames, ms, easing, done) {
@@ -112,6 +116,7 @@
     function rearrange(change) {
       var before = shown.map(function (b) { return [b, b.node.offsetTop]; });
       change();
+      layout();
       before.forEach(function (x) {
         var by = x[1] - x[0].node.offsetTop;
         if (by && x[0].node.parentNode === box && shown.indexOf(x[0]) >= 0) animate(x[0].node, [{ transform: 'translateY(' + by + 'px)' }, { transform: 'none' }], 420, 'cubic-bezier(.2,.8,.2,1)');
@@ -122,9 +127,10 @@
       var right = s.side === 'right' || (s.side === 'alternate' && count % 2 === 1);
       count++;
       rearrange(function () {
-        var node = bubble(m, right);
-        shown.push({ id: turn.id, end: turn.end, node: node, sig: sig(m) });
-        animate(node, [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.04)', offset: 0.7 }, { opacity: 1, transform: 'none' }], 520, 'cubic-bezier(.2,.9,.3,1)');
+        var b = bubble(m, right);
+        b.id = turn.id; b.end = turn.end; b.sig = sig(m);
+        shown.push(b);
+        animate(b.node, [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1.04)', offset: 0.7 }, { opacity: 1, transform: 'none' }], 520, 'cubic-bezier(.2,.9,.3,1)');
       });
     }
 
@@ -161,6 +167,9 @@
     }
 
     timer = setInterval(tick, 250);
+    // A font that arrives later has another width.
+    var fonts = document.fonts && document.fonts.addEventListener ? document.fonts : null;
+    if (fonts) fonts.addEventListener('loadingdone', layout);
 
     return {
       // {items: [{id, at, name, text}] oldest first, now: clock of the server in ms, hold}
@@ -174,7 +183,7 @@
         count -= shown.length; shown = []; box.innerHTML = '';
         quiet = true; tick(); quiet = false;
       },
-      destroy: function () { gone = true; clearInterval(timer); if (box.parentNode) box.parentNode.removeChild(box); }
+      destroy: function () { gone = true; clearInterval(timer); if (fonts) fonts.removeEventListener('loadingdone', layout); if (box.parentNode) box.parentNode.removeChild(box); }
     };
   }
 

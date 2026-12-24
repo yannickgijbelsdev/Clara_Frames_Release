@@ -188,7 +188,7 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
 
   return (
     <div ref={wrapRef} className="overlay-surface relative w-full" style={{ aspectRatio: `${scene.width} / ${scene.height}` }}>
-      <div
+      <div data-stage=""
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerLeave={onPointerUp}
         onClick={(e) => { if (editable && e.target === e.currentTarget) { onSelect?.(null); onSelectFlow?.(null); } }}
         style={{

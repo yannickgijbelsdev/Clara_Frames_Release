@@ -128,7 +128,7 @@ export function elBoxStyle(el) {
     display: "flex",
     justifyContent: st.textAlign === "center" ? "center" : st.textAlign === "right" ? "flex-end" : "flex-start",
     alignItems: st.verticalAlign === "top" ? "flex-start" : st.verticalAlign === "bottom" ? "flex-end" : "center",
-    overflow: "hidden",
+    overflow: el.type === "messages" ? "visible" : "hidden", // a bubble grows with its text
     boxSizing: "border-box",
   };
 }
