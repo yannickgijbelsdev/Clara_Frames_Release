@@ -5,29 +5,41 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue } from "@/lib/fonts";
 
-/** The "messages" element on a canvas. The bubbles stay in view here, so they can be styled. */
+// In the editor the bubbles always keep taking turns, so there is something to see and style.
+const forPreview = (el) => ({ ...el, props: { ...el.props, once: false } });
+
+/** The "messages" element on a canvas, with examples until a message is approved. */
 export function MessageBubblesElement({ el }) {
   const engine = useMessagesEngine();
   const host = useRef(null);
   const view = useRef(null);
   const { formId, nameField, textField } = el.props || {};
   const data = useBubbles(formId, nameField, textField);
-  const items = data?.items?.length ? data.items : SAMPLES.map((m) => (formId && !nameField ? { ...m, name: "" } : m));
+  const real = !!data?.items?.length;
+  const items = real ? data.items : SAMPLES.map((m) => (formId && !nameField ? { ...m, name: "" } : m));
   const shown = JSON.stringify(items);
   const look = JSON.stringify([el.props, el.style, el.w, el.h]);
 
   useEffect(() => {
     if (!engine) return undefined;
-    view.current = engine.mount(host.current, el, { still: true });
+    view.current = engine.mount(host.current, forPreview(el));
     return () => { view.current.destroy(); view.current = null; };
     // Only for the first drawing; the effects below keep it up to date.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { view.current?.setElement(el); }, [look, engine]);
-  useEffect(() => { view.current?.update({ items: JSON.parse(shown) }); }, [shown, engine]);
+  useEffect(() => { view.current?.setElement(forPreview(el)); }, [look, engine]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { view.current?.update({ items: JSON.parse(shown), now: data?.now }); }, [shown, engine]);
 
-  return <div ref={host} style={{ width: "100%", height: "100%", pointerEvents: "none" }} />;
+  return (
+    <div style={{ position: "relative", width: "100%", height: "100%", pointerEvents: "none" }}>
+      <div ref={host} style={{ width: "100%", height: "100%" }} />
+      {(!formId || data) && !real && (
+        <span data-testid="bubbles-example" style={{ position: "absolute", top: 8, left: 8, padding: "4px 14px", borderRadius: 999, background: "rgba(15,23,42,.75)", color: "#fff", fontSize: 24, fontWeight: 600 }}>Example</span>
+      )}
+    </div>
+  );
 }
 
 const looksLike = (f, re) => re.test(`${f.key} ${f.label}`);
@@ -55,6 +67,7 @@ export function MessageBubblesFields({ sel, forms, customFonts, updateProps, upd
       <Pick label="Messages from form" value={p.formId || ""} onChange={(v) => updateProps({ formId: v, nameField: "", textField: "" })}
         options={forms.map((f) => [f.id, f.name])} testId="prop-bubbles-form" />
       <p className="text-[11px] text-zinc-400">Only messages you approve with <b>Bubble</b> on the Messages page appear.</p>
+      {data && !data.items.length && <p className="text-[11px] text-amber-600" data-testid="bubbles-none">No approved messages yet. The canvas shows examples, the broadcast shows nothing.</p>}
       {p.formId && data && !fields.length && <p className="text-[11px] text-amber-600">This form has no field that can be shown.</p>}
       {fields.length > 0 && (
         <>
@@ -67,8 +80,8 @@ export function MessageBubblesFields({ sel, forms, customFonts, updateProps, upd
       <Range label="Bubbles at the same time" value={p.max ?? 1} min={1} max={4} onChange={(v) => updateProps({ max: v })} testId="prop-bubbles-max" />
       {inScene ? (
         <>
-          <Toggle label="Keep repeating" checked={!!p.repeat} onChange={(v) => updateProps({ repeat: v })} testId="prop-bubbles-repeat" />
-          <p className="text-[11px] text-zinc-400">{p.repeat ? "Approved messages keep taking turns. A repeat waits while somebody is speaking." : "Each message appears once, right after you approve it."}</p>
+          <Toggle label="Keep repeating" checked={!p.once} onChange={(v) => updateProps({ once: !v })} testId="prop-bubbles-repeat" />
+          <p className="text-[11px] text-zinc-400">{!p.once ? "Approved messages keep taking turns. A repeat waits while somebody is speaking." : "Each message appears once, right after you approve it."}</p>
         </>
       ) : <p className="text-[11px] text-zinc-400">Approved messages take turns while this overlay is on screen.</p>}
       <Pick label="Side" value={p.side || "left"} onChange={(v) => updateProps({ side: v })} options={[["left", "Left"], ["right", "Right"], ["alternate", "Left and right in turn"]]} testId="prop-bubbles-side" />

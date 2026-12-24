@@ -20,7 +20,7 @@ export const templates = {
   now_playing: () => ({ id: uid(), type: "now_playing", x: 0, y: 0, w: 1920, h: 1080, rotation: 0, opacity: 1,
     props: { name: "now_playing", designId: "" }, style: {} }),
   messages: () => ({ id: uid(), type: "messages", x: 80, y: 560, w: 860, h: 440, rotation: 0, opacity: 1,
-    props: { name: "messages", formId: "", nameField: "", textField: "", seconds: 12, max: 1, repeat: false, side: "left", bubbleColor: "#ffffff", nameColor: "#5f6da6", shadow: true },
+    props: { name: "messages", formId: "", nameField: "", textField: "", seconds: 12, max: 1, once: false, side: "left", bubbleColor: "#ffffff", nameColor: "#5f6da6", shadow: true },
     style: { color: "#0f172a", fontSize: 44, fontWeight: 600, fontFamily: FONTS[0] } }),
   ticker: () => ({ id: uid(), type: "ticker", x: 0, y: 960, w: 1920, h: 120, rotation: 0, opacity: 1,
     props: { name: "ticker", formId: "", freeText: "", icon: "●", speed: 0.35 },

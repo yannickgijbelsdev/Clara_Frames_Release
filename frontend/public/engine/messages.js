@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '1';
+  var VERSION = '2';
   var PAD = 20, GAP = 22;  // room for the shadow, and between two bubbles
 
   function number(v, fallback, lo, hi) { v = parseFloat(v); return Math.min(hi, Math.max(lo, isFinite(v) ? v : fallback)); }
@@ -16,7 +16,7 @@
   function settings(el) {
     var p = (el && el.props) || {}, st = (el && el.style) || {};
     return {
-      seconds: number(p.seconds, 12, 3, 120), max: Math.round(number(p.max, 1, 1, 4)), repeat: !!p.repeat,
+      seconds: number(p.seconds, 12, 3, 120), max: Math.round(number(p.max, 1, 1, 4)), repeat: !p.once,
       side: oneOf(p.side, ['left', 'right', 'alternate']), shadow: p.shadow !== false,
       bubble: p.bubbleColor || '#ffffff', nameColor: p.nameColor || '#5f6da6',
       color: st.color || '#0f172a', size: number(st.fontSize, 44, 10, 400), weight: st.fontWeight || 600,
@@ -26,7 +26,7 @@
 
   /*
    * What should be on screen at `now`, oldest first: [{id, start, end}]. Every approved message gets a turn,
-   * from its approval or once there is room. With `repeat` they take turns again after that.
+   * from its approval or once there is room. Unless they are shown only `once`, they keep taking turns after that.
    * It only depends on the approvals and the clock, so every open page shows the same.
    * `begun` holds the start of messages that already had their turn, so taking one away moves no other.
    */
@@ -49,9 +49,8 @@
     return out;
   }
 
-  function mount(host, element, opts) {
-    opts = opts || {};
-    var still = !!opts.still;    // for the editor: the bubbles stay, so they can be styled
+  function mount(host, element) {
+    var quiet = false;  // redrawing after a change of style: no animation
     var s = settings(element), items = [], hold = false, offset = 0, begun = {}, shown = [], refused = {}, count = 0, timer = null, gone = false;
     if (root.ClaraNowPlaying) root.ClaraNowPlaying.loadFonts();
     var box = document.createElement('div');
@@ -104,7 +103,7 @@
     }
 
     function animate(node, frames, ms, easing, done) {
-      if (still || !node.animate) { if (done) done(); return; }
+      if (quiet || !node.animate) { if (done) done(); return; }
       var a = node.animate(frames, { duration: ms, easing: easing, fill: 'backwards' });
       if (done) { a.onfinish = done; a.oncancel = done; }
     }
@@ -161,21 +160,20 @@
       });
     }
 
-    function drawStill() {
-      box.innerHTML = ''; shown = []; count = 0;
-      items.slice(-s.max).forEach(function (m) { add({ id: m.id, end: Infinity }, m); });
-    }
-
-    if (!still) timer = setInterval(tick, 250);
+    timer = setInterval(tick, 250);
 
     return {
       // {items: [{id, at, name, text}] oldest first, now: clock of the server in ms, hold}
       update: function (d) {
         items = d.items || []; hold = !!d.hold;
         if (d.now) offset = d.now - Date.now();
-        if (still) drawStill(); else tick();
+        tick();
       },
-      setElement: function (next) { s = settings(next); if (still) drawStill(); },
+      setElement: function (next) {
+        s = settings(next);
+        count -= shown.length; shown = []; box.innerHTML = '';
+        quiet = true; tick(); quiet = false;
+      },
       destroy: function () { gone = true; clearInterval(timer); if (box.parentNode) box.parentNode.removeChild(box); }
     };
   }

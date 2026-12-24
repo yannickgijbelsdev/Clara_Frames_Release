@@ -2124,7 +2124,7 @@ OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
 <script src="/engine/now-playing.js?v=2"></script>
-<script src="/engine/messages.js?v=1"></script>
+<script src="/engine/messages.js?v=2"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -2425,7 +2425,7 @@ function buildMessages(el, host, takeTurns){
       .then(function(r){ if(!r.ok) throw r; return r.json(); })
       .then(function(d){
         if(!host.isConnected) return;
-        if(!view) view=ClaraMessages.mount(host, takeTurns ? Object.assign({}, el, {props:Object.assign({}, el.props, {repeat:true})}) : el);
+        if(!view) view=ClaraMessages.mount(host, takeTurns ? Object.assign({}, el, {props:Object.assign({}, el.props, {once:false})}) : el);
         view.update(takeTurns ? {items:d.items, now:d.now, hold:false} : d);
       })
       .catch(function(){})
@@ -3468,7 +3468,7 @@ async def form_bubbles(fid: str, name: str = "", text: str = "", user: dict = De
     form = await find_owned("forms", user["id"], fid)
     if not form:
         raise HTTPException(status_code=404, detail="Form not found")
-    return {"items": await _bubble_items(form, name, text),
+    return {"items": await _bubble_items(form, name, text), "now": _now_ms(),
             "fields": [{k: f.get(k) for k in ("key", "label", "type")} for f in _bubble_fields(form)]}
 
 async def _public_bubbles(scene: dict, element_id: str) -> JSONResponse:

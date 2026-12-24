@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/messages.js and in the overlay page in server.py.
-export const MESSAGES_VERSION = "1";
+export const MESSAGES_VERSION = "2";
 
 let engine = null;
 /** The code that draws the bubbles. The vMix page loads the same file. */
@@ -47,8 +47,8 @@ export function useBubbles(formId, nameField, textField) {
 
 // To see the design before there is an approved message.
 export const SAMPLES = [
-  { id: "s1", name: "Lena", text: "Groetjes aan iedereen in de studio!" },
-  { id: "s2", name: "Tom", text: "Wat een topmuziek vandaag, doe zo voort." },
-  { id: "s3", name: "Mira", text: "Wij luisteren met het hele gezin mee." },
-  { id: "s4", name: "Jef", text: "Mag het volume nog wat harder?" },
+  { id: "s1", at: 0, name: "Lena", text: "Groetjes aan iedereen in de studio!" },
+  { id: "s2", at: 0, name: "Tom", text: "Wat een topmuziek vandaag, doe zo voort." },
+  { id: "s3", at: 0, name: "Mira", text: "Wij luisteren met het hele gezin mee." },
+  { id: "s4", at: 0, name: "Jef", text: "Mag het volume nog wat harder?" },
 ];
