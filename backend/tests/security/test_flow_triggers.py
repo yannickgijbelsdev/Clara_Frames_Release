@@ -86,7 +86,7 @@ def test_live_steps_reach_the_overlay(victim, attacker):
     victim.post(f"/api/flows/{fid}/stop")
     assert control()["live"] is None and control()["paused"] is True
     assert attacker.post(f"/api/flows/{fid}/live", json={"action": "start"}).status_code == 404
-    assert attacker.get(f"/api/public/scene/{scene_with(attacker, fid)}/control").json() == {}
+    assert attacker.get(f"/api/public/scene/{scene_with(attacker, fid)}/control").json() == {"hold": False}
 
 
 def test_random_places_and_overlay_intro_only_use_own_overlays(victim, attacker):

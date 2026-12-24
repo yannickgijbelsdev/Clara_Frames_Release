@@ -4,6 +4,7 @@ import { ArrowRight, MoreHorizontal, Play, Radio, Shuffle, Square } from "lucide
 import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
+import AutoHold from "@/components/flow/AutoHold";
 import { EmptyState, Pill, RowButton } from "@/components/shell/Overview";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
@@ -113,6 +114,7 @@ export default function Flows() {
         <EmptyState title="No flows yet" hint="A flow puts overlays on screen by itself: on the clock, on a new song or after another flow." />
       ) : (
         <div className="space-y-3 clara-stagger">
+          <AutoHold workspaceId={current} />
           {flows.map((f) => {
             const scenesOf = placedIn(f), next = f.paused ? null : nextStartMs(f, now), then = describeAfter(f);
             const total = flowSeconds(f);

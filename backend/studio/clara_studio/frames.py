@@ -62,6 +62,7 @@ class Reporter:
         engine = self.engine
         names = {s["id"]: s["name"] for s in list(engine.conf["inputs"])}
         return {"computer": self.computer, "camera": names.get(engine.live), "next": names.get(engine.preview),
+                "talking": engine.talking, "hands_on": engine.hands_on,
                 "on_air": any(o.state == "running" and o.kind != "record" for o in list(engine.outputs.values()))}
 
     def _told(self, answer):

@@ -305,6 +305,75 @@ function AutoCutDialog({ state, send, onClose }) {
   );
 }
 
+/** Overlays that start by themselves wait while one of these microphones hears a voice. */
+function TalkHold({ state, send, onEdit }) {
+  const { on, mics, talking, hands_on: cutting } = state.talk;
+  const status = cutting ? "Someone just cut by hand. Automatic overlays wait." : !on ? "Off. Overlays can also start while someone is speaking."
+    : !mics.length ? "Choose your microphones, so the Studio hears when someone is speaking."
+      : talking === null ? "All microphones are muted." : talking ? "Someone is speaking. Automatic overlays wait." : "It is quiet. Automatic overlays can start.";
+  return (
+    <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3" data-testid="studio-talk">
+      <div className="mr-auto min-w-0">
+        <div className="text-[13px] font-semibold text-zinc-900">No automatic overlays while someone is speaking</div>
+        <div className="text-[12px] text-zinc-500">{status}</div>
+      </div>
+      <SecondaryButton onClick={onEdit} data-testid="studio-talk-edit">{mics.length ? "Change" : "Set up"}</SecondaryButton>
+      <Switch checked={on} aria-label="No automatic overlays while someone is speaking" data-testid="studio-talk-on" onCheckedChange={(v) => run(send("set_talk", { on: v }))} />
+    </div>
+  );
+}
+
+function TalkDialog({ state, send, onClose }) {
+  const [talk, setTalk] = useState(state.talk);
+  const change = (changes) => setTalk((t) => ({ ...t, ...changes }));
+  const save = (e) => {
+    e.preventDefault();
+    const { mics, threshold, quiet, after_cut } = talk;
+    run(send("set_talk", { mics, threshold, quiet, after_cut }).then(onClose));
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Overlays wait for speech</DialogTitle>
+          <DialogDescription>An overlay that is already on screen finishes. Overlays that you start by hand always play.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={save} className="space-y-5">
+          <div>
+            <div className="mb-1.5 text-[12px] font-medium text-zinc-500">These are microphones</div>
+            <div className="clara-well divide-y divide-black/[0.05]">
+              {state.inputs.map((i) => (
+                <label key={i.id} className="flex items-center gap-3 py-2 pl-3.5 pr-3">
+                  <Meter name={i.id} className="h-8 w-3 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{i.name}</span>
+                  <Switch checked={talk.mics.includes(i.id)} aria-label={`${i.name} is a microphone`} data-testid={`talk-mic-${i.id}`}
+                    onCheckedChange={(on) => change({ mics: on ? [...talk.mics, i.id] : talk.mics.filter((m) => m !== i.id) })} />
+                </label>
+              ))}
+            </div>
+            <p className="mt-2 text-[12px] text-zinc-500">Leave out inputs with music, or overlays wait during the music too. A muted microphone does not count.</p>
+          </div>
+          <div>
+            <div className="flex justify-between text-sm"><Label>Counts as speaking from</Label><span className="tabular-nums text-zinc-500">{talk.threshold} dB</span></div>
+            <Slider className="mt-3" min={-60} max={-10} step={1} value={[talk.threshold]} aria-label="Level that counts as speaking" onValueChange={([v]) => change({ threshold: v })} />
+            <p className="mt-2 text-[12px] text-zinc-500">Higher when noise in the studio holds the overlays, lower when soft voices are missed.</p>
+          </div>
+          <div>
+            <div className="flex justify-between text-sm"><Label>Start after this much silence</Label><span className="tabular-nums text-zinc-500">{talk.quiet} seconds</span></div>
+            <Slider className="mt-3" min={1} max={30} step={1} value={[talk.quiet]} aria-label="Seconds of silence" onValueChange={([v]) => change({ quiet: v })} />
+          </div>
+          <div>
+            <div className="flex justify-between text-sm"><Label>Wait after a cut by hand</Label><span className="tabular-nums text-zinc-500">{talk.after_cut ? `${talk.after_cut / 60} minutes` : "Off"}</span></div>
+            <Slider className="mt-3" min={0} max={30} step={1} value={[talk.after_cut / 60]} aria-label="Minutes after a cut by hand" onValueChange={([v]) => change({ after_cut: v * 60 })} />
+            <p className="mt-2 text-[12px] text-zinc-500">Every new cut starts this time again.</p>
+          </div>
+          <div className="flex justify-end"><PrimaryButton type="submit" data-testid="talk-save">Save</PrimaryButton></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function OverlayPanel({ state, send, scenes }) {
   const free = scenes.filter((s) => !state.overlays.some((o) => o.scene_id === s.id));
   const add = (id) => {
@@ -692,6 +761,7 @@ export default function Studio({ operator = false }) {
           </div>
 
           {state.auto_cut && state.inputs.length > 0 && <AutoCut state={state} send={send} onEdit={() => setDialog({ type: "auto" })} />}
+          {state.talk && state.inputs.length > 0 && <TalkHold state={state} send={send} onEdit={() => setDialog({ type: "talk" })} />}
 
           <Section title={operator ? "Sources" : "Inputs"} count={state.inputs.length}
             hint={operator ? "Click a picture or press its number for preview. Space cuts, F fades." : "Click a picture to put it in preview."}>
@@ -745,6 +815,7 @@ export default function Studio({ operator = false }) {
           {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
           {dialog?.type === "auto" && <AutoCutDialog state={state} onClose={close} send={send} />}
+          {dialog?.type === "talk" && <TalkDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}
         </>
       )}

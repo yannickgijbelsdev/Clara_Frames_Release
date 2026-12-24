@@ -5,6 +5,7 @@ import AppLayout from "@/components/AppLayout";
 import LiveMonitor from "@/components/LiveMonitor";
 import { EmptyState, RowButton } from "@/components/shell/Overview";
 import { PageTabs } from "@/components/shell/PageHeader";
+import AutoHold from "@/components/flow/AutoHold";
 import RunTrack, { ClockRuler } from "@/components/flow/RunTrack";
 import { TriggerChip, TriggerChips } from "@/components/flow/TriggerChip";
 import { KINDS } from "@/components/flow/kinds";
@@ -122,6 +123,7 @@ export default function Timeline() {
     <AppLayout title="Timeline" subtitle="What comes on screen, when, and what starts it"
       actions={<PageTabs value={view} onChange={setView} tabs={SPANS.map((s) => ({ id: s.id, label: s.label, testId: `span-${s.id}` }))} />}>
       <div className="space-y-5">
+        <AutoHold workspaceId={current} />
         {busy.length === 0 ? (
           <EmptyState title="Nothing planned yet" hint="Make a flow and put it in a scene. It then shows up here with the times it comes on screen." />
         ) : (
@@ -143,7 +145,7 @@ export default function Timeline() {
                 </section>
               ))}
             </div>
-            <p className="mt-4 text-xs text-zinc-500">These are the planned times. Lighter blocks depend on when vMix opened the scene.</p>
+            <p className="mt-4 text-xs text-zinc-500">These are the planned times. A flow comes later when someone is speaking at that moment. Lighter blocks depend on when vMix opened the scene.</p>
           </div>
         )}
 

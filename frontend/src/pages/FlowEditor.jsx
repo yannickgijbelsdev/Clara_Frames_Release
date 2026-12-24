@@ -31,7 +31,7 @@ const payload = (f) => ({
   name: f.name, interval: f.interval, entrance: f.entrance, entranceDuration: f.entranceDuration,
   triggers: f.triggers.map(cleanTrigger), after: f.after, retrigger: f.retrigger || "ignore", repeatEvery: f.repeatEvery ?? 5,
   pancarte_ids: f.pancarte_ids, pools: f.pools, durations: f.durations, playouts: f.playouts,
-  shuffle: !!f.shuffle, rounds: f.rounds || 1,
+  shuffle: !!f.shuffle, rounds: f.rounds || 1, overTalk: !!f.overTalk,
   showCountdown: !!f.showCountdown, countdownLabel: f.countdownLabel || "",
   intro: f.intro || null, transition: f.transition || null, outro: f.outro || null,
   // Kept as they were for flows that were made before triggers existed.

@@ -139,6 +139,10 @@ class Engine:
         self.auto_cut = False       # off after a start: somebody has to choose it
         self.director = Director()
         self._cut_at = 0
+        self.talking = None         # somebody speaks, or did just now. None: no microphone to listen to
+        self._heard_at = float("-inf")
+        self.vmix_levels = {}       # vMix input -> dB, for the inputs that can be heard there
+        self._manual_at = float("-inf")     # the last cut by hand
         self.picture = None         # the newest JPEG of the broadcast itself
         self.reporter = Reporter(self)
         self.on_thumb = lambda name, jpeg: None
@@ -299,6 +303,8 @@ class Engine:
             auto["links"] = {sound: camera for sound, camera in auto["links"].items() if id not in (sound, camera)}
             auto["wide"] = "" if auto["wide"] == id else auto["wide"]
             self.auto_cut = self.auto_cut and bool(auto["links"])
+            talk = self.conf["talk"]
+            talk["mics"] = talk["mics"] and [m for m in talk["mics"] if m != id]
             self.live = None if self.live == id else self.live
             self.preview = None if self.preview == id else self.preview
             self._save()
@@ -321,6 +327,7 @@ class Engine:
         with self.lock:
             self._cut(id, fade)
             self.auto_cut = False
+            self.manual_cut()
 
     def _cut(self, id, fade, keep_preview=False):
         with self.lock:
@@ -346,6 +353,7 @@ class Engine:
     def fade_to_black(self):
         with self.lock:
             self.auto_cut = False
+            self.manual_cut()
             self.preview, self.live = self.live or self.preview, None
             self._fade = self.conf["transition_ms"] / 1000
             self.on_change()
@@ -379,9 +387,52 @@ class Engine:
             self.conf["auto_cut"], self.auto_cut = auto, on
             self._save()
 
+    # -- overlays wait while somebody speaks
+    def talk_mics(self) -> list:
+        """The inputs that count as a microphone. Not chosen yet: those of the automatic cuts, or every sound input."""
+        chosen = self.conf["talk"]["mics"]
+        if chosen is None:
+            chosen = list(self.conf["auto_cut"]["links"]) or [s["id"] for s in list(self.conf["inputs"]) if s["kind"] == "audio"]
+        return chosen
+
+    def manual_cut(self):
+        """Somebody cut by hand, here or in another mixer. Overlays leave the picture alone for a while."""
+        self._manual_at = time.monotonic()
+
+    @property
+    def hands_on(self) -> bool:
+        return time.monotonic() - self._manual_at < self.conf["talk"]["after_cut"]
+
+    def set_talk(self, on=None, mics=None, threshold=None, quiet=None, after_cut=None, **_):
+        with self.lock:
+            talk = dict(self.conf["talk"])
+            if on is not None:
+                talk["on"] = bool(on)
+            if mics is not None:
+                known = {s["id"] for s in self.conf["inputs"]} | set(self.vmix_levels) | set(self.talk_mics())
+                talk["mics"] = [m for m in dict.fromkeys(mics) if m in known]
+            if threshold is not None:
+                talk["threshold"] = clamp(threshold, -60, -10)
+            if quiet is not None:
+                talk["quiet"] = clamp(quiet, 1, 30)
+            if after_cut is not None:
+                talk["after_cut"] = int(clamp(after_cut, 0, 3600))
+            self.conf["talk"] = talk
+            self._save()
+
+    def _listen_step(self, now):
+        """Any sound counts at once: an overlay that waits for a cough is better than one over a voice."""
+        talk, levels = self.conf["talk"], dict(self.vmix_levels)
+        levels.update({i: max(s.level or [-90]) for i, s in dict(self.sources).items() if s.kind != "overlay" and not s.spec["muted"]})
+        heard = [levels[m] for m in self.talk_mics() if m in levels] if talk["on"] else []
+        if any(db >= talk["threshold"] for db in heard):
+            self._heard_at = now
+        self.talking = now - self._heard_at < talk["quiet"] if heard else None
+
     def _auto_cut_loop(self):
         while not self._mixing.wait(0.1):
             try:
+                self._listen_step(time.monotonic())
                 self._auto_cut_step(time.monotonic())
             except Problem:  # the input was removed just now
                 pass
@@ -638,6 +689,7 @@ class Engine:
             "record_dir": conf["record_dir"], "transition_ms": conf["transition_ms"],
             "live": self.live, "preview": self.preview,
             "auto_cut": {**conf["auto_cut"], "on": self.auto_cut, "speaking": list(self.director.speaking) if self.auto_cut else []},
+            "talk": {**conf["talk"], "mics": self.talk_mics(), "talking": self.talking, "hands_on": self.hands_on},
             "inputs": [view(s) for s in list(conf["inputs"])],
             "overlays": [{**view(s), "on": s["id"] in self.overlays_on} for s in list(conf["overlays"])],
             "outputs": [view_output(s) for s in list(conf["outputs"])],

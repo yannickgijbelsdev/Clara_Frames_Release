@@ -4,6 +4,7 @@ import { Play, Radio, RotateCcw, Square } from "lucide-react";
 import api from "@/lib/api";
 import StreamMonitor from "@/components/StreamMonitor";
 import { ListCard, ListRow, Pill, RowButton, Section } from "@/components/shell/Overview";
+import AutoHold from "@/components/flow/AutoHold";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { flowSeconds, nextStartMs } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
@@ -81,6 +82,7 @@ export default function OperatorPanels({ workspaceId }) {
 
   return (
     <>
+      <AutoHold workspaceId={workspaceId} />
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <FlowList flows={flows} scenes={scenes} controls={controls} />
         <DataSources sources={sources} values={sourceValues} />

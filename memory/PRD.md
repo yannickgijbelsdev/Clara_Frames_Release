@@ -56,3 +56,5 @@ Zie /app/memory/test_credentials.md.
 - Frontend components: `VUMeter.jsx`, `StreamMonitor.jsx`, `PancarteView.jsx`, `SceneCanvas`, `AppLayout.jsx`
 - Pages: `Login`, `Scenes`, `SceneEditor`, `Overlays`, `Flows`, `Timeline`, `Sources`
 - Lib: `elementDefs.js`, `elementRender.jsx`, `schedule.js`, `useAutoSave.jsx`
+
+- Geen automatische pancartes terwijl iemand praat of kort na een handmatige cut. De Studio luistert naar de gekozen microfoons (`talk` in de instellingen, `_listen_step` en `manual_cut()` in `clara_studio/engine.py`) en meldt `talking` en `hands_on` aan `/api/studio/live`. Per omgeving is er ook een knop (`/api/hold`). De overlaypagina vraagt `hold` op via `/public/scene/{token}/control`, ook vlak voor elke automatische start; een wachtende start volgt zodra het mag. Met `overTalk` op een flow geldt de regel niet.

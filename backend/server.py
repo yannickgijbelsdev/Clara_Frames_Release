@@ -403,6 +403,10 @@ class FlowLiveInput(BaseModel):
     action: Literal["start", "go", "auto", "end"]
     pos: int = Field(default=0, ge=0)
 
+class HoldInput(BaseModel):
+    workspace_id: str
+    on: bool
+
 class FlowInput(BaseModel):
     name: str
     triggers: Optional[List[FlowTrigger]] = Field(default=None, max_length=50)  # None = derived from the legacy repeat fields
@@ -415,6 +419,7 @@ class FlowInput(BaseModel):
     pools: Optional[List[List[str]]] = None    # per item: other overlays, one of them all is picked at random each time
     shuffle: Optional[bool] = False           # play the items in a random order
     rounds: int = Field(default=1, ge=1, le=100)  # times the overlays are played between intro and outro
+    overTalk: Optional[bool] = False          # may start by itself while somebody speaks or cuts by hand
     durations: Optional[List[float]] = None   # per-item seconds (parallel to pancarte_ids)
     playouts: Optional[List[bool]] = None     # per-item "play out" flag (wait for media end)
     repeat: Optional[str] = "loop"            # loop | once | interval | schedule
@@ -1535,7 +1540,7 @@ async def delete_pancarte(pid: str, user: dict = Depends(allow("edit"))):
 def flow_trigger_fields(body: FlowInput) -> dict:
     triggers = None if body.triggers is None else [t.model_dump(exclude_none=True) for t in body.triggers]
     return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore",
-            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds}
+            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds, "overTalk": bool(body.overTalk)}
 
 def slot_ids(flow: dict, pos: int) -> List[str]:
     """The overlays that can play at one place in a flow: one, or several for a random place."""
@@ -2540,11 +2545,28 @@ var placements = [];
   function hideEverything(){ hideParts(); seriesLayer.style.display='none'; }
   // nextTimed: next clock trigger. waitUntil: end of the pause when the flow repeats by itself.
   var waitUntil=0, nextTimed=null, stopped=false, playing=false, delays=[];
-  function clearDelays(){ delays.forEach(clearTimeout); delays=[]; }
+  function clearDelays(){ delays.forEach(clearTimeout); delays=[]; due=null; }
+  // An automatic start that has to happen: at once, or as soon as nobody speaks. byHand: somebody
+  // pressed play, so the rounds of a loop go on whatever is said.
+  var due=null, asking=false, byHand=false;
+  function startSoon(seed, loop){
+    if(flow && flow.overTalk){ byHand=false; start(seed, loop); return; }
+    due={seed:seed, loop:loop}; startDue();
+  }
+  function startDue(){
+    if(asking) return;
+    asking=true;
+    askHold(function(hold){
+      asking=false;
+      if(!due) return;
+      if(hold){ if(!playing) idle(); return; }
+      var d=due; due=null; byHand=false; start(d.seed, d.loop);
+    });
+  }
   function nextAt(){ return waitUntil && (nextTimed===null || waitUntil<nextTimed) ? waitUntil : nextTimed; }
   function idle(){
     clearTmr(); hideEverything(); playing=false;
-    var show=!!(flow && flow.showCountdown && nextAt());
+    var show=!!(flow && flow.showCountdown && !due && nextAt());
     cdNode.style.display=show?'flex':'none';
     if(show) cdLabel.textContent=(flow.countdownLabel||'Starts in');
   }
@@ -2553,7 +2575,7 @@ var placements = [];
   function onEnd(){
     playing=false;
     if(flow) flowEvent(flow.id, 'end', runSeed);
-    if(after==='loop'){ round+=1; start(runSeed, round); }
+    if(after==='loop'){ round+=1; if(byHand) start(runSeed, round); else startSoon(runSeed, round); }
     else {
       waitUntil = after==='wait' ? Date.now()+Math.max(0.1,(flow&&flow.repeatEvery!=null?flow.repeatEvery:5))*60000 : 0;
       idle();
@@ -2573,7 +2595,7 @@ var placements = [];
     if(stopped || !slots.length) return;
     if(delay>0){ delays.push(setTimeout(function(){ fire(0, seed); }, delay*1000)); return; }
     if(live || (playing && !(flow && flow.retrigger==='restart'))) return;
-    start(seed);
+    startSoon(seed);
   }
   // Follows what is pressed in the live panel: {state, run, pos, ts}.
   function setLive(l, booting){
@@ -2590,7 +2612,7 @@ var placements = [];
     } else if(live){
       if(l.state==='auto'){
         // From here on the clock takes over; what is on screen stays, for its own time.
-        var at=liveIndex(); live=null; stepArr=buildSteps();
+        var at=liveIndex(); live=null; byHand=true; stepArr=buildSteps();
         if(shown===at && seriesLayer.style.display!=='none'){ preRendered=at; preRenderedNode=seriesLayer.firstChild; }
         for(var k=0;k<stepArr.length;k++) if(stepArr[k].t==='pan' && stepArr[k].i===at) break;
         play(k);
@@ -2623,16 +2645,16 @@ var placements = [];
   // Ready for the triggers again; an "always" flow starts right away.
   function arm(){
     stopped=false; nextTimed=nextStartMs(flow, Date.now());
-    if(triggers.some(function(t){ return t.type==='always'; })) start(Date.now()); else idle();
+    if(triggers.some(function(t){ return t.type==='always'; })){ idle(); startSoon(Date.now()); } else idle();
   }
-  function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now()); start(ts); }
+  function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now()); byHand=true; start(ts); }
 
   function tickPlacement(nowMs){
     if(stopped) return;
-    var due=0;
-    if(nextTimed && nowMs>=nextTimed){ due=nextTimed; nextTimed=nextStartMs(flow, nowMs); }
-    if(waitUntil && nowMs>=waitUntil){ due=due||(runSeed+'w'); waitUntil=0; }
-    if(due) fire(0, due);
+    var turn=0;
+    if(nextTimed && nowMs>=nextTimed){ turn=nextTimed; nextTimed=nextStartMs(flow, nowMs); }
+    if(waitUntil && nowMs>=waitUntil){ turn=turn||(runSeed+'w'); waitUntil=0; }
+    if(turn) fire(0, turn); else if(due && !holding) startDue();
     if(!playing && nextAt()) cdTime.textContent=fmtCountdown(nextAt()-nowMs);
   }
   var seen={};
@@ -2665,6 +2687,21 @@ var placements = [];
 function flowEvent(fid, what, seed){
   setTimeout(function(){ placements.forEach(function(f){ f.onFlowEvent(fid, what, seed); }); }, 0);
 }
+// Nothing comes on screen by itself while somebody is speaking, just after a cut by hand, or while
+// automatic starts are on hold. Asked again right before every start, because the last look can be a second old.
+var holding=false, askers=null;
+function askHold(cb){
+  if(PUBKIND!=='scene'){ cb(false); return; }
+  if(askers){ askers.push(cb); return; }
+  askers=[cb];
+  var done=function(){ if(!askers) return; clearTimeout(late); var list=askers; askers=null; list.forEach(function(f){ f(holding); }); };
+  var late=setTimeout(done, 1500);  // no answer: go by the last one
+  fetch(PUBBASE + '/control', {cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw r; return r.json(); })
+    .then(function(d){ holding=!!d.hold; })
+    .catch(function(){})
+    .then(done);
+}
 placements.forEach(function(f){ f.boot(); });
 function showTimedPart(node, on){
   if(!node) return;
@@ -2692,6 +2729,25 @@ function setElVis(t, vis){
   }
 }
 
+// A loose element that comes and goes. When its turn comes while starts are on hold, it waits
+// and then gets its full time.
+function elTurn(t, turn, seconds){
+  if(turn && !t._turn) t._due=true;
+  t._turn=turn;
+  if(!turn) t._open=false;
+  if(t._due && !t._asking && !(t._late && holding)){
+    t._asking=true;
+    askHold(function(hold){
+      t._asking=false;
+      if(hold){ t._late=true; return; }
+      t._due=false; t._open=t._turn;
+      if(!t._turn || t._late) t._until=Date.now()+seconds*1000;
+      t._late=false; setElVis(t, true);
+    });
+  }
+  setElVis(t, t._open || Date.now()<(t._until||0));
+}
+
 function tick(){
   clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
   timeds.forEach(function(t){
@@ -2710,7 +2766,7 @@ function tick(){
     if(t.timing.mode==='interval'){
       var show=Math.max(1, t.timing.showSeconds||10);
       var cyc=show+elGapSeconds(t.timing);
-      setElVis(t, (_sod % cyc) < show);
+      elTurn(t, (_sod % cyc) < show, show);
     } else if(t.timing.mode==='onchange'){
       var v = t.key ? lastValues[t.key] : null;
       if(v!=null && v!=='' && v!==t._lastVal){ t._lastVal=v; t._showUntil=Date.now()+Math.max(1,(t.timing.showSeconds||10))*1000; }
@@ -2720,7 +2776,7 @@ function tick(){
         var ocyc=oshow+elGapSeconds(t.timing);
         if((_sod % ocyc) < oshow) visible=true;
       }
-      setElVis(t, visible);
+      elTurn(t, visible, Math.max(1, t.timing.showSeconds||10));
     }
   });
 }
@@ -2740,11 +2796,12 @@ setInterval(poll, 5000); poll();
 
 // Play, stop, resume and the live panel: looked at every second, one request at a time.
 (function(){
-  if(!placements.length || PUBKIND!=='scene') return;
+  if(!(placements.length || timedEls.length) || PUBKIND!=='scene') return;
   function look(){
     fetch(PUBBASE + '/control', {cache:'no-store'})
       .then(function(r){ if(!r.ok) throw r; return r.json(); })
       .then(function(d){
+        holding=!!d.hold;
         placements.forEach(function(f){
           var c=f.flow && d[f.flow.id]; if(!c) return;
           var go=c.trigger>f._lastTrig, halt=c.stop>f._lastStop, lv=c.live && c.live.ts>f._lastLive ? c.live : null;
@@ -2823,17 +2880,38 @@ async def public_version(token: str):
     v, trig, stops, paused = await _scene_control(scene)
     return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
+async def _auto_hold(owner: str, workspace_id: Optional[str]) -> dict:
+    """Why flows may not start by themselves now: somebody pressed hold, a Studio hears somebody speak,
+    or somebody cut by hand not long ago."""
+    ws = await db.workspaces.find_one({"id": workspace_id, "user_id": owner}, {"_id": 0, "hold": 1}) if workspace_id else None
+    studios = await db.studio_live.find({"user_id": owner, "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}, {"_id": 0, "talking": 1, "hands_on": 1}).to_list(20)
+    heard = [s["talking"] for s in studios if s.get("talking") is not None]
+    return {"held": bool((ws or {}).get("hold")), "talking": any(heard), "listening": bool(heard), "cutting": any(s.get("hands_on") for s in studios)}
+
+@api_router.get("/hold")
+async def get_hold(workspace_id: str, user: dict = Depends(allow("view"))):
+    return await _auto_hold(user["id"], workspace_id)
+
+@api_router.post("/hold")
+async def set_hold(body: HoldInput, user: dict = Depends(allow("air"))):
+    """Automatic starts wait in this environment until it is turned off. Playing by hand still works."""
+    r = await db.workspaces.update_one({"id": body.workspace_id, "user_id": user["id"]}, {"$set": {"hold": body.on}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Environment not found")
+    return await _auto_hold(user["id"], body.workspace_id)
+
 @api_router.get("/public/scene/{token}/control")
 async def public_control(token: str):
     """What was pressed for the flows in this scene. Asked every second, so only what is needed."""
-    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "user_id": 1, "flows.flow_id": 1})
+    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "user_id": 1, "workspace_id": 1, "flows.flow_id": 1})
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     ids = [pl["flow_id"] for pl in scene.get("flows") or [] if isinstance(pl.get("flow_id"), str)]
     flows = await db.flows.find({"id": {"$in": ids}, "user_id": scene.get("user_id")},
                                 {"_id": 0, "id": 1, "manual_trigger": 1, "manual_stop": 1, "paused": 1, "live": 1}).to_list(200)
-    return JSONResponse({f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
-                                   "paused": bool(f.get("paused")), "live": f.get("live")} for f in flows},
+    hold = await _auto_hold(scene.get("user_id"), scene.get("workspace_id"))
+    return JSONResponse({"hold": hold["held"] or hold["talking"] or hold["cutting"], **{f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
+                                   "paused": bool(f.get("paused")), "live": f.get("live")} for f in flows}},
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 @api_router.get("/public/overlay/{token}/version")
@@ -3247,6 +3325,8 @@ class StudioLive(BaseModel):
     camera: Optional[str] = Field(default=None, max_length=200)  # None: black
     next: Optional[str] = Field(default=None, max_length=200)
     on_air: bool = False
+    talking: Optional[bool] = None  # None: this Studio does not listen to microphones
+    hands_on: bool = False  # somebody cut by hand not long ago
 
 @api_router.post("/studio/link")
 async def link_studio(user: dict = Depends(allow("studio"))):
@@ -3279,13 +3359,13 @@ async def _is_watched(user: dict, computer: str) -> bool:
 async def studio_live(body: StudioLive, user: dict = Depends(get_studio_user)):
     """The answer tells if someone looks, so the Studio only sends pictures when it has a use."""
     await db.studio_live.update_one({"user_id": user["id"], "computer": body.computer}, {"$set": {
-        "camera": body.camera, "next": body.next, "on_air": body.on_air, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
+        "camera": body.camera, "next": body.next, "on_air": body.on_air, "talking": body.talking, "hands_on": body.hands_on, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
     return {"watched": await _is_watched(user, body.computer)}
 
 @api_router.get("/studio/live")
 async def get_studio_live(user: dict = Depends(allow("messages"))):
     return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}},
-                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0}).sort("computer", 1).to_list(20)
+                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0}).sort("computer", 1).to_list(20)
 
 MAX_LIVE_PICTURE = 200 * 1024
 Computer = Annotated[str, Query(max_length=200)]

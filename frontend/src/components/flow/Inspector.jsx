@@ -254,6 +254,10 @@ export default function Inspector({ flow, set, selection, onSelect, panById, pan
         <Field label="Name"><Input value={flow.name || ""} onChange={(e) => set({ name: e.target.value })} data-testid="flow-name-field" /></Field>
         <Field label="Play the overlays" hint={flow.rounds > 1 ? "Between one intro and one outro." : undefined}><Num value={flow.rounds || 1} min={1} max={100} onChange={(n) => set({ rounds: Math.round(n) })} unit={flow.rounds > 1 ? "times in a row" : "time"} testId="flow-rounds" /></Field>
         <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">In a random order each time<Switch checked={!!flow.shuffle} onCheckedChange={(shuffle) => set({ shuffle })} data-testid="flow-shuffle" /></label>
+        <Field label="When someone speaks or just cut by hand" hint={flow.overTalk ? undefined : "This flow then waits. When you start it by hand, it always plays."}>
+          <Pick value={flow.overTalk ? "play" : "wait"} testId="flow-over-talk" onChange={(v) => set({ overTalk: v === "play" })}
+            options={[{ id: "wait", label: "Wait" }, { id: "play", label: "Start anyway" }]} />
+        </Field>
         <Field label="Triggered again while playing">
           <Pick value={flow.retrigger || "ignore"} onChange={(retrigger) => set({ retrigger })} testId="flow-retrigger" options={[{ id: "ignore", label: "Finish first, ignore it" }, { id: "restart", label: "Start over" }]} />
         </Field>

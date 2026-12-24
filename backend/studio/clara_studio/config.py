@@ -17,6 +17,9 @@ FORMATS = {
 
 DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], "outputs": [],
             "auto_cut": {"links": {}, "wide": "", "min_shot": 4, "threshold": -40, "fade": False},
+            # Overlays do not start by themselves while somebody speaks, nor in the seconds after a cut by hand
+            # (after_cut). mics None: chosen by the Studio.
+            "talk": {"on": True, "mics": None, "threshold": -40, "quiet": 3, "after_cut": 300},
             "clara": [],  # connected sites of Clara: id, name, key
             "frames": None,  # the account in Clara Frames that hears what is live: url, key, account
             "transition_ms": 500, "record_dir": ""}

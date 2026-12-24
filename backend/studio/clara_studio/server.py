@@ -15,7 +15,7 @@ log = logging.getLogger("studio")
 COMMANDS = {"add_input", "update_input", "remove_input", "restart_input", "set_preview", "take", "fade_to_black",
             "set_transition", "add_overlay", "show_overlay", "remove_overlay", "save_output", "remove_output",
             "start_output", "stop_output", "set_format", "scan", "connect_clara", "disconnect_clara",
-            "clara_endpoints", "add_clara_endpoint", "set_auto_cut", "connect_frames"}
+            "clara_endpoints", "add_clara_endpoint", "set_auto_cut", "set_talk", "connect_frames"}
 
 
 class Server:
