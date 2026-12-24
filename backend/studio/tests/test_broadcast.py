@@ -17,6 +17,7 @@ from PIL import Image
 
 from clara_studio.config import Store
 from clara_studio.engine import Engine, Problem
+from clara_studio.outputs import Output
 
 ORIGIN = "http://127.0.0.1:47999"
 RECEIVER = """
@@ -180,8 +181,14 @@ def test_srt_stream(engine, tmp_path):
     assert {"h264", "aac"} <= set(probe(target))
 
 
-def test_picture_and_sound_stay_together(engine, tmp_path):
-    """A stream with a flash and a beep every two seconds goes in, and is measured in the recording."""
+@pytest.mark.parametrize("slow", [0, 0.5])
+def test_picture_and_sound_stay_together(engine, tmp_path, monkeypatch, slow):
+    """A stream with a flash and a beep every two seconds goes in, and is measured in the recording.
+    A `slow` encoder gives its pictures that many seconds later than the sound."""
+    if slow:
+        push = Output.push
+        monkeypatch.setattr(Output, "push", lambda self, sample, is_video: threading.Timer(
+            slow, push, (self, sample, True)).start() if is_video else push(self, sample, False))
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1280x720:r=25:d=20",
                     "-f", "lavfi", "-i", "sine=1000:r=48000:d=20",
                     "-vf", "drawbox=c=white:t=fill:enable='lt(mod(t,2),0.2)'", "-af", "volume='if(lt(mod(t,2),0.2),1,0)':eval=frame",

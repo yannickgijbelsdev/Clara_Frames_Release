@@ -1,7 +1,9 @@
 """Where the broadcast goes: streams (RTMP, SRT), a recording, NDI and SDI."""
 import logging
 import re
+import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote as urlquote, urlsplit
@@ -13,6 +15,7 @@ from .sources import AUDIO_CAPS
 log = logging.getLogger("studio")
 
 APPSRC = "is-live=true format=time"
+EARLY = 500     # pieces of sound, about ten seconds
 
 # Hardware first. Only the ones that this computer has are registered by GStreamer.
 ENCODERS = [
@@ -129,6 +132,8 @@ class Output(Runner):
         self.live_since = None
         self._video = self._audio = None
         self._offset = None
+        self._early = deque(maxlen=EARLY)   # sound that came before the first picture
+        self._order = threading.Lock()      # pictures and sound come from different threads
         self._waiting = True
         self._arrived = 0
         self._arrived_at = 0
@@ -138,6 +143,7 @@ class Output(Runner):
         if not self.encoded:
             return self._build_raw()
         self._offset, self._waiting, self._arrived = None, True, 0
+        self._early.clear()
         inputs = (f"appsrc name=v {APPSRC} ! h264parse config-interval=-1 ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! mux. "
                   f"appsrc name=a {APPSRC} ! aacparse ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! mux. ")
         spec = self.spec
@@ -197,8 +203,12 @@ class Output(Runner):
         return pipeline
 
     def push(self, sample, is_video):
-        appsrc = self._video if is_video else self._audio
-        if appsrc is None or self.stopping:
+        with self._order:
+            self._push(sample, is_video)
+
+    def _push(self, sample, is_video):
+        appsrc, audio = self._video if is_video else self._audio, self._audio
+        if appsrc is None or audio is None or self.stopping:
             return
         if self.encoded:
             buf = sample.get_buffer()
@@ -215,9 +225,18 @@ class Output(Runner):
                     self._waiting = False
                     if self._offset is None:
                         self._offset = buf.pts
-                        for src in (self._video, self._audio):
+                        for src in (appsrc, audio):
                             src.get_static_pad("src").set_offset(-buf.pts)
-            elif self._offset is None or buf.pts < self._offset or (self._waiting and self._behind() > 4):
+                        # A slow encoder gives the picture later than its sound. Without that sound the
+                        # file or stream would start with what comes next, so all sound would be too early.
+                        for early in self._early:
+                            if early.get_buffer().pts >= buf.pts:
+                                audio.emit("push-sample", early)
+                        self._early.clear()
+            elif self._offset is None:
+                self._early.append(sample)
+                return
+            elif buf.pts < self._offset or (self._waiting and self._behind() > 4):
                 return
         appsrc.emit("push-sample", sample)
 

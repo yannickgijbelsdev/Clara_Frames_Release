@@ -70,6 +70,7 @@ class ClaraOutput(Output):
 
     def build(self):
         self._offset, self._waiting = None, True
+        self._early.clear()
         self._piece, self._finished = bytearray(), deque()
         self.sender = Sender(self)
         pipeline = Gst.parse_launch(
