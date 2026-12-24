@@ -1,0 +1,531 @@
+"""The mixer: which input is live, the fades, the overlays and the sound."""
+import logging
+import re
+import threading
+import time
+import uuid
+from urllib.parse import urlsplit
+
+from .config import FORMATS, allowed_origins
+from .devices import Devices, capabilities
+from .gst import Gst
+from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
+from .runner import CLOCK, Runner, peaks
+from .sources import AUDIO_CAPS, Source
+
+log = logging.getLogger("studio")
+
+MAX_INPUTS, MAX_OVERLAYS = 10, 4
+MIX_LATENCY = 80 * Gst.MSECOND
+KINDS = ("camera", "audio", "ndi", "sdi", "url", "test")
+OUTPUTS = ("rtmp", "srt", "record", "ndi", "sdi")
+OVERLAY_PATH = re.compile(r"/api/public/(scene|overlay)/[\w-]+/overlay")
+
+
+class Problem(Exception):
+    """Something the user can solve. The text is shown in Clara Frames."""
+
+
+class Slot:
+    """A place in the mixer. All places exist from the start, because changing a running mixer
+    could disturb the broadcast."""
+    def __init__(self, index, video, audio, video_pad, audio_pad):
+        self.index, self.video, self.audio = index, video, audio
+        self.video_pad, self.audio_pad = video_pad, audio_pad
+        self.owner = None
+
+
+class Program(Runner):
+    def __init__(self, engine):
+        super().__init__("mixer")
+        self.engine = engine
+        self.slots, self.overlay_slots = [], []
+        self.level = []
+        self.ready = threading.Event()
+
+    def build(self):
+        width, height, num, den = self.engine.fmt
+        size = f"width={width},height={height},framerate={num}/{den},pixel-aspect-ratio=1/1"
+        parts = [
+            f"compositor name=mix background=black force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} ! video/x-raw,format=A420,{size},colorimetry=bt709 ! "
+            # The compositor only keeps overlays see-through when its own output has transparency too.
+            f"videoconvert ! video/x-raw,format=I420,{size},colorimetry=bt709 ! tee name=t "
+            "t. ! queue max-size-buffers=5 ! appsink name=video sync=false emit-signals=true max-buffers=5 drop=true "
+            "t. ! queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! video/x-raw,framerate=[0/1,25/1] ! "
+            "videoconvertscale ! video/x-raw,width=960,height=540,colorimetry=1:4:0:0 ! jpegenc quality=75 ! "
+            "appsink name=thumb sync=false emit-signals=true max-buffers=1 drop=true "
+            f"audiomixer name=amix force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} ! {AUDIO_CAPS} ! level interval=100000000 ! "
+            "queue ! appsink name=audio sync=false emit-signals=true max-buffers=100 drop=true "
+            # Black and silence, so there is always a broadcast, also without any input.
+            f"videotestsrc is-live=true pattern=black ! video/x-raw,format=A420,{size},colorimetry=bt709 ! queue ! mix. "
+            f"audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! queue ! amix. "]
+        for i in range(MAX_INPUTS):
+            parts.append(f"appsrc name=v{i} is-live=true format=time max-buffers=4 leaky-type=downstream ! mix. "
+                         f"appsrc name=a{i} is-live=true format=time max-buffers=200 leaky-type=downstream ! amix. ")
+        for i in range(MAX_OVERLAYS):
+            parts.append(f"appsrc name=o{i} is-live=true format=time max-buffers=4 leaky-type=downstream ! mix. ")
+        pipeline = Gst.parse_launch("".join(parts))
+        get = pipeline.get_by_name
+        pad = lambda el: el.get_static_pad("src").get_peer()  # noqa: E731
+        self.slots = [Slot(i, get(f"v{i}"), get(f"a{i}"), pad(get(f"v{i}")), pad(get(f"a{i}"))) for i in range(MAX_INPUTS)]
+        self.overlay_slots = [Slot(i, get(f"o{i}"), None, pad(get(f"o{i}")), None) for i in range(MAX_OVERLAYS)]
+        for s in self.slots:
+            s.video_pad.set_property("alpha", 0.0)
+            s.audio_pad.set_property("volume", 0.0)
+        for i, s in enumerate(self.overlay_slots):
+            s.video_pad.set_property("alpha", 0.0)
+            s.video_pad.set_property("zorder", 100 + i)
+        get("video").connect("new-sample", self._out, True)
+        get("audio").connect("new-sample", self._out, False)
+        get("thumb").connect("new-sample", self._thumb)
+        pipeline.set_start_time(Gst.CLOCK_TIME_NONE)
+        self.engine.base_time = CLOCK.get_time()
+        pipeline.set_base_time(self.engine.base_time)
+        return pipeline
+
+    def on_playing(self):
+        self.state, self.error = "running", ""
+        self.ready.set()
+
+    def on_message(self, msg):
+        found = peaks(msg)
+        if found is not None:
+            self.level = found
+
+    def _out(self, sink, is_video):
+        sample = sink.emit("pull-sample")
+        if sample:
+            self.engine.on_program(sample, is_video)
+        return Gst.FlowReturn.OK
+
+    def _thumb(self, sink):
+        sample = sink.emit("pull-sample")
+        if sample:
+            buf = sample.get_buffer()
+            self.engine.on_thumb("program", buf.extract_dup(0, buf.get_size()))
+        return Gst.FlowReturn.OK
+
+    def failed(self, message):
+        self.ready.clear()
+        threading.Thread(target=self.engine.mixer_failed, daemon=True).start()
+
+
+class Engine:
+    def __init__(self, store):
+        self.store = store
+        self.conf = store.load()
+        self.devices = Devices()
+        self.device_list = []
+        self.capabilities = {}
+        self.base_time = 0
+        self.lock = threading.RLock()
+        self.program = None
+        self.encoder = None
+        self.sources = {}           # input or overlay id -> Source
+        self.outputs = {}           # output id -> Output that was started
+        self.outputs_running = ()   # the same as a tuple, for the threads that handle pictures
+        self.live = None
+        self.preview = None
+        self.overlays_on = set()
+        self._gains = {}            # input id -> [now, target] picture and sound of an input, 0 to 1
+        self._overlay_gains = {}
+        self._fade = 0
+        self._mixing = threading.Event()
+        self.on_thumb = lambda name, jpeg: None
+        self.on_change = lambda: None
+
+    @property
+    def fmt(self):
+        return FORMATS[self.conf["format"]]
+
+    # -- start and stop
+    def start(self):
+        self.devices.start()
+        self.scan()
+        with self.lock:
+            self._start_mixer()
+        threading.Thread(target=self._mix_loop, name="fades", daemon=True).start()
+
+    def scan(self):
+        self.device_list = self.devices.refresh()
+        self.capabilities = capabilities()
+
+    def _start_mixer(self):
+        self.program = Program(self)
+        self.program.start()
+        if not self.program.ready.wait(15):
+            raise RuntimeError(f"The mixer does not start: {self.program.error}")
+        for spec in self.conf["inputs"]:
+            self._open(spec, self.program.slots)
+        for spec in self.conf["overlays"]:
+            self._open(spec, self.program.overlay_slots)
+
+    def _stop_mixer(self):
+        self._stop_all(self.sources.values())
+        self.sources = {}
+        if self.program:
+            self.program.stop()
+
+    def mixer_failed(self):
+        """The mixer restarts itself, the inputs have to be connected to the new one."""
+        if not self.program.ready.wait(30):
+            return
+        with self.lock:
+            self._stop_all(self.sources.values())
+            self.sources = {}
+            for spec in self.conf["inputs"]:
+                self._open(spec, self.program.slots)
+            for spec in self.conf["overlays"]:
+                self._open(spec, self.program.overlay_slots)
+            self._stop_all([o for o in self.outputs.values() if not o.encoded])
+            for o in self.outputs.values():
+                if not o.encoded:
+                    o.start()
+            if self.encoder:
+                self.encoder.stop()
+                self.encoder.start()
+
+    def stop(self):
+        with self.lock:
+            self._mixing.set()
+            self._stop_all(list(self.outputs.values()))
+            self.outputs_running = ()
+            if self.encoder:
+                self.encoder.stop()
+            self._stop_mixer()
+            self.devices.stop()
+
+    @staticmethod
+    def _stop_all(runners):
+        threads = [threading.Thread(target=r.stop, kwargs={"wait": 15}) for r in runners]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def _open(self, spec, slots):
+        slot = next((s for s in slots if s.owner is None), None)
+        if not slot:
+            raise Problem(f"The studio is full: {len(slots)} is the maximum")
+        slot.owner = spec["id"]
+        source = Source(self, spec, slot)
+        self.sources[spec["id"]] = source
+        source.start()
+
+    def _close(self, source_id):
+        source = self.sources.pop(source_id, None)
+        if source:
+            source.stop()
+            source.slot.video_pad.set_property("alpha", 0.0)
+            if source.slot.audio_pad:
+                source.slot.audio_pad.set_property("volume", 0.0)
+            source.slot.owner = None
+
+    def _save(self):
+        self.store.save(self.conf)
+        self.on_change()
+
+    def _spec(self, group, item_id):
+        spec = next((s for s in self.conf[group] if s["id"] == item_id), None)
+        if not spec:
+            raise Problem("This item no longer exists")
+        return spec
+
+    # -- inputs
+    def add_input(self, kind, name, device=None, device_id=None, **_):
+        if kind not in KINDS:
+            raise Problem("Unknown kind of input")
+        spec = {"id": uuid.uuid4().hex, "kind": kind, "name": text(name) or "Input", "volume": 1.0, "muted": False,
+                "follow": kind != "audio", "delay_ms": 0}
+        if kind in ("camera", "audio"):
+            if not isinstance(device_id, str):
+                raise Problem("Choose a device")
+            spec["device_id"] = device_id
+        elif kind == "sdi":
+            spec["device"] = int(device)
+        elif kind == "ndi":
+            spec["device"] = text(device)
+        elif kind == "url":
+            url = text(device, 1000)
+            if urlsplit(url).scheme not in ("rtsp", "rtsps", "srt", "http", "https", "rtmp", "rtmps"):
+                raise Problem("The address must start with rtsp://, srt://, rtmp:// or https://")
+            spec["device"] = url
+        with self.lock:
+            same = [s for s in self.conf["inputs"] if s["kind"] == kind and kind not in ("test", "url")
+                    and (s.get("device_id"), s.get("device")) == (spec.get("device_id"), spec.get("device"))]
+            if same:
+                raise Problem(f"This is already in the studio as {same[0]['name']}")
+            self._open(spec, self.program.slots)
+            self.conf["inputs"].append(spec)
+            self._save()
+        return spec["id"]
+
+    def update_input(self, id, **changes):
+        with self.lock:
+            spec = self._spec("inputs", id)
+            if "name" in changes:
+                spec["name"] = text(changes["name"]) or spec["name"]
+            if "volume" in changes:
+                spec["volume"] = clamp(changes["volume"], 0, 2)
+            if "delay_ms" in changes:
+                spec["delay_ms"] = int(clamp(changes["delay_ms"], 0, 1000))
+            for flag in ("muted", "follow"):
+                if flag in changes:
+                    spec[flag] = bool(changes[flag])
+            self._save()
+
+    def remove_input(self, id):
+        with self.lock:
+            spec = self._spec("inputs", id)
+            if self.live == id and self.on_air:
+                raise Problem("This input is live. Switch to another input first")
+            self._close(id)
+            self.conf["inputs"].remove(spec)
+            self._gains.pop(id, None)
+            self.live = None if self.live == id else self.live
+            self.preview = None if self.preview == id else self.preview
+            self._save()
+
+    def restart_input(self, id):
+        with self.lock:
+            source = self.sources.get(id)
+            if source:
+                source.stop()
+                source.start()
+
+    # -- switching
+    def set_preview(self, id):
+        self._spec("inputs", id)
+        self.preview = id
+        self.on_change()
+
+    def take(self, id=None, fade=False):
+        """Put an input live: at once, or with a fade."""
+        with self.lock:
+            target = id or self.preview
+            if target is None:
+                raise Problem("Choose an input for the preview first")
+            if self._spec("inputs", target)["kind"] == "audio":
+                raise Problem("This input has no picture")
+            old, self.live = self.live, target
+            if old != target:
+                self.preview = old
+                old_slot = self.sources[old].slot if old in self.sources else None
+                for source in self.sources.values():
+                    if source.kind != "overlay":
+                        # The new input fades in on top of the old one, which stays until it is covered.
+                        source.slot.video_pad.set_property(
+                            "zorder", 50 if source.slot is self.sources[target].slot else 40 if source.slot is old_slot else 1)
+            self._fade = self.conf["transition_ms"] / 1000 if fade else 0
+            self.on_change()
+
+    def fade_to_black(self):
+        with self.lock:
+            self.preview, self.live = self.live or self.preview, None
+            self._fade = self.conf["transition_ms"] / 1000
+            self.on_change()
+
+    def set_transition(self, ms):
+        with self.lock:
+            self.conf["transition_ms"] = int(clamp(ms, 100, 5000))
+            self._save()
+
+    def _mix_loop(self):
+        """Moves pictures and sound to where they should be, 200 times a second at most."""
+        last = time.monotonic()
+        while not self._mixing.wait(0.005):
+            now = time.monotonic()
+            passed, last = now - last, now
+            step = passed / self._fade if self._fade else 1
+            sound_step = passed / max(self._fade, 0.03)  # a few hundredths, so a cut does not click
+            covered = self._gains.get(self.live, [0, 0])[0] >= 1
+            for source in list(self.sources.values()):
+                spec, slot = source.spec, source.slot
+                if source.kind == "overlay":
+                    on = 1 if spec["id"] in self.overlays_on else 0
+                    gain = move(self._overlay_gains.get(spec["id"], 0), on, passed / 0.3)
+                    self._overlay_gains[spec["id"]] = gain
+                    setp(slot.video_pad, "alpha", gain)
+                    continue
+                gains = self._gains.setdefault(spec["id"], [0, 0])
+                is_live = spec["id"] == self.live
+                if is_live:
+                    gains[0] = move(gains[0], 1, step)
+                elif self.live is None:
+                    gains[0] = move(gains[0], 0, step)
+                elif covered:
+                    gains[0] = 0
+                setp(slot.video_pad, "alpha", gains[0])
+                heard = 0 if spec["muted"] else 1 if is_live or not spec["follow"] else 0
+                gains[1] = move(gains[1], heard, sound_step)
+                setp(slot.audio_pad, "volume", gains[1] * spec["volume"])
+
+    # -- overlays
+    def add_overlay(self, name, url, scene_id=None, **_):
+        parts = urlsplit(url if isinstance(url, str) else "")
+        if f"{parts.scheme}://{parts.netloc}" not in allowed_origins() or not OVERLAY_PATH.fullmatch(parts.path):
+            raise Problem("Only overlays from Clara Frames can be used")
+        spec = {"id": uuid.uuid4().hex, "kind": "overlay", "name": text(name) or "Overlay", "device": url,
+                "scene_id": text(scene_id)}
+        with self.lock:
+            if any(s["device"] == url for s in self.conf["overlays"]):
+                raise Problem("This overlay is already in the studio")
+            self._open(spec, self.program.overlay_slots)
+            self.conf["overlays"].append(spec)
+            self._save()
+        return spec["id"]
+
+    def show_overlay(self, id, on):
+        self._spec("overlays", id)
+        (self.overlays_on.add if on else self.overlays_on.discard)(id)
+        self.on_change()
+
+    def remove_overlay(self, id):
+        with self.lock:
+            spec = self._spec("overlays", id)
+            self.overlays_on.discard(id)
+            self._close(id)
+            self.conf["overlays"].remove(spec)
+            self._save()
+
+    # -- outputs
+    @property
+    def on_air(self) -> bool:
+        return bool(self.outputs)
+
+    def save_output(self, kind=None, name=None, id=None, url=None, key=None, device=None, interlaced=None, **_):
+        with self.lock:
+            spec = dict(self._spec("outputs", id)) if id else {"id": uuid.uuid4().hex, "kind": kind}
+            if spec["kind"] not in OUTPUTS:
+                raise Problem("Unknown kind of output")
+            if id in self.outputs:
+                raise Problem("Stop this output before you change it")
+            spec["name"] = text(name) or spec.get("name") or spec["kind"].upper()
+            if spec["kind"] in ("rtmp", "srt"):
+                spec["url"] = text(url, 1000) or spec.get("url", "")
+                if key:  # an empty key keeps the saved one
+                    spec[SECRET] = text(key, 1000)
+                try:
+                    (rtmp_location if spec["kind"] == "rtmp" else srt_location)(spec["url"], spec.get(SECRET, ""))
+                except ValueError as e:
+                    raise Problem(str(e)) from None
+            if spec["kind"] == "sdi":
+                spec["device"] = int(device if device is not None else spec["device"])
+                spec["interlaced"] = bool(interlaced if interlaced is not None else spec.get("interlaced"))
+            if id:
+                self.conf["outputs"][self.conf["outputs"].index(self._spec("outputs", id))] = spec
+            else:
+                self.conf["outputs"].append(spec)
+            self._save()
+        return spec["id"]
+
+    def remove_output(self, id):
+        with self.lock:
+            if id in self.outputs:
+                raise Problem("Stop this output before you remove it")
+            self.conf["outputs"].remove(self._spec("outputs", id))
+            self._save()
+
+    def start_output(self, id):
+        with self.lock:
+            spec = self._spec("outputs", id)
+            if id in self.outputs:
+                return
+            if spec["kind"] == "sdi" and any(
+                    s["kind"] == "sdi" and s["device"] == spec["device"] for s in self.conf["inputs"]):
+                raise Problem("This SDI connection is already used as an input")
+            output = Output(self, spec)
+            if output.encoded and not self.encoder:
+                self.encoder = Encoder(self)
+                self.encoder.start()
+            self.outputs[id] = output
+            output.start()
+            self.outputs_running = tuple(self.outputs.values())
+            self.on_change()
+
+    def stop_output(self, id):
+        with self.lock:
+            output = self.outputs.get(id)
+            if not output:
+                return
+            output.stop(wait=20)
+            del self.outputs[id]
+            self.outputs_running = tuple(self.outputs.values())
+            if self.encoder and not any(o.encoded for o in self.outputs_running):
+                encoder, self.encoder = self.encoder, None
+                encoder.stop()
+            self.on_change()
+
+    def on_program(self, sample, is_video):
+        encoder = self.encoder
+        if encoder:
+            encoder.push(sample, is_video)
+        for output in self.outputs_running:
+            if not output.encoded:
+                output.push(sample, is_video)
+
+    # -- settings
+    def set_format(self, format=None, bitrate=None, record_dir=None, **_):
+        with self.lock:
+            if self.on_air:
+                raise Problem("Stop all outputs before you change the broadcast format")
+            if bitrate is not None:
+                self.conf["bitrate"] = int(clamp(bitrate, 500, 50000))
+            if record_dir is not None:
+                self.conf["record_dir"] = text(record_dir, 500) or self.conf["record_dir"]
+            if format is not None and format != self.conf["format"]:
+                if format not in FORMATS:
+                    raise Problem("Unknown broadcast format")
+                self.conf["format"] = format
+                self._stop_mixer()
+                self._start_mixer()
+            self._save()
+
+    # -- what Clara Frames shows
+    def state(self) -> dict:
+        def view(spec):
+            source = self.sources.get(spec["id"])
+            return {**spec, **(source.status() if source else {"state": "stopped", "error": ""})}
+
+        def view_output(spec):
+            output = self.outputs.get(spec["id"])
+            shown = {k: v for k, v in spec.items() if k != SECRET}
+            idle = {"state": "stopped", "error": "", "sent": 0, "dropped": 0, "since": None, "file": ""}
+            return {**shown, "has_key": bool(spec.get(SECRET)), **(output.status() if output else idle)}
+
+        conf = self.conf
+        return {
+            "format": conf["format"], "formats": list(FORMATS), "bitrate": conf["bitrate"],
+            "record_dir": conf["record_dir"], "transition_ms": conf["transition_ms"],
+            "live": self.live, "preview": self.preview,
+            "inputs": [view(s) for s in list(conf["inputs"])],
+            "overlays": [{**view(s), "on": s["id"] in self.overlays_on} for s in list(conf["overlays"])],
+            "outputs": [view_output(s) for s in list(conf["outputs"])],
+            "encoder": {"name": self.encoder.used, "state": self.encoder.state, "error": self.encoder.error} if self.encoder else None,
+            "devices": self.device_list, "can": self.capabilities,
+        }
+
+    def levels(self) -> dict:
+        out = {i: s.level for i, s in list(self.sources.items()) if s.level}
+        out["program"] = self.program.level if self.program else []
+        return out
+
+
+def text(value, longest=120) -> str:
+    return value.strip()[:longest] if isinstance(value, str) else ""
+
+
+def clamp(value, low, high) -> float:
+    value = float(value)
+    if value != value:
+        raise ValueError("not a number")
+    return min(max(value, low), high)
+
+
+def move(now, target, step):
+    return min(now + step, target) if now < target else max(now - step, target)
+
+
+def setp(pad, name, value):
+    if abs(pad.get_property(name) - value) > 1e-6:
+        pad.set_property(name, float(value))

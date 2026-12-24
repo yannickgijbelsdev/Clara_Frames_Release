@@ -1,0 +1,147 @@
+"""The connection with the Studio page in Clara Frames. Only this computer can connect, and in a
+browser only the Clara Frames website."""
+import asyncio
+import json
+import logging
+
+from aiohttp import WSCloseCode, WSMsgType, web
+
+from . import __version__
+from .config import PORT, allowed_origins
+from .engine import Engine, Problem
+
+log = logging.getLogger("studio")
+
+COMMANDS = {"add_input", "update_input", "remove_input", "restart_input", "set_preview", "take", "fade_to_black",
+            "set_transition", "add_overlay", "show_overlay", "remove_overlay", "save_output", "remove_output",
+            "start_output", "stop_output", "set_format", "scan"}
+
+
+class Server:
+    def __init__(self, engine: Engine, port: int = PORT):
+        self.engine, self.port = engine, port
+        self.clients = {}   # websocket -> the newest picture per input that still has to be sent
+        self.changed = asyncio.Event()
+        self.loop = None
+
+    def app(self) -> web.Application:
+        app = web.Application()
+        app.router.add_get("/", self.home)
+        app.router.add_get("/ws", self.ws)
+        app.on_startup.append(self._startup)
+        app.on_shutdown.append(self._shutdown)
+        return app
+
+    async def _startup(self, _app):
+        self.loop = asyncio.get_running_loop()
+        self.engine.on_thumb = lambda name, jpeg: self.loop.call_soon_threadsafe(self._thumb, name, jpeg)
+        self.engine.on_change = lambda: self.loop.call_soon_threadsafe(self.changed.set)
+        self.tasks = [asyncio.create_task(self._send_state()), asyncio.create_task(self._send_levels()),
+                      asyncio.create_task(self._watch_devices())]
+
+    async def _shutdown(self, _app):
+        for task in self.tasks:
+            task.cancel()
+        for ws in list(self.clients):
+            await ws.close(code=WSCloseCode.GOING_AWAY)
+
+    def _allowed_host(self, request) -> bool:
+        # Another website can point its own name at this computer, but then the name gives it away.
+        return request.host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+
+    async def home(self, request):
+        if not self._allowed_host(request):
+            raise web.HTTPForbidden()
+        return web.Response(text="Clara Frames Studio is running. Open the Studio page in Clara Frames to use it.")
+
+    async def ws(self, request):
+        if not self._allowed_host(request) or request.headers.get("Origin") not in allowed_origins():
+            raise web.HTTPForbidden(text="Only Clara Frames can control the studio")
+        ws = web.WebSocketResponse(heartbeat=15, max_msg_size=64 * 1024)
+        await ws.prepare(request)
+        self.clients[ws] = {}
+        new_picture = self.clients[ws]["event"] = asyncio.Event()
+        sender = asyncio.create_task(self._send_pictures(ws, new_picture))
+        try:
+            await ws.send_json({"type": "hello", "version": __version__})
+            await ws.send_json({"type": "state", "state": self.engine.state()})
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    asyncio.create_task(self._command(ws, msg.data))
+        finally:
+            sender.cancel()
+            self.clients.pop(ws, None)
+        return ws
+
+    async def _command(self, ws, raw):
+        reply = {"type": "reply", "id": None, "ok": True}
+        try:
+            data = json.loads(raw)
+            reply["id"] = data.get("id")
+            name, args = data.get("cmd"), data.get("args") or {}
+            if name not in COMMANDS:
+                raise Problem("Unknown command. Is Clara Frames Studio up to date?")
+            reply["result"] = await asyncio.to_thread(getattr(self.engine, name), **args)
+        except Problem as e:
+            reply.update(ok=False, error=str(e))
+        except (TypeError, ValueError, AttributeError, KeyError):
+            log.exception("Command failed")
+            reply.update(ok=False, error="Clara Frames Studio did not understand this")
+        except Exception as e:  # noqa: BLE001 - tell the user instead of closing the connection
+            log.exception("Command failed")
+            reply.update(ok=False, error=str(e))
+        self.changed.set()
+        await self._send(ws, json.dumps(reply))
+
+    @staticmethod
+    async def _send(ws, data):
+        try:
+            await (ws.send_bytes(data) if isinstance(data, bytes) else ws.send_str(data))
+        except (ConnectionError, RuntimeError):
+            pass
+
+    async def _broadcast(self, message):
+        text = json.dumps(message)
+        for ws in list(self.clients):
+            await self._send(ws, text)
+
+    async def _send_state(self):
+        last = None
+        while True:
+            try:
+                await asyncio.wait_for(self.changed.wait(), 0.5)
+            except asyncio.TimeoutError:
+                pass
+            self.changed.clear()
+            state = self.engine.state()
+            if state != last and self.clients:
+                last = state
+                await self._broadcast({"type": "state", "state": state})
+
+    async def _send_levels(self):
+        while True:
+            await asyncio.sleep(0.1)
+            if self.clients:
+                await self._broadcast({"type": "levels", "levels": self.engine.levels()})
+
+    async def _watch_devices(self):
+        while True:
+            await asyncio.sleep(5)
+            if self.clients:
+                await asyncio.to_thread(self.engine.scan)
+
+    def _thumb(self, name, jpeg):
+        for waiting in self.clients.values():
+            waiting[name] = jpeg
+            waiting["event"].set()
+
+    async def _send_pictures(self, ws, event):
+        """A picture is its name, a zero byte and the JPEG. A slow browser skips pictures."""
+        while True:
+            await event.wait()
+            event.clear()
+            waiting = self.clients.get(ws, {})
+            for name in [n for n in waiting if n != "event"]:
+                jpeg = waiting.pop(name, None)
+                if jpeg:
+                    await self._send(ws, name.encode() + b"\0" + jpeg)

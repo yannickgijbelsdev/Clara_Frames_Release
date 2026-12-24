@@ -1,0 +1,9 @@
+aiohttp==3.14.5
+gstreamer-libs==1.28.10; sys_platform != "linux"
+gstreamer-plugins==1.28.10; sys_platform != "linux"
+gstreamer-plugins-gpl==1.28.10; sys_platform != "linux"
+gstreamer-plugins-gpl-restricted==1.28.10; sys_platform != "linux"
+gstreamer-plugins-restricted==1.28.10; sys_platform != "linux"
+gstreamer-python==1.28.10; sys_platform != "linux"
+pillow==13.0.0
+websockets==17.4

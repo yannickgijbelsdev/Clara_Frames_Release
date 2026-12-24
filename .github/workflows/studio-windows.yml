@@ -1,0 +1,29 @@
+# Installs Clara Frames Studio on a real Windows machine and broadcasts test pictures with it.
+name: Studio on Windows
+on:
+  push:
+    paths: ["backend/studio/**", ".github/workflows/studio-windows.yml"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend/studio
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clara Frames Studio
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoStart
+      - name: Test
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          $app = "$env:LOCALAPPDATA\Clara Frames Studio"
+          & "$app\uv.exe" pip install --quiet --python "$app\.venv\Scripts\python.exe" pytest
+          & "$app\.venv\Scripts\python.exe" -m pytest tests -q -rA 2>&1 | Tee-Object out.txt
+          $code = $LASTEXITCODE
+          $text = ((Get-Content out.txt -Tail 70) -join "%0A")
+          if ($code) { "::error title=Tests::$text" } else { "::notice title=Tests::$text" }
+          exit $code
