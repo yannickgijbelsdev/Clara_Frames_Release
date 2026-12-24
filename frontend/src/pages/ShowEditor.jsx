@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Redo2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import UndoRedo from "@/components/UndoRedo";
 import BlockForm from "@/components/show/BlockForm";
 import RunPanel from "@/components/show/RunPanel";
 import ShowCanvas from "@/components/show/ShowCanvas";
@@ -23,7 +23,6 @@ import { useShowControls, useShowLibrary, useShowRun } from "@/lib/useShow";
 const NONE = [];
 const byId = (list) => Object.fromEntries(list.map((x) => [x.id, x]));
 const drawingOf = (show) => ({ name: show.name, blocks: show.blocks, lines: show.lines });
-const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
 
 // A fresh editor per show, so an unsaved change is saved before the next one opens.
 export default function ShowEditor() {
@@ -36,7 +35,8 @@ function Editor({ id }) {
   const { can, id: mode } = useMode();
   const canEdit = can("edit"), canRun = can("air");
   const [show, setShow] = useState(null); // what the server knows, besides the drawing
-  const { value: drawing, set: setDrawing, reset, undo, redo, canUndo, canRedo } = useHistory();
+  const history = useHistory();
+  const { value: drawing, set: setDrawing, reset } = history;
   const [selected, setSelected] = useState(null);
   const panel = useRef(null);
   const lib = useShowLibrary(show?.workspace_id);
@@ -56,19 +56,6 @@ function Editor({ id }) {
     refresh();
   };
   const status = useAutoSave(drawing, save, 700);
-
-  useEffect(() => {
-    if (!canEdit) return undefined;
-    const key = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || typing(e)) return;
-      const k = e.key.toLowerCase();
-      if (k !== "z" && k !== "y") return;
-      e.preventDefault();
-      if (k === "y" || e.shiftKey) redo(); else undo();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [canEdit, undo, redo]);
 
   const ctx = useMemo(() => ({ scenes: byId(lib.scenes), overlays: byId(lib.overlays), designs: byId(lib.designs), walls: byId(lib.walls), flows: byId(lib.flows), sources: byId(lib.sources) }), [lib.scenes, lib.overlays, lib.designs, lib.walls, lib.flows, lib.sources]);
   const doneIds = useMemo(() => (run ? run.log.filter((x) => !x.error).map((x) => x.block) : NONE), [run]);
@@ -123,12 +110,12 @@ function Editor({ id }) {
   const problems = show.problems;
   const count = drawing.blocks.filter((b) => problems[b.id]).length;
   const automatic = drawing.blocks.some((b) => b.type === "start" && b.do !== "hand");
-  const icon = "h-9 w-9 rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 flex items-center justify-center";
 
   return (
     <AppLayout title={drawing.name || "Show"} subtitle="Draw what happens, from left to right. Then it runs by itself."
       actions={<>
         {canEdit && <AutoSaveBadge status={status} saved={run && !run.rehearsal ? "Saved · from the next run" : "Saved"} />}
+        {canEdit && <UndoRedo history={history} />}
         <SecondaryButton onClick={() => nav(mode === "operator" ? "/operator" : "/flows")}>Back</SecondaryButton>
         {canRun && <>
           {(automatic || on) && <label className="flex items-center gap-2 h-10 px-4 rounded-full bg-white border border-black/[0.08] text-sm font-medium text-zinc-700">
@@ -152,12 +139,6 @@ function Editor({ id }) {
             </div>
           )}
           <div className="relative h-[62vh] min-h-[420px]" data-testid="show-canvas">
-            {canEdit && (
-              <span className="absolute right-3 top-3 z-10 flex rounded-full border border-zinc-100 bg-white">
-                <button type="button" className={icon} title="Undo" aria-label="Undo" onClick={undo} disabled={!canUndo} data-testid="show-undo"><Undo2 className="h-4 w-4" /></button>
-                <button type="button" className={icon} title="Redo" aria-label="Redo" onClick={redo} disabled={!canRedo} data-testid="show-redo"><Redo2 className="h-4 w-4" /></button>
-              </span>
-            )}
             <ShowCanvas blocks={drawing.blocks} lines={drawing.lines} problems={problems} paths={run?.paths || NONE} doneIds={doneIds} ctx={ctx} skew={skew} canEdit={canEdit}
               selected={selected} onSelect={select} onMove={patch} onConnect={connect} onRemove={remove} onAdd={add} />
           </div>

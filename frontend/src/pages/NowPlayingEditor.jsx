@@ -7,12 +7,14 @@ import { ImageUpload } from "@/components/ImageUpload";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import NowPlayingView from "@/components/NowPlayingView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import UndoRedo from "@/components/UndoRedo";
 import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
 import { Input } from "@/components/ui/input";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { PRESETS, SONG_SOURCES, sampleSong, useEngine } from "@/lib/nowPlaying";
 import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { useHistory } from "@/lib/useHistory";
 
 const TABS = ["Cover", "Movement", "Effects", "Text", "Song"];
 
@@ -20,7 +22,8 @@ export default function NowPlayingEditor() {
   const { id } = useParams();
   const nav = useNavigate();
   const engine = useEngine();
-  const [design, setDesign] = useState(null);
+  const history = useHistory();
+  const { value: design, set: setDesign, reset } = history;
   const [sources, setSources] = useState([]);
   const [fonts, setFonts] = useState([]);
   const [values, setValues] = useState({});
@@ -31,8 +34,8 @@ export default function NowPlayingEditor() {
   const drag = useRef(null);
 
   useEffect(() => {
-    api.get(`/now-playing/${id}`).then(({ data }) => setDesign(data)).catch(() => { toast.error("Design not found"); nav("/now-playing"); });
-  }, [id, nav]);
+    api.get(`/now-playing/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Design not found"); nav("/now-playing"); });
+  }, [id, nav, reset]);
   const ws = design?.workspace_id;
   useEffect(() => {
     if (!ws) return undefined;
@@ -93,6 +96,7 @@ export default function NowPlayingEditor() {
     <AppLayout title={design.name} subtitle="Style the song on air. Changes go live in vMix by themselves."
       actions={<>
         <AutoSaveBadge status={status} />
+        <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/now-playing")}>Back</SecondaryButton>
         <SecondaryButton data-testid="np-live" onClick={async () => { try { await save(); setLive(true); } catch (e) { toast.error("Save failed"); } }}>Live view</SecondaryButton>
         <PrimaryButton data-testid="np-link" onClick={() => navigator.clipboard.writeText(link).then(() => toast.success("vMix link copied")).catch(() => toast.error("Could not copy"))}>Copy vMix link</PrimaryButton>

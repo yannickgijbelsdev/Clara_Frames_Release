@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import UndoRedo from "@/components/UndoRedo";
 import FlowDiagram from "@/components/flow/FlowDiagram";
 import Inspector from "@/components/flow/Inspector";
 import OverlayPicker from "@/components/flow/OverlayPicker";
@@ -14,6 +15,7 @@ import { useFlowControls } from "@/components/flow/useFlowControls";
 import { flowAfter, flowSeconds, flowSteps, flowTriggers, itemSeconds, nextStartMs, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { useHistory } from "@/lib/useHistory";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -83,7 +85,8 @@ export default function FlowEditor() {
 
 function Editor({ id }) {
   const nav = useNavigate();
-  const [flow, setFlow] = useState(null);
+  const history = useHistory();
+  const { value: flow, set: setFlow, reset, sync } = history;
   const [assets, setAssets] = useState([]);
   const [selection, setSelection] = useState(null);
   const [adding, setAdding] = useState(null); // null, "item", or the place that gets another random overlay
@@ -92,15 +95,16 @@ function Editor({ id }) {
   const { pancartes, panById, sources, scenes, sourceValues } = data;
 
   useEffect(() => {
-    api.get(`/flows/${id}`).then(({ data: d }) => setFlow(prepare(d))).catch(() => { toast.error("Flow not found"); nav("/flows"); });
-  }, [id, nav]);
+    api.get(`/flows/${id}`).then(({ data: d }) => reset(prepare(d))).catch(() => { toast.error("Flow not found"); nav("/flows"); });
+  }, [id, nav, reset]);
   useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []))).catch(() => {}); }, []);
 
   const set = (patch) => setFlow((f) => ({ ...f, ...patch }));
   const saved = useMemo(() => (flow ? JSON.stringify(payload(flow)) : null), [flow]);
   const save = () => api.put(`/flows/${flow.id}`, payload(flow));
   const status = useAutoSave(saved, save, 1000);
-  const controls = useFlowControls((_, patch) => setFlow((f) => ({ ...f, ...Object.fromEntries(CONTROL.filter((k) => k in patch).map((k) => [k, patch[k]])) })));
+  // On air or stopped is not an edit, so undo leaves it alone.
+  const controls = useFlowControls((_, patch) => sync((f) => ({ ...f, ...Object.fromEntries(CONTROL.filter((k) => k in patch).map((k) => [k, patch[k]])) })));
 
   const steps = useMemo(() => (flow ? flowSteps(flow) : []), [flow]);
   const flows = useMemo(() => (flow ? data.flows.map((f) => (f.id === flow.id ? flow : f)) : []), [data.flows, flow]);
@@ -132,6 +136,7 @@ function Editor({ id }) {
     <AppLayout title={flow.name} subtitle={placed.length ? `In ${placed.map((s) => s.name).join(", ")}` : data.loaded ? "Not in a scene yet, so it cannot come on screen" : " "}
       actions={<>
         <AutoSaveBadge status={status} />
+        <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/flows")}>All flows</SecondaryButton>
         {flow.paused
           ? <SecondaryButton data-testid="flow-resume" onClick={() => controls.resume(flow)}>Resume</SecondaryButton>

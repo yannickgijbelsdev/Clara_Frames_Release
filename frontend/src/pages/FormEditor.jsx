@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import UndoRedo from "@/components/UndoRedo";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { Save, ArrowLeft, Plus, Trash2, ArrowUp, ArrowDown, Copy, Eye, EyeOff, Link2, Music } from "lucide-react";
+import { useHistory } from "@/lib/useHistory";
 import SongPicker from "@/components/SongPicker";
 
 const FIELD_TYPES = ["text", "email", "number", "tel", "textarea", "select", "checkbox", "song_pick"];
@@ -31,13 +33,14 @@ function UrlBox({ label, url, testid }) {
 export default function FormEditor() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [form, setForm] = useState(null);
+  const history = useHistory();
+  const { value: form, set: setForm, reset, replace } = history;
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState({});
 
   useEffect(() => {
-    api.get(`/forms/${id}`).then(({ data }) => setForm(data)).catch(() => { toast.error("Form not found"); nav("/forms"); });
-  }, [id]);
+    api.get(`/forms/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Form not found"); nav("/forms"); });
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fields = form?.fields || [];
   const setFields = (next) => setForm((f) => ({ ...f, fields: next }));
@@ -64,7 +67,7 @@ export default function FormEditor() {
     setSaving(true);
     try {
       const { data } = await api.put(`/forms/${id}`, { name: form.name, description: form.description || "", fields: clean });
-      setForm(data);
+      replace(data);
       if (!silent) toast.success("Form saved");
     } catch (e) { toast.error("Save failed"); }
     setSaving(false);
@@ -79,6 +82,7 @@ export default function FormEditor() {
   return (
     <AppLayout title={form.name} subtitle="Build your form fields. Choose which fields appear directly in Messages."
       actions={<>
+        <UndoRedo history={history} />
         <SecondaryButton icon={ArrowLeft} onClick={() => nav("/forms")}>Back</SecondaryButton>
         <PrimaryButton icon={Save} data-testid="save-form-btn" onClick={() => save(false)}>{saving ? "Saving…" : "Save"}</PrimaryButton>
       </>}>

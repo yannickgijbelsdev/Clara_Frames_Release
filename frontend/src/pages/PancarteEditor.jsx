@@ -15,13 +15,16 @@ import { toast } from "sonner";
 import { Save, ArrowLeft, Link2, Radio } from "lucide-react";
 import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { BACKEND } from "@/lib/api";
+import UndoRedo from "@/components/UndoRedo";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
+import { useHistory } from "@/lib/useHistory";
 
 export default function PancarteEditor() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [pan, setPan] = useState(null);
+  const history = useHistory();
+  const { value: pan, set: setPan, reset } = history;
   const [sources, setSources] = useState([]);
   const [overlays, setOverlays] = useState([]);
   const [customFonts, setCustomFonts] = useState([]);
@@ -32,9 +35,9 @@ export default function PancarteEditor() {
   const [liveOpen, setLiveOpen] = useState(false);
 
   useEffect(() => {
-    api.get(`/pancartes/${id}`).then(({ data }) => setPan(data)).catch(() => { toast.error("Overlay not found"); nav("/overlays"); });
+    api.get(`/pancartes/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Overlay not found"); nav("/overlays"); });
     api.get("/sources").then(({ data }) => setSources(data)).catch(() => {});
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!pan?.workspace_id) return;
@@ -51,7 +54,7 @@ export default function PancarteEditor() {
 
   const updateEl = useCallback((elId, patch) => {
     setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, ...patch } : e) }));
-  }, []);
+  }, [setPan]);
   const updateProps = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, props: { ...e.props, ...patch } } : e) }));
   const updateStyle = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, style: { ...e.style, ...patch } } : e) }));
   const addEl = (type) => { const el = templates[type](); setPan((s) => ({ ...s, elements: [...s.elements, el] })); setSelId(el.id); };
@@ -76,6 +79,7 @@ export default function PancarteEditor() {
     <AppLayout title={pan.name} subtitle="Design this overlay — its own background and freely-placed elements."
       actions={<>
         <AutoSaveBadge status={autoStatus} />
+        <UndoRedo history={history} />
         <SecondaryButton icon={ArrowLeft} onClick={() => nav("/overlays")}>Back</SecondaryButton>
         <SecondaryButton icon={Link2} data-testid="copy-overlay-link" onClick={() => { try { navigator.clipboard.writeText(`${BACKEND}/api/public/overlay/${pan.public_token}/overlay`); toast.success("vMix overlay link copied"); } catch (e) { toast.error("Could not copy"); } }}>vMix link</SecondaryButton>
         <SecondaryButton icon={Radio} data-testid="live-overlay-btn" onClick={async () => { await save(true); setLiveOpen(true); }}>Live view</SecondaryButton>

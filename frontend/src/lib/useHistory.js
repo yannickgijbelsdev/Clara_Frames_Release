@@ -2,9 +2,13 @@ import { useCallback, useRef, useState } from "react";
 
 const MERGE_MS = 600; // a drag or a typed word is one step
 
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 /**
- * State with undo. `reset` loads something without making it a step; `set`
- * takes a value or an updater, like useState. Quick changes in a row count as one.
+ * State with undo. `set` takes a value or an updater, like useState; quick
+ * changes in a row count as one step, and a click that changes nothing is none.
+ * Without making a step: `reset` loads something new, `replace` swaps what is
+ * there now, and `sync` changes every version, for what undo must not touch.
  */
 export function useHistory() {
   const now = useRef(null);
@@ -18,12 +22,19 @@ export function useHistory() {
 
   const set = useCallback((next) => {
     const value = typeof next === "function" ? next(now.current) : next;
-    if (value === now.current) return;
+    if (same(value, now.current)) return;
     const t = Date.now();
     if (t - last.current > MERGE_MS) past.current = [...past.current.slice(-49), now.current];
     last.current = t;
     future.current = [];
     put(value);
+  }, [put]);
+
+  const replace = useCallback((v) => { last.current = 0; put(v); }, [put]);
+  const sync = useCallback((fn) => {
+    past.current = past.current.map(fn);
+    future.current = future.current.map(fn);
+    put(fn(now.current));
   }, [put]);
 
   const move = (from, to) => {
@@ -37,5 +48,5 @@ export function useHistory() {
   const undo = useCallback(() => move(past, future), []); // eslint-disable-line react-hooks/exhaustive-deps
   const redo = useCallback(() => move(future, past), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { value: now.current, set, reset, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  return { value: now.current, set, reset, replace, sync, undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
 }

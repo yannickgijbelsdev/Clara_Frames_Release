@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Eye, EyeOff, Film, PaintBucket, Redo2, Undo2 } from "lucide-react";
+import { Eye, EyeOff, Film, PaintBucket } from "lucide-react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { SecondaryButton } from "@/components/PrimaryButton";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
 import LayersPanel from "@/components/LayersPanel";
+import UndoRedo from "@/components/UndoRedo";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import AddMenu from "@/components/scene/AddMenu";
 import BackgroundPanel from "@/components/scene/BackgroundPanel";
@@ -20,7 +21,6 @@ import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-500 hover:bg-white hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent transition-colors";
 // Hands back the same scene when nothing changed, so a plain click is not an edit.
 const patchIn = (scene, key, id, patch) => {
   const item = (scene[key] || []).find((x) => x.id === id);
@@ -31,7 +31,8 @@ const patchIn = (scene, key, id, patch) => {
 export default function SceneEditor() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { value: scene, set: setScene, reset, undo, redo, canUndo, canRedo } = useHistory();
+  const history = useHistory();
+  const { value: scene, set: setScene, reset, replace } = history;
   const [sources, setSources] = useState([]);
   const [overlays, setOverlays] = useState([]);
   const [customFonts, setCustomFonts] = useState([]);
@@ -101,12 +102,6 @@ export default function SceneEditor() {
   onKey.current = (e) => {
     // Typing, menus and dialogs keep their own keys.
     if (!scene || liveOpen || e.defaultPrevented || e.target.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=listbox], [role=combobox], [role=menu]")) return;
-    const key = e.key.toLowerCase();
-    if ((e.metaKey || e.ctrlKey) && (key === "z" || key === "y")) {
-      e.preventDefault();
-      if (key === "y" || e.shiftKey) redo(); else undo();
-      return;
-    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const item = sel || selFlow;
     if (!item) return;
@@ -133,7 +128,8 @@ export default function SceneEditor() {
     <AppLayout title={scene.name}
       actions={<>
         <AutoSaveBadge status={saveStatus} />
-        {saveStatus === "error" && <SecondaryButton data-testid="retry-save-btn" onClick={() => setScene((s) => ({ ...s }))}>Try again</SecondaryButton>}
+        {saveStatus === "error" && <SecondaryButton data-testid="retry-save-btn" onClick={() => replace({ ...scene })}>Try again</SecondaryButton>}
+        <UndoRedo history={history} />
         <SecondaryButton data-testid="live-view-btn" onClick={preview}>Preview</SecondaryButton>
         <VmixButton scene={scene} />
       </>}>
@@ -161,16 +157,14 @@ export default function SceneEditor() {
         </div>
 
         <div className="bg-zinc-100 rounded-3xl clara-soft p-3 order-1 lg:order-none">
-          <div className="flex items-center gap-1 mb-2">
-            <button type="button" className={iconButton} data-testid="undo-btn" title="Undo" aria-label="Undo" onClick={undo} disabled={!canUndo}><Undo2 className="h-4 w-4" /></button>
-            <button type="button" className={iconButton} data-testid="redo-btn" title="Redo" aria-label="Redo" onClick={redo} disabled={!canRedo}><Redo2 className="h-4 w-4" /></button>
-            {placements.length > 0 && (
+          {placements.length > 0 && (
+            <div className="flex justify-end mb-2">
               <button type="button" data-testid="toggle-flow-preview" aria-pressed={showFlows} onClick={() => setShowFlows((v) => !v)}
-                className="ml-auto h-9 px-3 inline-flex items-center gap-1.5 rounded-full text-xs font-medium text-zinc-600 hover:bg-white transition-colors">
+                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-full text-xs font-medium text-zinc-600 hover:bg-white transition-colors">
                 {showFlows ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}{showFlows ? "Flows shown" : "Flows hidden"}
               </button>
-            )}
-          </div>
+            </div>
+          )}
           <div className="rounded-2xl overflow-hidden ring-1 ring-zinc-300 shadow-inner">
             <SceneCanvas scene={scene} editable selectedId={sel?.id} onSelect={selectEl} onUpdate={updateEl}
               selectedFlowId={selFlow?.id} onSelectFlow={selectFlow} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />

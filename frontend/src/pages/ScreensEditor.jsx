@@ -5,6 +5,7 @@ import api, { BACKEND, apiErr } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { Pick, Row, Toggle } from "@/components/fields";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import UndoRedo from "@/components/UndoRedo";
 import { Pill, RowButton } from "@/components/shell/Overview";
 import ItemsEditor from "@/components/screens/ItemsEditor";
 import WallView from "@/components/screens/WallView";
@@ -13,6 +14,7 @@ import { injectFontFaces } from "@/lib/fonts";
 import { SONG_SOURCES } from "@/lib/nowPlaying";
 import { ARRANGEMENTS, SIZES, arrange, newItem, newScreen, screenLink, useScreensEngine, useScreensLibrary } from "@/lib/screens";
 import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { useHistory } from "@/lib/useHistory";
 
 const tvAddress = `${(BACKEND || window.location.origin).replace(/^https?:\/\//, "")}/tv`;
 
@@ -68,7 +70,8 @@ export default function ScreensEditor() {
   const { id } = useParams();
   const nav = useNavigate();
   const engine = useScreensEngine();
-  const [wall, setWall] = useState(null);
+  const history = useHistory();
+  const { value: wall, set: setWall, reset } = history;
   const [off, setOff] = useState(false);
   const [selected, setSelected] = useState(null); // null: all screens together
   const [gap, setGap] = useState(2);
@@ -79,8 +82,8 @@ export default function ScreensEditor() {
   const { lib, values } = useScreensLibrary(ws);
 
   useEffect(() => {
-    api.get(`/screens/${id}`).then(({ data }) => { setOff(!!data.off); setWall(data); }).catch(() => { toast.error("Screens not found"); nav("/screens"); });
-  }, [id, nav]);
+    api.get(`/screens/${id}`).then(({ data }) => { setOff(!!data.off); reset(data); }).catch(() => { toast.error("Screens not found"); nav("/screens"); });
+  }, [id, nav, reset]);
   useEffect(() => {
     if (!ws) return;
     api.get(`/sources?workspace_id=${ws}`).then(({ data }) => setSources(data)).catch(() => {});
@@ -126,6 +129,7 @@ export default function ScreensEditor() {
     <AppLayout title={wall.name} subtitle="Drag the screens to where they hang. Changes are on the TVs within a few seconds."
       actions={<>
         <AutoSaveBadge status={status} where="on the TVs" />
+        <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/screens")}>Back</SecondaryButton>
         <SecondaryButton onClick={identify} data-testid="screens-identify">Show numbers</SecondaryButton>
         <PrimaryButton onClick={black} aria-pressed={off} data-testid="screens-off">{off ? "Turn the picture on" : "Make all black"}</PrimaryButton>
