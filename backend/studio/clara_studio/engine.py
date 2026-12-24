@@ -7,6 +7,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from .autocut import Director
 from .clara import ClaraError, ClaraOutput, call
 from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
@@ -133,6 +134,9 @@ class Engine:
         self._overlay_gains = {}
         self._fade = 0
         self._mixing = threading.Event()
+        self.auto_cut = False       # off after a start: somebody has to choose it
+        self.director = Director()
+        self._cut_at = 0
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -147,6 +151,7 @@ class Engine:
         with self.lock:
             self._start_mixer()
         threading.Thread(target=self._mix_loop, name="fades", daemon=True).start()
+        threading.Thread(target=self._auto_cut_loop, name="auto cut", daemon=True).start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
@@ -284,6 +289,10 @@ class Engine:
             self._close(id)
             self.conf["inputs"].remove(spec)
             self._gains.pop(id, None)
+            auto = self.conf["auto_cut"]
+            auto["links"] = {sound: camera for sound, camera in auto["links"].items() if id not in (sound, camera)}
+            auto["wide"] = "" if auto["wide"] == id else auto["wide"]
+            self.auto_cut = self.auto_cut and bool(auto["links"])
             self.live = None if self.live == id else self.live
             self.preview = None if self.preview == id else self.preview
             self._save()
@@ -302,7 +311,12 @@ class Engine:
         self.on_change()
 
     def take(self, id=None, fade=False):
-        """Put an input live: at once, or with a fade."""
+        """Put an input live: at once, or with a fade. Whoever does this takes over from the automatic cuts."""
+        with self.lock:
+            self._cut(id, fade)
+            self.auto_cut = False
+
+    def _cut(self, id, fade, keep_preview=False):
         with self.lock:
             target = id or self.preview
             if target is None:
@@ -310,8 +324,10 @@ class Engine:
             if self._spec("inputs", target)["kind"] == "audio":
                 raise Problem("This input has no picture")
             old, self.live = self.live, target
+            self._cut_at = time.monotonic()
             if old != target:
-                self.preview = old
+                if not keep_preview or self.preview in (None, target):
+                    self.preview = old
                 old_slot = self.sources[old].slot if old in self.sources else None
                 for source in self.sources.values():
                     if source.kind != "overlay":
@@ -323,6 +339,7 @@ class Engine:
 
     def fade_to_black(self):
         with self.lock:
+            self.auto_cut = False
             self.preview, self.live = self.live or self.preview, None
             self._fade = self.conf["transition_ms"] / 1000
             self.on_change()
@@ -331,6 +348,54 @@ class Engine:
         with self.lock:
             self.conf["transition_ms"] = int(clamp(ms, 100, 5000))
             self._save()
+
+    # -- automatic cuts: the camera follows who is speaking
+    def set_auto_cut(self, on=None, links=None, wide=None, min_shot=None, threshold=None, fade=None, **_):
+        with self.lock:
+            auto = dict(self.conf["auto_cut"])
+            sounds = {s["id"] for s in self.conf["inputs"]}
+            cameras = {s["id"] for s in self.conf["inputs"] if s["kind"] != "audio"}
+            if links is not None:
+                auto["links"] = {s: c for s, c in dict(links).items() if s in sounds and c in cameras}
+            if wide is not None:
+                auto["wide"] = wide if wide in cameras else ""
+            if min_shot is not None:
+                auto["min_shot"] = clamp(min_shot, 1, 60)
+            if threshold is not None:
+                auto["threshold"] = clamp(threshold, -60, -10)
+            if fade is not None:
+                auto["fade"] = bool(fade)
+            on = self.auto_cut if on is None else bool(on)
+            if on and not auto["links"]:
+                raise Problem("Choose a camera for at least one microphone first")
+            if on and not self.auto_cut:
+                self.director = Director()
+            self.conf["auto_cut"], self.auto_cut = auto, on
+            self._save()
+
+    def _auto_cut_loop(self):
+        while not self._mixing.wait(0.1):
+            try:
+                self._auto_cut_step(time.monotonic())
+            except Problem:  # the input was removed just now
+                pass
+            except Exception:  # noqa: BLE001 - the broadcast goes on
+                log.exception("Automatic cut failed")
+
+    def _auto_cut_step(self, now):
+        auto = self.conf["auto_cut"]
+        if not self.auto_cut:
+            return
+        sources = dict(self.sources)
+        works = {i for i, s in sources.items() if s.state == "running" and (s.picture or s.kind == "audio")}
+        levels = {i: max(sources[i].level or [-90]) for i in auto["links"] if i in works and not sources[i].spec["muted"]}
+        links = {s: c for s, c in auto["links"].items() if c in works}
+        wide = auto["wide"] if auto["wide"] in works else ""
+        target = self.director.look(now, levels, links, wide, self.live, auto["threshold"])
+        if target and target != self.live and (now - self._cut_at >= auto["min_shot"] or self.live not in works):
+            with self.lock:
+                if self.auto_cut:  # nobody took over in the meantime
+                    self._cut(target, auto["fade"], keep_preview=True)
 
     def _mix_loop(self):
         """Moves pictures and sound to where they should be, 200 times a second at most."""
@@ -551,6 +616,7 @@ class Engine:
             "format": conf["format"], "formats": list(FORMATS), "bitrate": conf["bitrate"],
             "record_dir": conf["record_dir"], "transition_ms": conf["transition_ms"],
             "live": self.live, "preview": self.preview,
+            "auto_cut": {**conf["auto_cut"], "on": self.auto_cut, "speaking": list(self.director.speaking) if self.auto_cut else []},
             "inputs": [view(s) for s in list(conf["inputs"])],
             "overlays": [{**view(s), "on": s["id"] in self.overlays_on} for s in list(conf["overlays"])],
             "outputs": [view_output(s) for s in list(conf["outputs"])],

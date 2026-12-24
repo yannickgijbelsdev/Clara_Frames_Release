@@ -2,8 +2,6 @@
 import json
 import logging
 import os
-import shutil
-import tempfile
 import threading
 import time
 import urllib.error
@@ -11,7 +9,6 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from pathlib import Path
 
 from . import __version__
 from .gst import Gst
@@ -66,21 +63,39 @@ class ClaraOutput(Output):
         super().__init__(engine, spec)
         self.encoded = True
         self.key = key
-        self.folder = None
         self.sender = None
         self._opened_at = 0
+        self._piece = bytearray()
+        self._finished = deque()    # pieces of which the length is not known yet
 
     def build(self):
         self._offset, self._waiting = None, True
-        self.folder = Path(tempfile.mkdtemp(prefix="clara-live-"))
+        self._piece, self._finished = bytearray(), deque()
         self.sender = Sender(self)
         pipeline = Gst.parse_launch(
             f"splitmuxsink name=out muxer=mpegtsmux reset-muxer=false max-size-time={PIECE_SECONDS * Gst.SECOND} "
             f"appsrc name=v {APPSRC} ! h264parse config-interval=-1 ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! out.video "
             f"appsrc name=a {APPSRC} ! aacparse ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! out.audio_0")
-        pipeline.get_by_name("out").set_property("location", str(self.folder / "%06d.ts"))
+        # In memory: Windows does not let go of a file in time to remove it.
+        sink = Gst.ElementFactory.make("appsink")
+        for name, value in (("sync", False), ("async", False), ("emit-signals", True)):
+            sink.set_property(name, value)
+        sink.connect("new-sample", self._collect)
+        sink.connect("eos", self._piece_done)
+        pipeline.get_by_name("out").set_property("sink", sink)
         self._video, self._audio = pipeline.get_by_name("v"), pipeline.get_by_name("a")
         return pipeline
+
+    def _collect(self, sink):
+        sample = sink.emit("pull-sample")
+        if sample:
+            buf = sample.get_buffer()
+            self._piece += buf.extract_dup(0, buf.get_size())
+        return Gst.FlowReturn.OK
+
+    def _piece_done(self, _sink):
+        self._finished.append(bytes(self._piece))
+        self._piece = bytearray()
 
     def on_message(self, msg):
         s = msg.get_structure() if msg.type == Gst.MessageType.ELEMENT else None
@@ -89,7 +104,8 @@ class ClaraOutput(Output):
             self._opened_at = s.get_value("running-time")
         elif name == "splitmuxsink-fragment-closed":
             seconds = (s.get_value("running-time") - self._opened_at) / Gst.SECOND
-            self.sender.add(Path(s.get_value("location")), seconds)
+            if self._finished:
+                self.sender.add(self._finished.popleft(), seconds)
 
     def finish(self):
         video, audio, self._video, self._audio = self._video, self._audio, None, None
@@ -108,8 +124,6 @@ class ClaraOutput(Output):
         if self.sender:
             self.sender.stop.set()
         super()._teardown()
-        if self.folder:
-            shutil.rmtree(self.folder, ignore_errors=True)
 
 
 class Sender:
@@ -123,10 +137,7 @@ class Sender:
         self.thread = threading.Thread(target=self._loop, name=f"{output.name} sender", daemon=True)
         self.thread.start()
 
-    def add(self, path: Path, seconds: float):
-        # Read now: the folder disappears when the output stops.
-        data = path.read_bytes()
-        path.unlink(missing_ok=True)
+    def add(self, data: bytes, seconds: float):
         if data and seconds > 0:
             self.waiting.append((self.count, seconds, data))
             self.count += 1

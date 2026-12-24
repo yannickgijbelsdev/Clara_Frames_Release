@@ -209,6 +209,97 @@ function EditInput({ input, onClose, send, live }) {
   );
 }
 
+/** Cuts to the camera of whoever is speaking. */
+function AutoCut({ state, send, onEdit }) {
+  const auto = state.auto_cut;
+  const names = Object.fromEntries(state.inputs.map((i) => [i.id, i.name]));
+  const ready = Object.keys(auto.links).length > 0;
+  const status = !ready ? "Choose which camera belongs to which microphone."
+    : !auto.on ? "Off. You choose the pictures yourself."
+      : auto.speaking.length ? `Speaking: ${auto.speaking.map((id) => names[id]).join(", ")}` : "On. Nobody is speaking.";
+  return (
+    <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3" data-testid="studio-auto-cut">
+      <div className="mr-auto min-w-0">
+        <div className="text-[13px] font-semibold text-zinc-900">Cut automatically to who is speaking</div>
+        <div className="text-[12px] text-zinc-500">{status}</div>
+      </div>
+      <SecondaryButton onClick={onEdit} data-testid="studio-auto-edit">{ready ? "Change" : "Set up"}</SecondaryButton>
+      {ready && <Switch checked={auto.on} aria-label="Cut automatically" data-testid="studio-auto-on"
+        onCheckedChange={(on) => run(send("set_auto_cut", { on }))} />}
+    </div>
+  );
+}
+
+function AutoCutDialog({ state, send, onClose }) {
+  const [auto, setAuto] = useState(state.auto_cut);
+  const cameras = state.inputs.filter((i) => i.kind !== "audio");
+  const change = (changes) => setAuto((a) => ({ ...a, ...changes }));
+  const link = (sound, camera) => {
+    const { [sound]: _, ...rest } = auto.links;
+    change({ links: camera === "none" ? rest : { ...rest, [sound]: camera } });
+  };
+  const save = (e) => {
+    e.preventDefault();
+    const { links, wide, min_shot, threshold, fade } = auto;
+    run(send("set_auto_cut", { links, wide, min_shot, threshold, fade }).then(onClose));
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Automatic cuts</DialogTitle>
+          <DialogDescription>The Studio shows the camera of whoever is speaking. When you cut yourself, it stops until you turn it on again.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={save} className="space-y-5">
+          {state.inputs.length === 0 ? <p className="text-[13px] text-zinc-500">Add your cameras and microphones first.</p> : (
+            <div>
+              <div className="mb-1.5 text-[12px] font-medium text-zinc-500">When you hear this, show that camera</div>
+              <div className="clara-well divide-y divide-black/[0.05]">
+                {state.inputs.map((i) => (
+                  <div key={i.id} className="flex items-center gap-3 py-2 pl-3.5 pr-2">
+                    <Meter name={i.id} className="h-8 w-3 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{i.name}</span>
+                    <Select value={auto.links[i.id] || "none"} onValueChange={(id) => link(i.id, id)}>
+                      <SelectTrigger className="h-9 w-[170px] text-[13px]" aria-label={`Camera for ${i.name}`} data-testid={`auto-link-${i.id}`}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Does nothing</SelectItem>
+                        {cameras.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {state.inputs.some((i) => auto.links[i.id] && i.follow) && (
+            <p className="text-[12px] text-amber-700">Set these under Sound to “Always on”, or viewers miss the first words before a cut: {state.inputs.filter((i) => auto.links[i.id] && i.follow).map((i) => i.name).join(", ")}.</p>
+          )}
+          <div className="space-y-1.5"><Label>Wide shot</Label>
+            <Select value={auto.wide || "none"} onValueChange={(id) => change({ wide: id === "none" ? "" : id })}>
+              <SelectTrigger data-testid="auto-wide"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">No wide shot</SelectItem>
+                {cameras.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <p className="text-[12px] text-zinc-500">For when several people talk at the same time, or nobody does for five seconds.</p></div>
+          <div>
+            <div className="flex justify-between text-sm"><Label>Shortest shot</Label><span className="tabular-nums text-zinc-500">{auto.min_shot} seconds</span></div>
+            <Slider className="mt-3" min={1} max={15} step={0.5} value={[auto.min_shot]} aria-label="Shortest shot in seconds" onValueChange={([v]) => change({ min_shot: v })} />
+          </div>
+          <div>
+            <div className="flex justify-between text-sm"><Label>Counts as speaking from</Label><span className="tabular-nums text-zinc-500">{auto.threshold} dB</span></div>
+            <Slider className="mt-3" min={-60} max={-10} step={1} value={[auto.threshold]} aria-label="Level that counts as speaking" onValueChange={([v]) => change({ threshold: v })} />
+            <p className="mt-2 text-[12px] text-zinc-500">Higher when noise in the studio causes cuts, lower when soft voices are missed.</p>
+          </div>
+          <label className="flex items-center gap-3 text-sm text-zinc-700"><Switch checked={auto.fade} onCheckedChange={(fade) => change({ fade })} />Fade instead of cut</label>
+          <div className="flex justify-end"><PrimaryButton type="submit" data-testid="auto-save">Save</PrimaryButton></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function OverlayPanel({ state, send, scenes }) {
   const free = scenes.filter((s) => !state.overlays.some((o) => o.scene_id === s.id));
   const add = (id) => {
@@ -558,6 +649,8 @@ export default function Studio() {
             <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"} />
           </div>
 
+          {state.auto_cut && state.inputs.length > 0 && <AutoCut state={state} send={send} onEdit={() => setDialog({ type: "auto" })} />}
+
           <Section title="Inputs" count={state.inputs.length} hint="Click a picture to put it in preview.">
             {state.inputs.length === 0 ? (
               <EmptyState title="No inputs yet" hint="Add a camera, an NDI source, an SDI input or a microphone."
@@ -606,6 +699,7 @@ export default function Studio() {
           {dialog?.type === "edit" && byId[dialog.id] && <EditInput input={byId[dialog.id]} live={onAir && state.live === dialog.id} onClose={close} send={send} />}
           {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
+          {dialog?.type === "auto" && <AutoCutDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}
         </>
       )}

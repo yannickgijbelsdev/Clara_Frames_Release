@@ -16,6 +16,7 @@ FORMATS = {
 }
 
 DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], "outputs": [],
+            "auto_cut": {"links": {}, "wide": "", "min_shot": 4, "threshold": -40, "fade": False},
             "clara": [],  # connected sites of Clara: id, name, key
             "transition_ms": 500, "record_dir": ""}
 
