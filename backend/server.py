@@ -8,6 +8,7 @@ load_dotenv(ROOT_DIR / '.env')
 import io
 import re
 import uuid
+import zipfile
 import base64
 import hashlib
 import ipaddress
@@ -2968,6 +2969,35 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
     }
     await db.submissions.insert_one(sub)
     return {"ok": True, "id": sub["id"]}
+
+# ---------------------------------------------------------------------------
+# Studio: the program for the studio computer that mixes and broadcasts without vMix
+# ---------------------------------------------------------------------------
+STUDIO_DIR = ROOT_DIR / "studio"
+STUDIO_FILES = ("Install Clara Frames Studio.cmd", "install.ps1", "requirements.txt")
+
+def _studio_version() -> str:
+    return re.search(r'__version__ = "([^"]+)"', (STUDIO_DIR / "clara_studio" / "__init__.py").read_text("utf-8"))[1]
+
+def _studio_zip() -> bytes:
+    out = io.BytesIO()
+    files = [STUDIO_DIR / name for name in STUDIO_FILES] + sorted((STUDIO_DIR / "clara_studio").glob("*.py"))
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in files:
+            data = path.read_bytes()
+            if path.suffix in (".cmd", ".ps1"):  # Windows wants its own line endings here
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            z.writestr(f"Clara Frames Studio/{path.relative_to(STUDIO_DIR).as_posix()}", data)
+    return out.getvalue()
+
+@api_router.get("/studio/version")
+async def studio_version(user: dict = Depends(get_current_user)):
+    return {"version": _studio_version()}
+
+@api_router.get("/studio/download")
+async def studio_download(user: dict = Depends(get_current_user)):
+    return Response(_studio_zip(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="Clara Frames Studio.zip"'})
 
 @api_router.get("/")
 async def root():

@@ -1,0 +1,524 @@
+import { useEffect, useMemo, useState } from "react";
+import api, { BACKEND } from "@/lib/api";
+import AppLayout from "@/components/AppLayout";
+import VUMeter from "@/components/VUMeter";
+import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import { EmptyState, ListCard, ListRow, Pill, RowButton, RowIcon, Section } from "@/components/shell/Overview";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { useWorkspace } from "@/context/WorkspaceContext";
+import { useLevel, useLivePicture, useStudio } from "@/lib/studio";
+import { toast } from "sonner";
+import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
+
+const KINDS = { camera: "Camera", audio: "Sound", ndi: "NDI", sdi: "SDI", url: "Stream", test: "Test picture" };
+const OUTPUTS = { rtmp: "RTMP stream", srt: "SRT stream", record: "Recording", ndi: "NDI", sdi: "SDI" };
+const INPUT_STATE = {
+  starting: ["neutral", "Starting"], running: ["green", "Ready"], no_signal: ["amber", "No signal"],
+  retrying: ["red", "Not connected"], stopped: ["neutral", "Off"],
+};
+const OUTPUT_STATE = {
+  starting: ["amber", "Connecting"], running: ["red", "Live"], retrying: ["amber", "Reconnecting"], stopped: ["neutral", "Off"],
+};
+const SERVERS = [
+  { id: "youtube", label: "YouTube", url: "rtmps://a.rtmps.youtube.com/live2" },
+  { id: "facebook", label: "Facebook", url: "rtmps://live-api-s.facebook.com:443/rtmp" },
+  { id: "twitch", label: "Twitch", url: "rtmps://live.twitch.tv/app" },
+  { id: "custom", label: "Other server", url: "" },
+];
+
+const run = (promise) => promise.catch((e) => { toast.error(e.message); return undefined; });
+
+function duration(since) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
+  const two = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+
+function Picture({ name, className = "", children }) {
+  const [ref, has] = useLivePicture(name);
+  return (
+    <div className={`relative aspect-video overflow-hidden bg-zinc-950 ${className}`}>
+      <img ref={ref} alt="" className={`absolute inset-0 h-full w-full object-contain ${has ? "" : "invisible"}`} />
+      {children}
+    </div>
+  );
+}
+
+function Meter({ name, className }) {
+  const [left, right] = useLevel(name);
+  return <div className={className}><VUMeter left={left} right={right} /></div>;
+}
+
+function Monitor({ title, name, live = false, tag }) {
+  return (
+    <div className={`clara-card overflow-hidden p-2 ${live ? "ring-2 ring-rose-500" : "ring-2 ring-emerald-500/70"}`}>
+      <div className="flex items-center gap-2 px-2 pb-2 pt-1">
+        <span className={`h-2 w-2 rounded-full ${live ? "bg-rose-500" : "bg-emerald-500"}`} />
+        <span className="text-[13px] font-semibold text-zinc-900">{title}</span>
+        <span className="ml-auto truncate text-[12px] text-zinc-500">{tag}</span>
+      </div>
+      <Picture name={name} className="rounded-[16px]">
+        {live && <Meter name="program" className="absolute bottom-3 right-3 top-3 w-3.5" />}
+        {!name && <span className="absolute inset-0 flex items-center justify-center text-[13px] text-zinc-400">Choose an input below</span>}
+      </Picture>
+    </div>
+  );
+}
+
+function InputTile({ input, live, preview, send, onEdit }) {
+  const [tone, label] = INPUT_STATE[input.state] || INPUT_STATE.stopped;
+  const ring = live ? "ring-2 ring-rose-500" : preview ? "ring-2 ring-emerald-500" : "";
+  return (
+    <div className={`clara-card overflow-hidden ${ring}`} data-testid={`studio-input-${input.id}`}>
+      <button type="button" className="block w-full" title="Put in preview" aria-label={`Put ${input.name} in preview`}
+        onClick={() => run(send("set_preview", { id: input.id }))}>
+        <Picture name={input.id}>
+          {input.state !== "running" && (
+            <span className="absolute inset-0 flex items-center justify-center bg-zinc-950/60 px-4 text-center text-[12px] text-zinc-200">
+              {input.error || label}
+            </span>
+          )}
+          {live && <span className="absolute left-2 top-2 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">LIVE</span>}
+        </Picture>
+      </button>
+      <div className="flex items-center gap-1 py-2 pl-3.5 pr-2">
+        <div className="mr-auto min-w-0">
+          <div className="truncate text-[13px] font-medium text-zinc-900">{input.name}</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500"><RowIcon tone={tone} />{KINDS[input.kind]}</div>
+        </div>
+        <RowButton onClick={() => run(send("take", { id: input.id }))} disabled={live}>Go live</RowButton>
+        <RowButton icon={Pencil} aria-label={`Edit ${input.name}`} onClick={onEdit} />
+      </div>
+    </div>
+  );
+}
+
+function SoundRow({ input, send }) {
+  const [volume, setVolume] = useState(input.volume);
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => { if (!dragging) setVolume(input.volume); }, [input.volume, dragging]);
+  const update = (changes) => run(send("update_input", { id: input.id, ...changes }));
+  return (
+    <div className="flex items-center gap-3 px-4 py-3">
+      <Meter name={input.id} className="h-9 w-3 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="truncate text-[13px] font-medium text-zinc-900">{input.name}</span>
+          <span className="ml-auto text-[11px] tabular-nums text-zinc-400">{Math.round(volume * 100)}%</span>
+        </div>
+        <Slider className="mt-2" min={0} max={1.5} step={0.01} value={[volume]} aria-label={`Volume of ${input.name}`}
+          onValueChange={([v]) => { setDragging(true); setVolume(v); }}
+          onValueCommit={([v]) => update({ volume: v }).then(() => setDragging(false))} />
+      </div>
+      <Select value={input.follow ? "follow" : "always"} onValueChange={(v) => update({ follow: v === "follow" })}>
+        <SelectTrigger className="h-8 w-[118px] shrink-0 text-[12px]" aria-label={`When ${input.name} is heard`}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="follow">When live</SelectItem>
+          <SelectItem value="always">Always on</SelectItem>
+        </SelectContent>
+      </Select>
+      <RowButton icon={input.muted ? VolumeX : Volume2} danger={input.muted} aria-label={input.muted ? `Unmute ${input.name}` : `Mute ${input.name}`}
+        aria-pressed={input.muted} className={input.muted ? "bg-rose-50 !text-rose-600" : ""} onClick={() => update({ muted: !input.muted })} />
+    </div>
+  );
+}
+
+function AddInput({ open, onClose, state, send }) {
+  const [url, setUrl] = useState("");
+  const used = new Set(state.inputs.map((i) => i.device_id || `${i.kind}:${i.device}`));
+  const add = async (args) => {
+    const id = await run(send("add_input", args));
+    if (id) { toast.success(`${args.name} added`); setUrl(""); onClose(); }
+  };
+  const group = (kind, title, empty) => {
+    const found = state.devices.filter((d) => d.kind === kind);
+    return (
+      <div>
+        <div className="mb-1.5 text-[12px] font-medium text-zinc-500">{title}</div>
+        {found.length === 0 ? <p className="text-[13px] text-zinc-400">{empty}</p> : (
+          <div className="clara-well divide-y divide-black/[0.05]">
+            {found.map((d) => (
+              <div key={d.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-2">
+                <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{d.name}</span>
+                <RowButton primary={!used.has(d.id)} disabled={used.has(d.id)}
+                  onClick={() => add({ kind, name: d.name, device: d.device, device_id: d.id })}>{used.has(d.id) ? "Added" : "Add"}</RowButton>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Add input</DialogTitle>
+          <DialogDescription>Everything this computer can see. New devices show up within a few seconds.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-5">
+          {group("camera", "Cameras and capture cards", "No cameras found. Is the camera used by another program?")}
+          {group("sdi", "SDI (Blackmagic DeckLink or UltraStudio)", state.can.sdi ? "No SDI card found. It needs the Blackmagic Desktop Video driver." : "SDI is not available on this computer.")}
+          {group("ndi", "NDI on your network", state.can.ndi_in ? "No NDI sources found. This computer needs the NDI Runtime or NDI Tools, and the same network as the source." : "NDI is not available on this computer.")}
+          {group("audio", "Microphones and sound cards", "No sound inputs found.")}
+          <form onSubmit={(e) => { e.preventDefault(); add({ kind: "url", name: "Stream", device: url }); }}>
+            <Label htmlFor="studio-url" className="mb-1.5 block text-[12px] font-medium text-zinc-500">Network stream (RTSP, SRT, RTMP or HLS)</Label>
+            <div className="flex gap-2">
+              <Input id="studio-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="rtsp://camera.local/stream" />
+              <SecondaryButton type="submit" disabled={!url.trim()}>Add</SecondaryButton>
+            </div>
+          </form>
+          <SecondaryButton onClick={() => add({ kind: "test", name: "Test picture" })}>Add test picture</SecondaryButton>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditInput({ input, onClose, send, live }) {
+  const [name, setName] = useState(input.name);
+  const [delay, setDelay] = useState(String(input.delay_ms));
+  const save = async (e) => {
+    e.preventDefault();
+    await run(send("update_input", { id: input.id, name, delay_ms: Number(delay) || 0 }).then(onClose));
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Edit input</DialogTitle><DialogDescription>{KINDS[input.kind]}</DialogDescription></DialogHeader>
+        <form onSubmit={save} className="space-y-4">
+          <div className="space-y-1.5"><Label htmlFor="in-name">Name</Label><Input id="in-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+          <div className="space-y-1.5">
+            <Label htmlFor="in-delay">Delay the sound (milliseconds)</Label>
+            <Input id="in-delay" type="number" min="0" max="1000" step="10" value={delay} onChange={(e) => setDelay(e.target.value)} />
+            <p className="text-[12px] text-zinc-500">Use this when you hear someone before you see them speak.</p>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <RowButton icon={Trash2} danger aria-label="Remove input" disabled={live} onClick={() => run(send("remove_input", { id: input.id }).then(onClose))} />
+            <RowButton icon={RotateCcw} aria-label="Restart input" title="Restart input" onClick={() => run(send("restart_input", { id: input.id }))} />
+            <PrimaryButton type="submit" className="ml-auto">Save</PrimaryButton>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function OverlayPanel({ state, send, scenes }) {
+  const free = scenes.filter((s) => !state.overlays.some((o) => o.scene_id === s.id));
+  const add = (id) => {
+    const scene = scenes.find((s) => s.id === id);
+    run(send("add_overlay", { name: scene.name, scene_id: scene.id, url: `${BACKEND || window.location.origin}/api/public/scene/${scene.public_token}/overlay` }));
+  };
+  return (
+    <Section title="Overlays" hint="Your scenes, on top of the picture."
+      actions={free.length > 0 && state.overlays.length < 4 && (
+        <Select value="" onValueChange={add}>
+          <SelectTrigger className="h-9 w-[150px] text-[13px]" data-testid="studio-add-overlay"><SelectValue placeholder="Add scene" /></SelectTrigger>
+          <SelectContent>{free.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent>
+        </Select>
+      )}>
+      {state.overlays.length === 0 ? (
+        <p className="clara-card px-4 py-5 text-[13px] text-zinc-500">{scenes.length ? "Add a scene to show its overlays in the broadcast." : "Make a scene first, then you can show it here."}</p>
+      ) : (
+        <ListCard>
+          {state.overlays.map((o) => (
+            <ListRow key={o.id} title={o.name} meta={o.error || (o.state === "running" ? (o.on ? "On screen" : "Ready") : "Loading")}>
+              <RowButton icon={Trash2} danger aria-label={`Remove ${o.name}`} onClick={() => run(send("remove_overlay", { id: o.id }))} />
+              <Switch checked={o.on} aria-label={`Show ${o.name}`} onCheckedChange={(on) => run(send("show_overlay", { id: o.id, on }))} />
+            </ListRow>
+          ))}
+        </ListCard>
+      )}
+    </Section>
+  );
+}
+
+function OutputDialog({ output, state, onClose, send }) {
+  const isNew = !output.id;
+  const [kind, setKind] = useState(output.kind || "rtmp");
+  const [server, setServer] = useState(isNew ? "youtube" : (SERVERS.find((s) => s.url === output.url) || SERVERS[3]).id);
+  const [url, setUrl] = useState(output.url || SERVERS[0].url);
+  const [name, setName] = useState(output.name || "");
+  const [key, setKey] = useState("");
+  const [device, setDevice] = useState(String(output.device ?? state.can.sdi_outputs?.[0]?.device ?? ""));
+  const [interlaced, setInterlaced] = useState(!!output.interlaced);
+  const stream = kind === "rtmp" || kind === "srt";
+  const fallback = kind === "rtmp" ? SERVERS.find((s) => s.id === server).label : OUTPUTS[kind];
+  const pickKind = (k) => { setKind(k); setUrl(k === "rtmp" ? SERVERS[0].url : ""); setServer("youtube"); };
+  const save = (e) => {
+    e.preventDefault();
+    const args = { name: name.trim() || fallback, ...(isNew ? { kind } : { id: output.id }) };
+    if (stream) Object.assign(args, { url, key });
+    if (kind === "sdi") Object.assign(args, { device: Number(device), interlaced });
+    run(send("save_output", args).then(onClose));
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{isNew ? "Add output" : "Edit output"}</DialogTitle>
+          <DialogDescription>Stream keys are saved on the studio computer only.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={save} className="space-y-4">
+          {isNew && (
+            <div className="space-y-1.5"><Label>Send to</Label>
+              <Select value={kind} onValueChange={pickKind}>
+                <SelectTrigger data-testid="output-kind"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="rtmp">Stream: YouTube, Facebook, Twitch, RTMP</SelectItem>
+                  <SelectItem value="srt">Stream: SRT</SelectItem>
+                  <SelectItem value="record">Recording on this computer</SelectItem>
+                  {state.can.ndi_out && <SelectItem value="ndi">NDI on the network</SelectItem>}
+                  {state.can.sdi_outputs?.length > 0 && <SelectItem value="sdi">SDI output</SelectItem>}
+                </SelectContent>
+              </Select></div>
+          )}
+          {kind === "rtmp" && (
+            <div className="space-y-1.5"><Label>Service</Label>
+              <Select value={server} onValueChange={(id) => { setServer(id); setUrl(SERVERS.find((s) => s.id === id).url); }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{SERVERS.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}</SelectContent>
+              </Select></div>
+          )}
+          {stream && (
+            <>
+              <div className="space-y-1.5"><Label htmlFor="out-url">Server address</Label>
+                <Input id="out-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={kind === "srt" ? "srt://server:9000" : "rtmp://server/app"} /></div>
+              <div className="space-y-1.5"><Label htmlFor="out-key">{kind === "srt" ? "Stream ID (optional)" : "Stream key"}</Label>
+                <Input id="out-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={output.has_key ? "Saved. Leave empty to keep it" : ""} /></div>
+            </>
+          )}
+          {kind === "sdi" && (
+            <>
+              <div className="space-y-1.5"><Label>Card</Label>
+                <Select value={device} onValueChange={setDevice}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{(state.can.sdi_outputs || []).map((d) => <SelectItem key={d.device} value={String(d.device)}>{d.name}</SelectItem>)}</SelectContent>
+                </Select></div>
+              <label className="flex items-center gap-3 text-sm text-zinc-700"><Switch checked={interlaced} onCheckedChange={setInterlaced} />Send as 1080i50 (needs broadcast format 1080p50)</label>
+            </>
+          )}
+          <div className="space-y-1.5"><Label htmlFor="out-name">Name</Label>
+            <Input id="out-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={fallback} /></div>
+          <div className="flex items-center gap-2 pt-1">
+            {!isNew && <RowButton icon={Trash2} danger aria-label="Remove output" onClick={() => run(send("remove_output", { id: output.id }).then(onClose))} />}
+            <PrimaryButton type="submit" className="ml-auto" data-testid="output-save">Save</PrimaryButton>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function OutputRow({ output, send, onEdit, onStop }) {
+  const [, tick] = useState(0);
+  const live = output.state === "running";
+  useEffect(() => {
+    if (!live) return undefined;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [live]);
+  const [tone, label] = OUTPUT_STATE[output.state] || OUTPUT_STATE.stopped;
+  const busy = output.state !== "stopped";
+  const meta = [OUTPUTS[output.kind], live && output.since && duration(output.since), output.dropped > 0 && "connection too slow, pictures were skipped", output.error]
+    .filter(Boolean).join(" · ");
+  return (
+    <ListRow title={output.name} meta={<span title={meta}>{meta}</span>} testId={`studio-output-${output.id}`}>
+      {busy && <Pill tone={tone} dot live={live}>{output.kind === "record" && live ? "Recording" : label}</Pill>}
+      {!busy && <RowButton icon={Pencil} aria-label={`Edit ${output.name}`} onClick={onEdit} />}
+      {busy
+        ? <RowButton onClick={onStop} className="!bg-rose-600 !text-white hover:!bg-rose-700">Stop</RowButton>
+        : <RowButton primary onClick={() => run(send("start_output", { id: output.id }))}>Start</RowButton>}
+    </ListRow>
+  );
+}
+
+function StopDialog({ output, onClose, send }) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Stop {output.name}?</DialogTitle>
+          <DialogDescription>{output.kind === "record" ? "The recording is saved." : "Your viewers lose the picture at once."}</DialogDescription>
+        </DialogHeader>
+        <div className="flex justify-end gap-2">
+          <SecondaryButton onClick={onClose}>Keep going</SecondaryButton>
+          <PrimaryButton className="!bg-rose-600 hover:!bg-rose-700" data-testid="studio-confirm-stop"
+            onClick={() => { run(send("stop_output", { id: output.id })); onClose(); }}>Stop</PrimaryButton>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SettingsDialog({ state, onClose, send }) {
+  const [format, setFormat] = useState(state.format);
+  const [bitrate, setBitrate] = useState(String(state.bitrate));
+  const [folder, setFolder] = useState(state.record_dir);
+  const [fade, setFade] = useState(String(state.transition_ms));
+  const busy = state.outputs.some((o) => o.state !== "stopped");
+  const save = async (e) => {
+    e.preventDefault();
+    await run((async () => {
+      await send("set_transition", { ms: Number(fade) || 500 });
+      if (!busy) await send("set_format", { format, bitrate: Number(bitrate) || state.bitrate, record_dir: folder });
+      onClose();
+    })());
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Studio settings</DialogTitle>
+          <DialogDescription>{busy ? "Stop all outputs to change the format, quality or folder." : "For the whole broadcast."}</DialogDescription></DialogHeader>
+        <form onSubmit={save} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label>Format</Label>
+              <Select value={format} onValueChange={setFormat} disabled={busy}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{state.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+              </Select></div>
+            <div className="space-y-1.5"><Label htmlFor="set-rate">Quality (kbit/s)</Label>
+              <Input id="set-rate" type="number" min="500" max="50000" step="500" disabled={busy} value={bitrate} onChange={(e) => setBitrate(e.target.value)} /></div>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="set-fade">Length of a fade (milliseconds)</Label>
+            <Input id="set-fade" type="number" min="100" max="5000" step="100" value={fade} onChange={(e) => setFade(e.target.value)} /></div>
+          <div className="space-y-1.5"><Label htmlFor="set-dir">Folder for recordings</Label>
+            <Input id="set-dir" disabled={busy} value={folder} onChange={(e) => setFolder(e.target.value)} /></div>
+          <div className="flex justify-end"><PrimaryButton type="submit">Save</PrimaryButton></div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const download = `${BACKEND || ""}/api/studio/download`;
+
+function Install() {
+  const steps = [
+    ["Install", "Unpack the zip on the computer that has your cameras and open “Install Clara Frames Studio”. It needs Windows 10 or 11."],
+    ["Start", "Start Clara Frames Studio from the Start menu and leave its window open. Windows may ask if you trust the installer."],
+    ["Connect", "Open this page in Chrome or Edge on that same computer. Allow the browser to connect to apps on this device when it asks."],
+  ];
+  return (
+    <div className="space-y-5" data-testid="studio-offline">
+      <EmptyState title="Studio is not running on this computer" hint="It mixes your cameras, NDI and SDI with your overlays and sends the broadcast out. This page connects by itself as soon as it runs."
+        action={<a href={download} download><PrimaryButton data-testid="studio-download">Download Studio for Windows</PrimaryButton></a>} />
+      <div className="grid gap-3 md:grid-cols-3">
+        {steps.map(([title, body], i) => (
+          <div key={title} className="clara-card p-5">
+            <div className="text-[12px] font-medium text-zinc-400">Step {i + 1}</div>
+            <div className="mt-1 text-[15px] font-semibold text-zinc-900">{title}</div>
+            <p className="mt-1 text-[13px] leading-relaxed text-zinc-500">{body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Studio() {
+  const { current } = useWorkspace();
+  const { status, state, version, send } = useStudio();
+  const [scenes, setScenes] = useState([]);
+  const [newest, setNewest] = useState(null);
+  const [dialog, setDialog] = useState(null); // {type, id}
+
+  useEffect(() => { api.get("/studio/version").then(({ data }) => setNewest(data.version)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (current) api.get(`/scenes?workspace_id=${current}`).then(({ data }) => setScenes(data)).catch(() => {});
+  }, [current]);
+
+  const byId = useMemo(() => Object.fromEntries((state?.inputs || []).map((i) => [i.id, i])), [state]);
+  const online = status === "online" && state;
+  const onAir = online && state.outputs.some((o) => o.state === "running" && o.kind !== "record");
+  const close = () => setDialog(null);
+  const output = dialog?.type.startsWith("output") || dialog?.type === "stop" ? state?.outputs.find((o) => o.id === dialog.id) : null;
+
+  return (
+    <AppLayout title="Studio" subtitle="Mix your cameras with your overlays and broadcast, without vMix."
+      actions={online && (
+        <>
+          {onAir ? <Pill tone="red" live>On air</Pill> : <Pill tone="green" dot>Connected</Pill>}
+          <SecondaryButton onClick={() => setDialog({ type: "settings" })} data-testid="studio-settings">Settings</SecondaryButton>
+          <PrimaryButton onClick={() => setDialog({ type: "input" })} data-testid="studio-add-input">Add input</PrimaryButton>
+        </>
+      )}>
+      {!online ? (status === "connecting" ? null : <Install />) : (
+        <div className="space-y-7">
+          {newest && version && newest !== version && (
+            <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3 text-sm text-zinc-600">
+              <span className="mr-auto">There is a new version of Clara Frames Studio ({newest}). Install it when you are not broadcasting.</span>
+              <a href={download} download><SecondaryButton>Download</SecondaryButton></a>
+            </div>
+          )}
+
+          <div className="grid items-center gap-4 lg:grid-cols-[1fr_132px_1fr]">
+            <Monitor title="Preview" name={state.preview} tag={byId[state.preview]?.name} />
+            <div className="order-last flex justify-center gap-2 lg:order-none lg:flex-col">
+              <PrimaryButton className="justify-center lg:w-full" disabled={!state.preview} data-testid="studio-cut" onClick={() => run(send("take"))}>Cut</PrimaryButton>
+              <SecondaryButton className="justify-center lg:w-full" disabled={!state.preview} data-testid="studio-fade" onClick={() => run(send("take", { fade: true }))}>Fade</SecondaryButton>
+              <SecondaryButton className="justify-center lg:w-full" disabled={!state.live} onClick={() => run(send("fade_to_black"))}>To black</SecondaryButton>
+            </div>
+            <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"} />
+          </div>
+
+          <Section title="Inputs" count={state.inputs.length} hint="Click a picture to put it in preview.">
+            {state.inputs.length === 0 ? (
+              <EmptyState title="No inputs yet" hint="Add a camera, an NDI source, an SDI input or a microphone."
+                action={<SecondaryButton onClick={() => setDialog({ type: "input" })}>Add input</SecondaryButton>} />
+            ) : (
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+                {state.inputs.filter((i) => i.kind !== "audio").map((i) => (
+                  <InputTile key={i.id} input={i} live={state.live === i.id} preview={state.preview === i.id} send={send} onEdit={() => setDialog({ type: "edit", id: i.id })} />
+                ))}
+              </div>
+            )}
+          </Section>
+
+          <div className="grid items-start gap-6 lg:grid-cols-3">
+            <Section title="Outputs" hint={state.encoder?.error || "Start one or more at the same time."}
+              actions={<SecondaryButton className="!h-9" onClick={() => setDialog({ type: "output" })} data-testid="studio-add-output">Add output</SecondaryButton>}>
+              {state.outputs.length === 0
+                ? <p className="clara-card px-4 py-5 text-[13px] text-zinc-500">Add a stream or a recording to start broadcasting.</p>
+                : <ListCard>{state.outputs.map((o) => (
+                  <OutputRow key={o.id} output={o} send={send} onEdit={() => setDialog({ type: "output", id: o.id })} onStop={() => setDialog({ type: "stop", id: o.id })} />
+                ))}</ListCard>}
+            </Section>
+            <OverlayPanel state={state} send={send} scenes={scenes} />
+            <Section title="Sound" hint="“When live” follows the picture, “Always on” is for a presenter.">
+              {state.inputs.length === 0
+                ? <p className="clara-card px-4 py-5 text-[13px] text-zinc-500">The sound of your inputs shows up here.</p>
+                : <ListCard>{state.inputs.map((i) => (
+                  <div key={i.id}>
+                    <SoundRow input={i} send={send} />
+                    {i.kind === "audio" && (
+                      <div className="-mt-1 flex items-center gap-2 px-4 pb-2 text-[11px] text-zinc-500">
+                        <span className="mr-auto">{i.state === "running" ? "" : i.error || INPUT_STATE[i.state]?.[1]}</span>
+                        <RowButton onClick={() => setDialog({ type: "edit", id: i.id })}>Edit</RowButton>
+                      </div>
+                    )}
+                  </div>
+                ))}</ListCard>}
+            </Section>
+          </div>
+        </div>
+      )}
+
+      {online && (
+        <>
+          <AddInput open={dialog?.type === "input"} onClose={close} state={state} send={send} />
+          {dialog?.type === "edit" && byId[dialog.id] && <EditInput input={byId[dialog.id]} live={onAir && state.live === dialog.id} onClose={close} send={send} />}
+          {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
+          {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
+          {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}
+        </>
+      )}
+    </AppLayout>
+  );
+}

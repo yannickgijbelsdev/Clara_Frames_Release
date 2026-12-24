@@ -24,6 +24,6 @@ jobs:
           & "$app\uv.exe" pip install --quiet --python "$app\.venv\Scripts\python.exe" pytest
           & "$app\.venv\Scripts\python.exe" -m pytest tests -q -rA 2>&1 | Tee-Object out.txt
           $code = $LASTEXITCODE
-          $text = ((Get-Content out.txt -Tail 70) -join "%0A")
+          $text = ((Select-String -Path out.txt -Pattern "^(E  |FAILED|PASSED|ERROR|WARNING|\d+ (passed|failed))" | Select-Object -Last 45 | ForEach-Object { $_.Line }) -join "%0A")
           if ($code) { "::error title=Tests::$text" } else { "::notice title=Tests::$text" }
           exit $code
