@@ -3,12 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import api, { apiErr } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { Logo } from "@/components/Logo";
-import { PrimaryButton } from "@/components/PrimaryButton";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ShieldCheck, Loader2 } from "lucide-react";
-import loginBg from "@/assets/koodh-bear-multiple.png";
+import { AuthField, AuthShell, AuthSubmit, AuthTitle, CodeInput, TotpSetup, swap } from "@/components/shell/AuthShell";
 
 export default function Login() {
   const nav = useNavigate();
@@ -50,65 +45,46 @@ export default function Login() {
     setLoading(false);
   };
 
+  const oops = error && <p data-testid="login-error" role="alert" className="text-sm text-rose-600">{error}</p>;
+  const back = () => { setStep("password"); setCode(""); setError(""); };
+
   return (
-    <div className="min-h-screen relative flex items-center justify-center px-4 overflow-hidden"
-      style={{ backgroundColor: "#e9eaec", backgroundImage: `url(${loginBg})`, backgroundSize: "cover", backgroundPosition: "center" }}>
-      <div className="absolute inset-0 bg-[#F5F6F8]/30 backdrop-blur-[1px]" />
-      <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .4 }}
-        className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-xl rounded-3xl clara-soft ring-1 ring-white/60 p-8">
-        <div className="flex items-center gap-2.5 mb-7">
-          <Logo />
-          <div className="h-5 w-px bg-slate-200/70" />
-          <span className="font-display font-semibold text-slate-900 text-lg">Clara Frames</span>
-        </div>
-
-        {step === "password" && (
-          <form onSubmit={submitPassword} className="space-y-4">
-            <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">Welcome back</h1>
-              <p className="text-sm text-slate-500 mt-1">Build, compose and let it flow through your broadcast.</p>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Email</Label>
-              <Input data-testid="login-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@studio.tv" className="rounded-xl" />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Password</Label>
-              <Input data-testid="login-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="rounded-xl" />
-            </div>
-            {error && <p data-testid="login-error" className="text-sm text-red-600">{error}</p>}
-            <PrimaryButton data-testid="login-submit" type="submit" disabled={loading} className="w-full justify-center">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Continue"}
-            </PrimaryButton>
+    <AuthShell>
+      {step === "password" && (
+        <motion.div key="password" {...swap}>
+          <AuthTitle text="Sign in to continue to Clara Frames.">Welcome back</AuthTitle>
+          <form onSubmit={submitPassword} className="space-y-5">
+            <AuthField id="email" label="Email" data-testid="login-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@studio.tv" />
+            <AuthField id="password" label="Password" data-testid="login-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+            {oops}
+            <AuthSubmit data-testid="login-submit" loading={loading}>Sign in</AuthSubmit>
           </form>
-        )}
+        </motion.div>
+      )}
 
-        {step === "code" && (
-          <form onSubmit={submitCode} className="space-y-4">
-            <div className="flex items-center gap-2 text-slate-900"><ShieldCheck className="h-5 w-5 text-brand-600" /><h1 className="font-display text-2xl font-bold">Two-factor code</h1></div>
-            <p className="text-sm text-slate-500">Enter the 6-digit code from your authenticator app.</p>
-            <Input data-testid="mfa-code" inputMode="numeric" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" className="rounded-xl text-center tracking-[0.5em] text-lg font-mono" />
-            {error && <p data-testid="login-error" className="text-sm text-red-600">{error}</p>}
-            <PrimaryButton data-testid="mfa-submit" type="submit" disabled={loading} className="w-full justify-center">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify & sign in"}
-            </PrimaryButton>
+      {step === "code" && (
+        <motion.div key="code" {...swap}>
+          <button type="button" onClick={back} className="text-[13px] text-zinc-500 hover:text-zinc-900 mb-8 transition-colors">← Back</button>
+          <AuthTitle text="Enter the 6-digit code from your authenticator app.">Two-step check</AuthTitle>
+          <form onSubmit={submitCode} className="space-y-5">
+            <CodeInput value={code} onChange={setCode} />
+            {oops}
+            <AuthSubmit data-testid="mfa-submit" loading={loading}>Verify</AuthSubmit>
           </form>
-        )}
+        </motion.div>
+      )}
 
-        {step === "setup" && setupInfo && (
-          <form onSubmit={submitSetup} className="space-y-4">
-            <div className="flex items-center gap-2 text-slate-900"><ShieldCheck className="h-5 w-5 text-brand-600" /><h1 className="font-display text-2xl font-bold">Set up 2FA</h1></div>
-            <p className="text-sm text-slate-500">Scan this QR with Google Authenticator, then enter a code to finish.</p>
-            <img src={setupInfo.qr} alt="QR" className="mx-auto h-44 w-44 rounded-xl border border-slate-200" />
-            <p className="text-xs text-slate-400 text-center font-mono break-all">{setupInfo.secret}</p>
-            <Input data-testid="mfa-code" inputMode="numeric" maxLength={6} required value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" className="rounded-xl text-center tracking-[0.5em] text-lg font-mono" />
-            {error && <p data-testid="login-error" className="text-sm text-red-600">{error}</p>}
-            <PrimaryButton data-testid="mfa-submit" type="submit" disabled={loading} className="w-full justify-center">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Enable & sign in"}
-            </PrimaryButton>
+      {step === "setup" && setupInfo && (
+        <motion.div key="setup" {...swap}>
+          <AuthTitle text="Scan this QR code with your authenticator app, then enter a code to finish.">Set up two-step check</AuthTitle>
+          <form onSubmit={submitSetup} className="space-y-5">
+            <TotpSetup qr={setupInfo.qr} secret={setupInfo.secret} />
+            <CodeInput value={code} onChange={setCode} />
+            {oops}
+            <AuthSubmit data-testid="mfa-submit" loading={loading}>Turn on and sign in</AuthSubmit>
           </form>
-        )}
-      </motion.div>
-    </div>
+        </motion.div>
+      )}
+    </AuthShell>
   );
 }

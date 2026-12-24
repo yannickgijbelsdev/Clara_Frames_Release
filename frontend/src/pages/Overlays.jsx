@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
+import LoadingSkeleton from "@/components/shell/LoadingSkeleton";
+import { EmptyState } from "@/components/shell/Overview";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { toast } from "sonner";
-import { Copy, Trash2, Film, Code2, Image as ImageIcon, UploadCloud, Loader2, MonitorPlay } from "lucide-react";
+import { Copy, Trash2, Film, Code2, Image as ImageIcon, UploadCloud, Loader2 } from "lucide-react";
 
 const KIND_META = {
   html: { label: "HTML", icon: Code2 },
@@ -78,32 +80,29 @@ export default function Overlays() {
         onChange={onFile} />
 
       {loading ? (
-        <div className="h-40 flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>
+        <LoadingSkeleton variant="cards" rows={6} />
       ) : overlays.length === 0 ? (
-        <div className="bg-white rounded-3xl clara-soft p-12 text-center" data-testid="overlays-empty">
-          <MonitorPlay className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">No assets yet. Upload an <b>.html</b>, <b>.mp4</b> or image to use as an intro/outro.</p>
-        </div>
+        <EmptyState testId="overlays-empty" title="No assets yet" hint="Upload an .html, .mp4 or image to use as an intro/outro." />
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
           {overlays.map((o, i) => {
             const Meta = KIND_META[o.kind] || KIND_META.image;
             return (
               <motion.div key={o.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3) }}
-                data-testid={`overlay-${o.id}`} className="bg-white rounded-3xl clara-soft clara-hover clara-trans overflow-hidden">
+                data-testid={`overlay-${o.id}`} className="clara-card clara-lift overflow-hidden">
                 <div className="aspect-video bg-[repeating-conic-gradient(#e2e8f0_0_25%,transparent_0_50%)] bg-[length:20px_20px] flex items-center justify-center overflow-hidden">
                   <Preview o={o} />
                 </div>
                 <div className="p-3">
                   <div className="flex items-center gap-1.5 mb-1">
                     <span className="text-brand-600"><Meta.icon className="h-3.5 w-3.5" /></span>
-                    <span className="text-sm font-medium text-slate-900 truncate flex-1">{o.name}</span>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">{Meta.label}</span>
+                    <span className="text-sm font-medium text-zinc-900 truncate flex-1">{o.name}</span>
+                    <span className="text-[11px] font-medium text-zinc-400">{Meta.label}</span>
                   </div>
-                  <div className="text-[11px] text-slate-400 mb-2">{fmtSize(o.size || 0)}</div>
+                  <div className="text-[11px] text-zinc-400 mb-2">{fmtSize(o.size || 0)}</div>
                   <div className="flex items-center gap-1.5">
-                    <button onClick={() => copy(o.url)} data-testid={`overlay-copy-${o.id}`} className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs border border-slate-200 rounded-full py-1.5 hover:bg-slate-50 text-slate-700"><Copy className="h-3.5 w-3.5" />Copy URL</button>
-                    <button onClick={() => remove(o)} data-testid={`overlay-del-${o.id}`} className="h-8 w-8 shrink-0 flex items-center justify-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
+                    <button onClick={() => copy(o.url)} data-testid={`overlay-copy-${o.id}`} className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs border border-zinc-200 rounded-full py-1.5 hover:bg-zinc-50 text-zinc-700"><Copy className="h-3.5 w-3.5" />Copy URL</button>
+                    <button onClick={() => remove(o)} data-testid={`overlay-del-${o.id}`} className="h-8 w-8 shrink-0 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
                   </div>
                 </div>
               </motion.div>

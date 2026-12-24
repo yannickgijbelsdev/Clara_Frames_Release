@@ -18,7 +18,7 @@ export function TopLoadingBar() {
           animate={{ width: "100%" }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.7, ease: "easeInOut" }}
-          className="fixed top-0 left-0 h-[3px] z-[60] bg-gradient-to-r from-brand-400 via-brand-600 to-brand-800 shadow-[0_0_8px_rgba(95,109,166,0.6)]"
+          className="fixed top-0 left-0 h-[3px] z-[9999] rounded-r-full clara-topbar-progress"
         />
       )}
     </AnimatePresence>

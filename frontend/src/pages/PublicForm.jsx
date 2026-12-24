@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { BACKEND } from "@/lib/api";
-import { Logo } from "@/components/Logo";
+import { LogoLockup } from "@/components/Logo";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,50 +48,50 @@ export default function PublicForm() {
   };
 
   if (notFound) return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F5F6F8] p-6">
-      <div className="text-center"><AlertCircle className="h-10 w-10 text-slate-300 mx-auto mb-3" /><p className="text-slate-500">This form does not exist.</p></div>
+    <div className="min-h-screen flex items-center justify-center clara-canvas-bg p-6">
+      <div className="text-center"><AlertCircle className="h-10 w-10 text-zinc-300 mx-auto mb-3" /><p className="text-zinc-500">This form does not exist.</p></div>
     </div>
   );
   if (!schema) return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F5F6F8]"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>
+    <div className="min-h-screen flex items-center justify-center clara-canvas-bg"><Loader2 className="h-6 w-6 animate-spin text-zinc-400" /></div>
   );
 
   return (
-    <div className="min-h-screen bg-[#F5F6F8] py-10 px-4">
+    <div className="min-h-screen clara-canvas-bg py-10 px-4">
       <div className="max-w-xl mx-auto">
-        <div className="flex items-center gap-2 mb-6 justify-center"><Logo /><span className="font-display font-semibold text-slate-900">Clara Frames</span></div>
-        <div className="bg-white rounded-3xl clara-soft p-6 sm:p-8" data-testid="public-form">
+        <div className="flex items-center gap-2 mb-6 justify-center"><LogoLockup /></div>
+        <div className="clara-card p-6 sm:p-8" data-testid="public-form">
           {done ? (
             <div className="text-center py-10" data-testid="public-form-success">
               <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto mb-4" />
-              <h2 className="font-display text-2xl font-bold text-slate-900">Thank you!</h2>
-              <p className="text-slate-500 mt-2">Your response has been submitted.</p>
+              <h2 className="font-display text-2xl font-bold text-zinc-900">Thank you!</h2>
+              <p className="text-zinc-500 mt-2">Your response has been submitted.</p>
             </div>
           ) : (
             <form onSubmit={submit} className="space-y-5">
               <div>
-                <h1 className="font-display text-3xl font-bold text-slate-900">{schema.name}</h1>
-                {schema.description ? <p className="text-slate-500 mt-1.5">{schema.description}</p> : null}
+                <h1 className="font-display text-3xl font-bold text-zinc-900">{schema.name}</h1>
+                {schema.description ? <p className="text-zinc-500 mt-1.5">{schema.description}</p> : null}
               </div>
               {(schema.fields || []).map((f) => (
                 <div key={f.key} className="space-y-1.5">
                   {f.type !== "checkbox" && <Label>{f.label}{f.required && <span className="text-rose-500"> *</span>}</Label>}
                   {["text", "email", "number", "tel"].includes(f.type) && (
-                    <Input type={f.type === "tel" ? "tel" : f.type} value={values[f.key] || ""} onChange={(e) => setVal(f.key, e.target.value)} className="rounded-xl" data-testid={`pf-${f.key}`} />
+                    <Input type={f.type === "tel" ? "tel" : f.type} value={values[f.key] || ""} onChange={(e) => setVal(f.key, e.target.value)} data-testid={`pf-${f.key}`} />
                   )}
                   {f.type === "textarea" && (
-                    <Textarea value={values[f.key] || ""} onChange={(e) => setVal(f.key, e.target.value)} className="rounded-xl" data-testid={`pf-${f.key}`} />
+                    <Textarea value={values[f.key] || ""} onChange={(e) => setVal(f.key, e.target.value)} data-testid={`pf-${f.key}`} />
                   )}
                   {f.type === "select" && (
                     <Select value={values[f.key] || ""} onValueChange={(v) => setVal(f.key, v)}>
-                      <SelectTrigger className="rounded-xl" data-testid={`pf-${f.key}`}><SelectValue placeholder="Choose…" /></SelectTrigger>
+                      <SelectTrigger data-testid={`pf-${f.key}`}><SelectValue placeholder="Choose…" /></SelectTrigger>
                       <SelectContent>{(f.options || []).map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
                     </Select>
                   )}
                   {f.type === "checkbox" && (
                     <div className="flex items-center gap-2.5 pt-1">
                       <Checkbox id={`pf-${f.key}`} checked={!!values[f.key]} onCheckedChange={(v) => setVal(f.key, !!v)} className="h-5 w-5" data-testid={`pf-${f.key}`} />
-                      <label htmlFor={`pf-${f.key}`} className="text-sm text-slate-700 cursor-pointer select-none">{f.label}{f.required && <span className="text-rose-500"> *</span>}</label>
+                      <label htmlFor={`pf-${f.key}`} className="text-sm text-zinc-700 cursor-pointer select-none">{f.label}{f.required && <span className="text-rose-500"> *</span>}</label>
                     </div>
                   )}
                   {f.type === "song_pick" && (
@@ -109,7 +109,7 @@ export default function PublicForm() {
             </form>
           )}
         </div>
-        <p className="text-center text-xs text-slate-400 mt-4">Powered by Clara Frames</p>
+        <p className="text-center text-xs text-zinc-400 mt-4">Powered by Clara Frames</p>
       </div>
     </div>
   );

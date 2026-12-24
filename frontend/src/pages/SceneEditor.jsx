@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Save, Upload, Trash2, ArrowLeft, Loader2, Copy, Film, Layers, Radio, Power, Eye, EyeOff } from "lucide-react";
+import { Save, Upload, Trash2, ArrowLeft, Copy, Film, Layers, Radio, Power, Eye, EyeOff } from "lucide-react";
 import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { Switch } from "@/components/ui/switch";
 import LiveViewDialog from "@/components/LiveViewDialog";
@@ -100,7 +100,7 @@ export default function SceneEditor() {
 
   const autoStatus = useAutoSave(scene, () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] }), 1000);
 
-  if (!scene) return <AppLayout title="Loading…"><div className="h-40 flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div></AppLayout>;
+  if (!scene) return <AppLayout loading />;
 
   const selFlowDef = selFlow ? flowsData[selFlow.flow_id]?.flow : null;
 
@@ -117,29 +117,29 @@ export default function SceneEditor() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[220px_1fr_300px] gap-4">
         {/* toolbar */}
-        <div className="bg-white rounded-3xl clara-soft p-4 h-fit">
-          <div className="text-[11px] uppercase tracking-widest text-slate-400 font-bold mb-2">Add element</div>
+        <div className="clara-card p-4 h-fit">
+          <div className="text-[12px] font-medium text-zinc-500 mb-2">Add element</div>
           <div className="space-y-1.5">
             {TOOLS.map((t) => (
               <button key={t.type} data-testid={`add-${t.type}`} onClick={() => addEl(t.type)}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50 border border-slate-100 transition-colors">
+                className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-zinc-100 transition-colors">
                 <t.icon className="h-4 w-4 text-brand-600" />{t.label}
               </button>
             ))}
             <button data-testid="add-flow" onClick={addFlow}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:bg-slate-50 border border-brand-200 bg-brand-50/40 transition-colors">
+              className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-brand-200 bg-brand-50/40 transition-colors">
               <Film className="h-4 w-4 text-brand-600" />Overlay sequence
             </button>
           </div>
           <div className="mt-5">
-            <div className="text-[11px] uppercase tracking-widest text-slate-400 font-bold mb-2">Layers <span className="text-slate-300 normal-case tracking-normal">· top = front</span></div>
+            <div className="text-[12px] font-medium text-zinc-500 mb-2">Layers <span className="text-zinc-300 normal-case tracking-normal">· top = front</span></div>
             <LayersPanel elements={scene.elements} selectedId={selId}
               onSelect={(sid) => { setSelId(sid); setSelFlowId(null); }}
               onReorder={reorderEls} onToggleVisible={toggleVisible} onDelete={deleteEl} />
           </div>
           {(scene.flows || []).length > 0 && (
             <div className="mt-5" data-testid="scene-sequences-list">
-              <div className="text-[11px] uppercase tracking-widest text-slate-400 font-bold mb-2">Sequences in scene</div>
+              <div className="text-[12px] font-medium text-zinc-500 mb-2">Sequences in scene</div>
               <div className="space-y-1">
                 {(scene.flows || []).map((pl) => {
                   const def = flows.find((f) => f.id === pl.flow_id);
@@ -147,19 +147,19 @@ export default function SceneEditor() {
                   return (
                     <button key={pl.id} data-testid={`scene-seq-${pl.id}`}
                       onClick={() => { setSelFlowId(pl.id); setSelId(null); }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors ${active ? "bg-brand-50 border-brand-300 text-brand-700" : "text-slate-700 border-slate-100 hover:bg-slate-50"}`}>
+                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors ${active ? "bg-brand-50 border-brand-300 text-brand-700" : "text-zinc-700 border-zinc-100 hover:bg-zinc-50"}`}>
                       <Film className="h-3.5 w-3.5 text-brand-600 shrink-0" />
                       <span className="truncate flex-1 text-left">{def?.name || "Pick a sequence…"}</span>
-                      {pl.enabled === false && <span className="text-[10px] text-slate-400 shrink-0">off</span>}
+                      {pl.enabled === false && <span className="text-[10px] text-zinc-400 shrink-0">off</span>}
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[11px] text-slate-400 mt-1.5">Click to select &amp; position a sequence — it stays hidden on the canvas while editing.</p>
+              <p className="text-[11px] text-zinc-400 mt-1.5">Click to select &amp; position a sequence — it stays hidden on the canvas while editing.</p>
             </div>
           )}
           <div className="mt-5 space-y-2">
-            <Label className="text-[11px] uppercase tracking-widest text-slate-400 font-bold">Background</Label>
+            <Label className="text-[12px] font-medium text-zinc-500">Background</Label>
             {(() => {
               const bg = scene.background || {};
               const bgMode = bg.mode || (bg.type === "stream" ? "stream" : (bg.src && bg.type !== "color" ? "media" : (bg.type === "color" ? "color" : "transparent")));
@@ -172,7 +172,7 @@ export default function SceneEditor() {
               return (
                 <>
                   <Select value={bgMode} onValueChange={setBgMode}>
-                    <SelectTrigger className="rounded-xl" data-testid="bg-mode"><SelectValue /></SelectTrigger>
+                    <SelectTrigger data-testid="bg-mode"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="transparent">Transparent (vMix overlay)</SelectItem>
                       <SelectItem value="color">Solid color</SelectItem>
@@ -182,13 +182,13 @@ export default function SceneEditor() {
                   </Select>
 
                   {bgMode === "transparent" && (
-                    <p className="text-[11px] text-slate-400">Transparant — vMix ziet enkel je elementen bovenop je andere inputs. Aanrader voor overlays.</p>
+                    <p className="text-[11px] text-zinc-400">Transparant — vMix ziet enkel je elementen bovenop je andere inputs. Aanrader voor overlays.</p>
                   )}
 
                   {bgMode === "color" && (
                     <input type="color" data-testid="bg-color" value={bg.color || "#0b1020"}
                       onChange={(e) => setScene({ ...scene, background: { mode: "color", color: e.target.value } })}
-                      className="w-full h-9 rounded-lg cursor-pointer border border-slate-200" />
+                      className="w-full h-9 rounded-lg cursor-pointer border border-zinc-200" />
                   )}
 
                   {bgMode === "media" && (
@@ -200,9 +200,9 @@ export default function SceneEditor() {
                       {bg.src && (
                         <div className="space-y-2 pt-1">
                           <div className="space-y-1">
-                            <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Fit</Label>
+                            <Label className="text-[12px] font-medium text-zinc-500">Fit</Label>
                             <Select value={bg.fit || "cover"} onValueChange={(v) => setScene({ ...scene, background: { ...bg, fit: v } })}>
-                              <SelectTrigger className="rounded-xl" data-testid="bg-fit"><SelectValue /></SelectTrigger>
+                              <SelectTrigger data-testid="bg-fit"><SelectValue /></SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="cover">Fill (cover)</SelectItem>
                                 <SelectItem value="contain">Fit (contain)</SelectItem>
@@ -211,11 +211,11 @@ export default function SceneEditor() {
                             </Select>
                           </div>
                           <div className="space-y-1">
-                            <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Dim overlay</Label>
+                            <Label className="text-[12px] font-medium text-zinc-500">Dim overlay</Label>
                             <div className="flex items-center gap-2">
-                              <input type="color" data-testid="bg-overlay-color" value={bg.overlayColor || "#000000"} onChange={(e) => setScene({ ...scene, background: { ...bg, overlayColor: e.target.value } })} className="h-9 w-14 rounded-lg border border-slate-200 cursor-pointer" />
+                              <input type="color" data-testid="bg-overlay-color" value={bg.overlayColor || "#000000"} onChange={(e) => setScene({ ...scene, background: { ...bg, overlayColor: e.target.value } })} className="h-9 w-14 rounded-lg border border-zinc-200 cursor-pointer" />
                               <input type="range" min="0" max="1" step="0.05" value={bg.overlayOpacity ?? 0} onChange={(e) => setScene({ ...scene, background: { ...bg, overlayOpacity: parseFloat(e.target.value) } })} className="flex-1 accent-brand-600" data-testid="bg-overlay-opacity" />
-                              <span className="text-xs text-slate-500 w-9 text-right">{Math.round((bg.overlayOpacity ?? 0) * 100)}%</span>
+                              <span className="text-xs text-zinc-500 w-9 text-right">{Math.round((bg.overlayOpacity ?? 0) * 100)}%</span>
                             </div>
                           </div>
                         </div>
@@ -232,8 +232,8 @@ export default function SceneEditor() {
                           const stream = /vimeo\.com/i.test(url) ? "vimeo" : "hls";
                           setScene({ ...scene, background: { mode: "stream", type: "stream", stream, src: url, fit: bg.fit || "cover" } });
                         }}
-                        className="rounded-xl text-sm" />
-                      <p className="text-[11px] text-slate-400">{/vimeo/i.test(bg.src || "") ? "Vimeo" : "HLS"}-stream op de volledige achtergrond. Speelt automatisch, gedempt en in loop.</p>
+                        className="text-sm" />
+                      <p className="text-[11px] text-zinc-400">{/vimeo/i.test(bg.src || "") ? "Vimeo" : "HLS"}-stream op de volledige achtergrond. Speelt automatisch, gedempt en in loop.</p>
                     </>
                   )}
                 </>
@@ -243,54 +243,54 @@ export default function SceneEditor() {
         </div>
 
         {/* canvas */}
-        <div className="bg-slate-100 rounded-3xl clara-soft p-4">
+        <div className="bg-zinc-100 rounded-3xl clara-soft p-4">
           <div className="flex items-center justify-between mb-3 gap-2">
-            <span className="text-xs text-slate-500">Click an element to edit · drag the corner to resize</span>
+            <span className="text-xs text-zinc-500">Click an element to edit · drag the corner to resize</span>
             <button data-testid="toggle-flow-preview"
               onClick={() => setShowFlows((v) => !v)}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3 py-1.5 border transition-colors ${showFlows ? "bg-brand-600 text-white border-brand-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3 py-1.5 border transition-colors ${showFlows ? "bg-brand-500 text-white border-brand-600" : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50"}`}>
               {showFlows ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
               {showFlows ? "Overlay preview: on" : "Overlay preview: off"}
             </button>
           </div>
-          <div className="rounded-2xl overflow-hidden ring-1 ring-slate-300 shadow-inner">
+          <div className="rounded-2xl overflow-hidden ring-1 ring-zinc-300 shadow-inner">
             <SceneCanvas scene={scene} editable selectedId={selId} onSelect={(sid) => { setSelId(sid); if (sid) setSelFlowId(null); }} onUpdate={updateEl}
               selectedFlowId={selFlowId} onSelectFlow={(fid) => { setSelFlowId(fid); if (fid) setSelId(null); }} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />
           </div>
-          <p className="text-xs text-slate-400 mt-2 text-center">
+          <p className="text-xs text-zinc-400 mt-2 text-center">
             {showFlows ? "Realistic preview — sequences render live but never block editing underneath." : "Sequences are hidden so you can edit freely. Select one under \u201CSequences in scene\u201D to position it, or toggle preview to see the realistic image."}
           </p>
         </div>
 
         {/* properties */}
-        <div className="bg-white rounded-3xl clara-soft p-4 h-fit">
+        <div className="clara-card p-4 h-fit">
           {selFlow ? (
             <div className="space-y-3" data-testid="flow-panel">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] uppercase tracking-widest text-slate-400 font-bold">Overlay sequence</span>
-                <button data-testid="delete-flow-btn" onClick={delFlow} className="text-slate-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
+                <span className="text-[12px] font-medium text-zinc-500">Overlay sequence</span>
+                <button data-testid="delete-flow-btn" onClick={delFlow} className="text-zinc-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
               </div>
               <div className="space-y-1.5"><Label>Which sequence</Label>
                 <Select value={selFlow.flow_id || ""} onValueChange={(v) => updateFlow(selFlow.id, { flow_id: v })}>
-                  <SelectTrigger className="rounded-xl" data-testid="flow-select"><SelectValue placeholder="Choose a sequence" /></SelectTrigger>
+                  <SelectTrigger data-testid="flow-select"><SelectValue placeholder="Choose a sequence" /></SelectTrigger>
                   <SelectContent>{flows.map((f) => <SelectItem key={f.id} value={f.id}>{f.name} ({(f.pancarte_ids || []).length})</SelectItem>)}</SelectContent>
                 </Select>
                 <button onClick={() => nav("/sequences")} className="text-xs text-brand-600 font-medium inline-flex items-center gap-1 mt-1"><Layers className="h-3 w-3" />Create / edit sequences</button>
               </div>
               {selFlowDef && (
-                <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5 text-xs text-slate-500">
+                <div className="rounded-xl bg-zinc-50 border border-zinc-100 p-2.5 text-xs text-zinc-500">
                   {(selFlowDef.pancarte_ids || []).length} overlay(s) · {selFlowDef.repeat === "once" ? "play once" : selFlowDef.repeat === "interval" ? `repeat every ${selFlowDef.repeatEvery ?? 5}m` : "loop"} · entrance: {selFlowDef.entrance || "none"}
                 </div>
               )}
 
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
-                <span className="text-sm font-medium text-slate-700 inline-flex items-center gap-2"><Power className="h-4 w-4 text-brand-600" />Sequence enabled in this scene</span>
+              <div className="flex items-center justify-between rounded-xl border border-zinc-200 px-3 py-2">
+                <span className="text-sm font-medium text-zinc-700 inline-flex items-center gap-2"><Power className="h-4 w-4 text-brand-600" />Sequence enabled in this scene</span>
                 <Switch data-testid="flow-enabled-toggle" checked={selFlow.enabled !== false} onCheckedChange={(v) => updateFlow(selFlow.id, { enabled: v })} />
               </div>
 
               {selFlowDef && (selFlowDef.pancarte_ids || []).length > 0 && (
                 <div className="space-y-1.5">
-                  <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Overlays in this scene</Label>
+                  <Label className="text-[12px] font-medium text-zinc-500">Overlays in this scene</Label>
                   <div className="space-y-1" data-testid="flow-pancarte-toggles">
                     {(selFlowDef.pancarte_ids || []).map((pid) => {
                       const p = pancartesById[pid];
@@ -298,45 +298,45 @@ export default function SceneEditor() {
                       const off = (selFlow.disabledPancartes || []).includes(pid);
                       return (
                         <label key={pid} data-testid={`flow-pancarte-toggle-${pid}`}
-                          className="flex items-center gap-2 rounded-lg border border-slate-100 px-2.5 py-1.5 cursor-pointer hover:bg-slate-50">
+                          className="flex items-center gap-2 rounded-lg border border-zinc-100 px-2.5 py-1.5 cursor-pointer hover:bg-zinc-50">
                           <input type="checkbox" checked={!off} onChange={(e) => {
                             const cur = new Set(selFlow.disabledPancartes || []);
                             if (e.target.checked) cur.delete(pid); else cur.add(pid);
                             updateFlow(selFlow.id, { disabledPancartes: [...cur] });
                           }} className="h-4 w-4 rounded accent-brand-600" />
-                          <span className={`text-sm truncate ${off ? "text-slate-400 line-through" : "text-slate-700"}`}>{p.name}</span>
+                          <span className={`text-sm truncate ${off ? "text-zinc-400 line-through" : "text-zinc-700"}`}>{p.name}</span>
                         </label>
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-slate-400">Disabled overlays are skipped — only in this scene.</p>
+                  <p className="text-[11px] text-zinc-400">Disabled overlays are skipped — only in this scene.</p>
                 </div>
               )}
 
-              <div className="rounded-xl bg-brand-50/60 border border-brand-100 p-2.5 text-xs text-slate-600" data-testid="flow-timing-hint">
+              <div className="rounded-xl bg-brand-50/60 border border-brand-100 p-2.5 text-xs text-zinc-600" data-testid="flow-timing-hint">
                 Timing, repeat and intro/transition/outro overlays are configured on the sequence itself.
                 <button onClick={() => selFlow.flow_id && nav(`/sequences/${selFlow.flow_id}`)} disabled={!selFlow.flow_id}
                   className="ml-1 text-brand-600 font-medium disabled:opacity-40" data-testid="flow-edit-timing">Edit sequence timing →</button>
               </div>
-              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-zinc-100">
                 {["x", "y", "w", "h"].map((k) => (
-                  <div key={k} className="space-y-1"><Label className="text-[10px] uppercase text-slate-400">{k}</Label>
+                  <div key={k} className="space-y-1"><Label className="text-[10px] uppercase text-zinc-400">{k}</Label>
                     <Input type="number" value={selFlow[k]} onChange={(e) => updateFlow(selFlow.id, { [k]: parseInt(e.target.value) || 0 })} className="rounded-lg text-xs px-2" /></div>
                 ))}
               </div>
             </div>
           ) : !sel ? (
-            <p className="text-sm text-slate-400 text-center py-8">Select an element or flow to edit its properties.</p>
+            <p className="text-sm text-zinc-400 text-center py-8">Select an element or flow to edit its properties.</p>
           ) : (
             <ElementInspector sel={sel} sources={sources} overlays={overlays} forms={formsList} customFonts={customFonts} updateProps={updateProps} updateStyle={updateStyle} updateEl={updateEl} delEl={delEl} allowTiming
               footer={
-                <div className="pt-3 border-t border-slate-100">
-                  <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">vMix output URL</Label>
+                <div className="pt-3 border-t border-zinc-100">
+                  <Label className="text-[12px] font-medium text-zinc-500">vMix output URL</Label>
                   <div className="flex items-center gap-1.5 mt-1.5">
-                    <code data-testid="el-output-url" className="flex-1 min-w-0 truncate text-[10px] font-mono bg-slate-900 text-slate-100 rounded-lg px-2 py-1.5">{`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`}</code>
-                    <button data-testid="copy-el-output" onClick={() => { navigator.clipboard.writeText(`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`); toast.success("vMix output URL copied"); }} className="h-7 w-7 shrink-0 flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Copy className="h-3.5 w-3.5" /></button>
+                    <code data-testid="el-output-url" className="flex-1 min-w-0 truncate text-[10px] font-mono bg-zinc-900 text-zinc-100 rounded-lg px-2 py-1.5">{`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`}</code>
+                    <button data-testid="copy-el-output" onClick={() => { navigator.clipboard.writeText(`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`); toast.success("vMix output URL copied"); }} className="h-7 w-7 shrink-0 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"><Copy className="h-3.5 w-3.5" /></button>
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-1">Live text output for this element — add it in vMix as a Data Source. Save the scene first.</p>
+                  <p className="text-[10px] text-zinc-400 mt-1">Live text output for this element — add it in vMix as a Data Source. Save the scene first.</p>
                 </div>
               } />
           )}

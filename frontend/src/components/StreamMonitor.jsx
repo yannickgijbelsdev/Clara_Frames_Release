@@ -73,7 +73,7 @@ export default function StreamMonitor({ stream, audioCtx, large = false, onRemov
   }, [audioCtx, isVimeo]);
 
   return (
-    <div data-testid={`stream-monitor-${stream.id}`} className="relative rounded-2xl overflow-hidden ring-1 ring-slate-800 bg-slate-950">
+    <div data-testid={`stream-monitor-${stream.id}`} className="relative rounded-2xl overflow-hidden ring-1 ring-zinc-800 bg-zinc-950">
       <div className="relative w-full" style={{ aspectRatio: "16 / 9" }}>
         {isVimeo ? (
           vid ? (
@@ -81,7 +81,7 @@ export default function StreamMonitor({ stream, audioCtx, large = false, onRemov
               src={`https://player.vimeo.com/video/${vid}?background=1&autoplay=1&loop=1&muted=1&autopause=0`}
               frameBorder="0" allow="autoplay; fullscreen" />
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center text-slate-500 text-sm">Invalid Vimeo URL</div>
+            <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-sm">Invalid Vimeo URL</div>
           )
         ) : (
           <video ref={videoRef} autoPlay playsInline className="absolute inset-0 w-full h-full object-cover" />

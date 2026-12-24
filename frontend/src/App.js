@@ -3,7 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { WorkspaceProvider } from "@/context/WorkspaceContext";
 import { Toaster } from "@/components/ui/sonner";
-import { Loader2 } from "lucide-react";
+import Shell from "@/components/shell/Shell";
+import { ShellSkeleton } from "@/components/shell/LoadingSkeleton";
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
 import Dashboard from "@/pages/Dashboard";
@@ -30,14 +31,14 @@ import Users from "@/pages/Users";
 
 function Protected({ children }) {
   const { user } = useAuth();
-  if (user === null) return <div className="min-h-screen flex items-center justify-center bg-[#F5F6F8]"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>;
+  if (user === null) return <ShellSkeleton />;
   if (!user) return <Navigate to="/login" replace />;
   return children;
 }
 
 function Public({ children }) {
   const { user } = useAuth();
-  if (user === null) return <div className="min-h-screen flex items-center justify-center bg-[#F5F6F8]"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>;
+  if (user === null) return <div className="min-h-screen clara-canvas-bg" />;
   if (user) return <Navigate to="/dashboard" replace />;
   return children;
 }
@@ -52,29 +53,31 @@ function App() {
               <Route path="/login" element={<Public><Login /></Public>} />
               <Route path="/f/:token" element={<PublicForm />} />
               <Route path="/register" element={<Public><Register /></Public>} />
-              <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
-              <Route path="/scenes" element={<Protected><Scenes /></Protected>} />
-              <Route path="/scenes/:id" element={<Protected><SceneEditor /></Protected>} />
-              <Route path="/scenes/:id/overview" element={<Protected><SceneOverview /></Protected>} />
-              <Route path="/scenes/:id/export" element={<Protected><ExportPage /></Protected>} />
-              <Route path="/overlays" element={<Protected><Pancartes /></Protected>} />
-              <Route path="/overlays/:id" element={<Protected><PancarteEditor /></Protected>} />
-              <Route path="/sequences" element={<Protected><Flows /></Protected>} />
-              <Route path="/sequences/:id" element={<Protected><FlowEditor /></Protected>} />
-              <Route path="/timeline" element={<Protected><Timeline /></Protected>} />
-              <Route path="/forms" element={<Protected><Forms /></Protected>} />
-              <Route path="/forms/:id" element={<Protected><FormEditor /></Protected>} />
-              <Route path="/messages" element={<Protected><Messages /></Protected>} />
-              <Route path="/sources" element={<Protected><Sources /></Protected>} />
-              <Route path="/media" element={<Protected><MediaLibrary /></Protected>} />
-              <Route path="/assets" element={<Protected><Overlays /></Protected>} />
-              <Route path="/fonts" element={<Protected><Fonts /></Protected>} />
-              <Route path="/settings" element={<Protected><Settings /></Protected>} />
-              <Route path="/users" element={<Protected><Users /></Protected>} />
-              <Route path="/help" element={<Protected><Help /></Protected>} />
+              <Route element={<Protected><Shell /></Protected>}>
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/scenes" element={<Scenes />} />
+                <Route path="/scenes/:id" element={<SceneEditor />} />
+                <Route path="/scenes/:id/overview" element={<SceneOverview />} />
+                <Route path="/scenes/:id/export" element={<ExportPage />} />
+                <Route path="/overlays" element={<Pancartes />} />
+                <Route path="/overlays/:id" element={<PancarteEditor />} />
+                <Route path="/sequences" element={<Flows />} />
+                <Route path="/sequences/:id" element={<FlowEditor />} />
+                <Route path="/timeline" element={<Timeline />} />
+                <Route path="/forms" element={<Forms />} />
+                <Route path="/forms/:id" element={<FormEditor />} />
+                <Route path="/messages" element={<Messages />} />
+                <Route path="/sources" element={<Sources />} />
+                <Route path="/media" element={<MediaLibrary />} />
+                <Route path="/assets" element={<Overlays />} />
+                <Route path="/fonts" element={<Fonts />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/users" element={<Users />} />
+                <Route path="/help" element={<Help />} />
+              </Route>
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
-            <Toaster position="top-right" richColors />
+            <Toaster />
           </WorkspaceProvider>
         </AuthProvider>
       </BrowserRouter>

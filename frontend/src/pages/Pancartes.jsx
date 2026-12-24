@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
+import { EmptyState } from "@/components/shell/Overview";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -10,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, Copy, LayoutTemplate, Music, Radio, Link2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
 import { uid } from "@/lib/elementDefs";
 import { BACKEND } from "@/lib/api";
 import LiveViewDialog from "@/components/LiveViewDialog";
@@ -92,31 +93,28 @@ export default function Pancartes() {
       </div>}>
 
       {items.length === 0 ? (
-        <div className="bg-white rounded-3xl clara-soft p-12 text-center">
-          <LayoutTemplate className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500">No overlays yet. Design an overlay with its own background, images and texts.</p>
-        </div>
+        <EmptyState title="No overlays yet" hint="Design an overlay with its own background, images and texts." />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {items.map((p, i) => (
             <motion.div key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
               data-testid={`pancarte-card-${p.id}`}
-              className="bg-white rounded-3xl clara-soft clara-hover clara-trans overflow-hidden">
-              <div className="p-3 bg-slate-100">
-                <div className="relative w-full rounded-2xl overflow-hidden ring-1 ring-slate-200" style={{ aspectRatio: `${p.width || 1920} / ${p.height || 1080}` }}>
+              className="clara-card clara-lift overflow-hidden">
+              <div className="p-3 bg-zinc-100">
+                <div className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200" style={{ aspectRatio: `${p.width || 1920} / ${p.height || 1080}` }}>
                   <PancarteView pancarte={p} sourceValues={sourceValues} />
                 </div>
               </div>
-              <div className="p-4 flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold text-slate-900 truncate">{p.name}</div>
-                  <div className="text-xs text-slate-400">{(p.elements || []).length} element(s)</div>
+              <div className="p-4 flex flex-wrap items-center gap-x-1.5 gap-y-2">
+                <div className="basis-full min-w-0 px-1">
+                  <div className="font-semibold text-zinc-900 truncate">{p.name}</div>
+                  <div className="text-xs text-zinc-400">{(p.elements || []).length} element(s)</div>
                 </div>
-                <button data-testid={`live-pancarte-${p.id}`} onClick={() => setLiveItem(p)} title="Live view (vMix)" className="h-9 w-9 flex items-center justify-center rounded-full text-slate-400 hover:bg-brand-50 hover:text-brand-600 transition-colors"><Radio className="h-4 w-4" /></button>
-                <button data-testid={`link-pancarte-${p.id}`} onClick={() => copyLink(p)} title="Copy vMix link" className="h-9 w-9 flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"><Link2 className="h-4 w-4" /></button>
-                <button data-testid={`dup-pancarte-${p.id}`} onClick={() => duplicate(p)} className="h-9 w-9 flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"><Copy className="h-4 w-4" /></button>
-                <SecondaryButton icon={Pencil} data-testid={`edit-pancarte-${p.id}`} onClick={() => nav(`/overlays/${p.id}`)}>Edit</SecondaryButton>
-                <button data-testid={`del-pancarte-${p.id}`} onClick={() => remove(p.id)} className="h-9 w-9 flex items-center justify-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"><Trash2 className="h-4 w-4" /></button>
+                <button data-testid={`live-pancarte-${p.id}`} onClick={() => setLiveItem(p)} title="Live view (vMix)" className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-brand-50 hover:text-brand-600 transition-colors"><Radio className="h-4 w-4" /></button>
+                <button data-testid={`link-pancarte-${p.id}`} onClick={() => copyLink(p)} title="Copy vMix link" className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"><Link2 className="h-4 w-4" /></button>
+                <button data-testid={`dup-pancarte-${p.id}`} onClick={() => duplicate(p)} className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"><Copy className="h-4 w-4" /></button>
+                <SecondaryButton className="ml-auto" icon={Pencil} data-testid={`edit-pancarte-${p.id}`} onClick={() => nav(`/overlays/${p.id}`)}>Edit</SecondaryButton>
+                <button data-testid={`del-pancarte-${p.id}`} onClick={() => remove(p.id)} className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"><Trash2 className="h-4 w-4" /></button>
               </div>
             </motion.div>
           ))}
@@ -124,11 +122,11 @@ export default function Pancartes() {
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="rounded-3xl">
-          <DialogHeader><DialogTitle className="font-display">Create overlay</DialogTitle></DialogHeader>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Create overlay</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5"><Label>Overlay name</Label>
-              <Input data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" className="rounded-xl" autoFocus onKeyDown={(e) => e.key === "Enter" && create()} /></div>
+              <Input data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" autoFocus onKeyDown={(e) => e.key === "Enter" && create()} /></div>
             <div className="flex justify-end gap-2 pt-1">
               <SecondaryButton onClick={() => setOpen(false)}>Cancel</SecondaryButton>
               <PrimaryButton data-testid="create-pancarte-confirm" onClick={create}>Create</PrimaryButton>

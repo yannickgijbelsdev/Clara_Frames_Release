@@ -27,7 +27,7 @@ export default function PancarteView({ pancarte, sourceValues, animate = false }
   const bg = pancarte.background || {};
 
   return (
-    <div ref={ref} style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
+    <div ref={ref} className="overlay-surface" style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
       <div style={{
         position: "absolute", left: (box.w - sw) / 2, top: (box.h - sh) / 2,
         width: pw, height: ph, transformOrigin: "top left", transform: `scale(${scale})`,

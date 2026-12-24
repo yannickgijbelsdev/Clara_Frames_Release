@@ -7,7 +7,7 @@ module.exports = {
     extend: {
       fontFamily: {
         display: ['Outfit', 'sans-serif'],
-        sans: ['Plus Jakarta Sans', 'Inter', 'sans-serif'],
+        sans: ['Geist', 'Outfit', 'Inter', 'sans-serif'],
         mono: ['JetBrains Mono', 'monospace'],
       },
       borderRadius: {
@@ -28,9 +28,14 @@ module.exports = {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
+        // Same warning tone as Clara: readable with white text and on white
+        amber: {
+          50: '#fff8eb', 100: '#ffefc6', 200: '#fde08a', 300: '#f8c34a', 400: '#d98a0b',
+          500: '#c27207', 600: '#a85d06', 700: '#8a4a08', 800: '#6f3b0b', 900: '#5a300c', 950: '#341a04',
+        },
         brand: {
           50: '#eef0f7', 100: '#e0e4f1', 200: '#c6cde4', 300: '#a9b1d4',
-          400: '#8f99c5', 500: '#7380b6', 600: '#5f6da6', 700: '#4d5a8c', 800: '#3f4a73',
+          400: '#8f99c5', 500: '#7380b6', 600: '#5f6ca3', 700: '#4a5583', 800: '#3f4a73',
         },
       },
       keyframes: {

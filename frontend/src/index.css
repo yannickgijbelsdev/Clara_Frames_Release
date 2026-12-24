@@ -1,61 +1,343 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* Same design system as Clara: Geist for text, Outfit for titles */
 body {
+  font-family: 'Geist', 'Outfit', 'Inter', sans-serif;
   margin: 0;
-  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
-  background: #F5F6F8;
+  color: #18181b;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background-color: #f3f4f7;
+  font-feature-settings: 'ss01', 'cv11';
+  letter-spacing: -0.005em;
+}
+h1, h2, h3, h4, h5, h6, .font-display {
+  font-family: 'Outfit', sans-serif;
+}
+.font-mono, code, pre {
+  font-family: 'JetBrains Mono', monospace;
 }
 
-h1, h2, h3, h4, .font-display { font-family: 'Outfit', sans-serif; }
-.font-mono, code, pre { font-family: 'JetBrains Mono', monospace; }
+/* Clara shared utility classes used by cards, hovers and smooth transitions */
+.clara-soft {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+.clara-hover {
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+.clara-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.05), 0 14px 32px rgba(15, 23, 42, 0.09);
+}
+@layer components {
+/* Surfaces inside a page: white, borderless, lifted by shadow only */
+.clara-card {
+  background-color: #fff;
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -8px rgba(15, 23, 42, 0.08);
+}
+/* Quiet inset area for secondary content (lists in cards, code, hints) */
+.clara-well {
+  background-color: #f6f7f9;
+  border-radius: 16px;
+}
+}
 
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 222 20% 15%;
-    --card: 0 0% 100%;
-    --card-foreground: 222 20% 15%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222 20% 15%;
-    --primary: 349 89% 47%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 96%;
-    --secondary-foreground: 222 20% 15%;
-    --muted: 220 14% 96%;
-    --muted-foreground: 220 9% 46%;
-    --accent: 220 14% 96%;
-    --accent-foreground: 222 20% 15%;
-    --destructive: 0 84% 60%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
-    --ring: 349 89% 47%;
-    --radius: 0.75rem;
-  }
+/* App backdrop: calm grey with a faint brand glow in the corner */
+.clara-canvas-bg {
+  background-color: #f3f4f7;
+  background-image: radial-gradient(1200px 600px at 0% 0%, rgba(115, 128, 182, 0.10), transparent 60%),
+    radial-gradient(900px 500px at 100% 100%, rgba(115, 128, 182, 0.06), transparent 60%);
+}
+
+/* Each page fades in when you navigate to it */
+@keyframes clara-page-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.clara-page-in {
+  animation: clara-page-in 0.28s ease-out backwards;
+}
+@keyframes clara-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.clara-rise {
+  animation: clara-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clara-page-in, .clara-rise { animation: none; }
+}
+
+/* Children of a list or grid slide in one after another */
+.clara-stagger > * {
+  animation: clara-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.clara-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.clara-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.clara-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.clara-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.clara-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.clara-stagger > *:nth-child(7) { animation-delay: 240ms; }
+.clara-stagger > *:nth-child(8) { animation-delay: 280ms; }
+.clara-stagger > *:nth-child(n+9) { animation-delay: 320ms; }
+
+/* Cards that can be hovered lift a little */
+.clara-lift { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease; }
+.clara-lift:hover { transform: translateY(-2px); }
+
+/* Bars fill up smoothly */
+.clara-meter { transition: width 1s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Live status dots breathe */
+@keyframes clara-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+.clara-ping { animation: clara-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+
+/* Empty state: three soft rings that breathe in turn */
+.clara-orbit { position: relative; width: 56px; height: 56px; display: inline-block; }
+.clara-orbit > span {
+  position: absolute; inset: 0; border-radius: 9999px;
+  border: 1.5px solid rgba(115, 128, 182, 0.35);
+  animation: clara-orbit 3.2s ease-in-out infinite;
+}
+.clara-orbit > span:nth-child(2) { inset: 10px; animation-delay: 0.4s; border-color: rgba(115, 128, 182, 0.5); }
+.clara-orbit > span:nth-child(3) { inset: 21px; animation-delay: 0.8s; background: #7380b6; border: 0; }
+@keyframes clara-orbit {
+  0%, 100% { transform: scale(0.92); opacity: 0.55; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clara-stagger > *, .clara-ping, .clara-orbit > span { animation: none; }
+  .clara-lift:hover { transform: none; }
 }
 
 @layer base {
   * { @apply border-border; }
+  :focus-visible { outline-color: #7380b6; }
 }
 
-.clara-soft { box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px -8px rgba(16,24,40,.10); }
-.clara-hover:hover { box-shadow: 0 2px 6px rgba(16,24,40,.06), 0 16px 40px -12px rgba(16,24,40,.16); }
-.clara-trans { transition: box-shadow .25s ease, transform .25s ease; }
-.clara-hover:hover { transform: translateY(-1px); }
-
-.grid-bg {
-  background-image:
-    linear-gradient(rgba(148,163,184,.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148,163,184,.08) 1px, transparent 1px);
-  background-size: 40px 40px;
+.clara-trans {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
+@layer base {
+:root {
+  --background: 240 5% 94.5%;
+  --foreground: 240 10% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 10%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 10% 10%;
+  --primary: 227 29% 59%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 240 5% 92%;
+  --secondary-foreground: 240 10% 10%;
+  --muted: 240 5% 92%;
+  --muted-foreground: 240 5% 46%;
+  --accent: 338 90% 46%;
+  --accent-foreground: 60 9.1% 97.8%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 240 5% 87%;
+  --input: 240 5% 87%;
+  --ring: 229 29% 58%;
+  --radius: 1rem;
+}
+}
+
+/* Scrollbars: one quiet style everywhere, light and dark.
+   A rounded pill on a transparent track; it darkens on hover. Colours come
+   from variables so the dark theme only swaps those. */
+:root {
+  --clara-scroll-thumb: rgba(15, 23, 42, 0.18);
+  --clara-scroll-thumb-hover: rgba(15, 23, 42, 0.34);
+}
+.theme-dark {
+  --clara-scroll-thumb: rgba(255, 255, 255, 0.16);
+  --clara-scroll-thumb-hover: rgba(255, 255, 255, 0.3);
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background-color: var(--clara-scroll-thumb);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  min-height: 32px;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--clara-scroll-thumb-hover); }
+::-webkit-scrollbar-button { display: none; }
+/* Smaller panels and lists get a slimmer bar */
+.panel-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.panel-scroll::-webkit-scrollbar-thumb { border-width: 2px; }
+/* Firefox has no ::-webkit-scrollbar; give it the same colours there only,
+   because setting these in Chrome would switch off the rounded style above. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--clara-scroll-thumb) transparent; }
+}
+
+/* Hide scrollbar in sidebar navigation */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Soft moving colour field used where illustrations used to be. Set --c to a colour. */
+.clara-aurora {
+  --c: #7380b6;
+  background:
+    radial-gradient(60% 120% at 15% 20%, color-mix(in srgb, var(--c) 55%, transparent), transparent 70%),
+    radial-gradient(50% 120% at 85% 80%, color-mix(in srgb, var(--c) 35%, #ffffff), transparent 70%),
+    linear-gradient(120deg, color-mix(in srgb, var(--c) 18%, #ffffff), #ffffff);
+  background-size: 160% 160%, 160% 160%, 100% 100%;
+  animation: clara-aurora 9s ease-in-out infinite alternate;
+}
+.theme-dark .clara-aurora {
+  background:
+    radial-gradient(60% 120% at 15% 20%, color-mix(in srgb, var(--c) 55%, transparent), transparent 70%),
+    radial-gradient(50% 120% at 85% 80%, color-mix(in srgb, var(--c) 30%, #161a22), transparent 70%),
+    linear-gradient(120deg, color-mix(in srgb, var(--c) 18%, #161a22), #161a22);
+  background-size: 160% 160%, 160% 160%, 100% 100%;
+}
+@keyframes clara-aurora {
+  from { background-position: 0% 0%, 100% 100%, 0 0; }
+  to { background-position: 60% 40%, 40% 60%, 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .clara-aurora { animation: none; } }
+
+/* Light ↔ dark fades instead of snapping */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: background-color 0.6s ease, color 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease, fill 0.6s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
+}
+
+/* ── Sky: greeting icon and header ambience ── */
+.sky-rays { transform-origin: 24px 24px; animation: sky-spin 40s linear infinite; }
+.sky-core { transform-origin: 24px 24px; animation: sky-breathe 4s ease-in-out infinite; }
+.sky-setting { animation: sky-sink 6s ease-in-out infinite alternate; }
+.sky-shimmer { animation: sky-shimmer 3s ease-in-out infinite; }
+.sky-moon { transform-origin: 24px 24px; animation: sky-sway 7s ease-in-out infinite alternate; }
+.sky-twinkle { animation: sky-twinkle 2.8s ease-in-out infinite; }
+@keyframes sky-spin { to { transform: rotate(360deg); } }
+@keyframes sky-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@keyframes sky-sink { from { transform: translateY(-1.5px); } to { transform: translateY(2px); } }
+@keyframes sky-shimmer { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+@keyframes sky-sway { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes sky-twinkle { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+
+.sky-bird {
+  position: absolute; left: -6%;
+  color: rgba(63, 63, 70, 0.6);
+  animation-name: sky-fly; animation-timing-function: linear; animation-iteration-count: infinite;
+  animation-fill-mode: backwards;
+}
+.sky-bird path { stroke: currentColor; }
+@keyframes sky-fly {
+  0% { left: -6%; transform: translateY(0); }
+  25% { transform: translateY(-6px); }
+  50% { transform: translateY(3px); }
+  75% { transform: translateY(-4px); }
+  100% { left: 106%; transform: translateY(0); }
+}
+
+.sky-star {
+  position: absolute; border-radius: 9999px;
+  background: #7380b6;
+  box-shadow: 0 0 6px rgba(115, 128, 182, 0.7);
+  opacity: 0.3;
+  animation-name: sky-blink; animation-timing-function: ease-in-out; animation-iteration-count: infinite;
+}
+.theme-dark .sky-star { background: #e0e7ff; box-shadow: 0 0 8px 1px rgba(224, 231, 255, 0.9); }
+.sky-sparkle {
+  position: absolute; fill: #7380b6; opacity: 0.35;
+  animation-name: sky-sparkle; animation-timing-function: ease-in-out; animation-iteration-count: infinite;
+}
+.theme-dark .sky-sparkle { fill: #eef2ff; filter: drop-shadow(0 0 4px rgba(224, 231, 255, 0.9)); }
+@keyframes sky-sparkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.6) rotate(0deg); }
+  18% { opacity: 1; transform: scale(1.2) rotate(45deg); }
+  40% { opacity: 0.4; transform: scale(0.8) rotate(90deg); }
+}
+.sky-shooting {
+  position: absolute; width: 90px; height: 1.5px; border-radius: 9999px;
+  background: linear-gradient(90deg, rgba(115, 128, 182, 0), rgba(115, 128, 182, 0.9));
+  opacity: 0; transform: rotate(18deg);
+  animation: sky-shoot 16s ease-out infinite;
+}
+.theme-dark .sky-shooting { background: linear-gradient(90deg, rgba(238, 242, 255, 0), rgba(238, 242, 255, 0.95)); }
+@keyframes sky-shoot {
+  0%, 88% { opacity: 0; transform: rotate(18deg) translateX(0); }
+  90% { opacity: 1; }
+  96% { opacity: 0; transform: rotate(18deg) translateX(180px); }
+  100% { opacity: 0; transform: rotate(18deg) translateX(180px); }
+}
+.theme-dark .sky-bird { color: rgba(228, 228, 231, 0.55); }
+@keyframes sky-blink {
+  0%, 100% { opacity: 0.3; transform: scale(0.9); }
+  15% { opacity: 1; transform: scale(1.5); }
+  35% { opacity: 0.5; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-rays, .sky-core, .sky-setting, .sky-shimmer, .sky-moon, .sky-twinkle,
+  .sky-star, .sky-sparkle { animation: none; }
+  .sky-shooting { display: none; }
+  .sky-bird { display: none; }
+  .sky-star { opacity: 0.5; }
+}
+
+/* Loading placeholders: soft grey shapes with a light sweeping across */
+.clara-skel {
+  background: linear-gradient(90deg, #e4e7ed 0%, #e4e7ed 38%, #f3f4f8 50%, #e4e7ed 62%, #e4e7ed 100%);
+  background-size: 300% 100%;
+  animation: clara-skel 1.5s ease-in-out infinite;
+  border-radius: 8px;
+}
+.theme-dark .clara-skel {
+  background: linear-gradient(90deg, #232936 0%, #232936 38%, #2d3442 50%, #232936 62%, #232936 100%);
+  background-size: 300% 100%;
+}
+@keyframes clara-skel {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) { .clara-skel { animation: none; } }
+
+/* Top loading bar */
+.clara-topbar-progress {
+  background: linear-gradient(90deg, #7380b6, #9aa5d6 60%, #7380b6);
+  box-shadow: 0 0 10px rgba(115, 128, 182, 0.7), 0 0 4px rgba(115, 128, 182, 0.6);
+}
+
+/* The preview has to match what vMix shows, so nothing from the app's own
+   type or theme may leak into it. */
+.overlay-surface {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  letter-spacing: normal;
+  font-feature-settings: normal;
+  color: #000;
+  color-scheme: light;
+}
+/* A dark page around a light, see-through iframe would make it opaque white */
+iframe { color-scheme: light; }
+
+/* Overlay animations, used by the canvas previews */
 @keyframes clara-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 @keyframes clara-fade{0%,100%{opacity:.15}50%{opacity:1}}
 @keyframes clara-spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
@@ -70,7 +352,3 @@ h1, h2, h3, h4, .font-display { font-family: 'Outfit', sans-serif; }
 @keyframes clara-in-right{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:translateX(0)}}
 @keyframes clara-in-zoom{from{opacity:0;transform:scale(0.8)}to{opacity:1;transform:scale(1)}}
 @keyframes clara-ticker{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #cbd2dd; border-radius: 999px; border: 2px solid #F5F6F8; }
-::-webkit-scrollbar-thumb:hover { background: #aab2c0; }
