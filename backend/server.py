@@ -496,9 +496,30 @@ class WorkspaceInput(BaseModel):
 # ---------------------------------------------------------------------------
 LOGIN_WINDOW = 15 * 60
 
+DEVICE_COOKIE = "known_device"
+
+def known_device(request: Request, email: str) -> Optional[str]:
+    try:
+        device = jwt.decode(request.cookies.get(DEVICE_COOKIE, ""), JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        return None
+    return device.get("jti") if device.get("type") == "device" and device.get("email") == email else None
+
+def remember_device(response: Response, email: str):
+    """After a full login. It gives no access, only its own number of attempts."""
+    days = 180
+    token = jwt.encode({"type": "device", "email": email, "jti": uuid.uuid4().hex,
+                        "exp": datetime.now(timezone.utc) + timedelta(days=days)}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    response.set_cookie(DEVICE_COOKIE, token, httponly=True, secure=True, samesite="lax",
+                        max_age=days * 86400, path="/api/auth")
+
 async def limit_login(request: Request, email: str) -> str:
     ip = client_ip(request)
     await rate_limit(f"login-ip:{ip}", 60, LOGIN_WINDOW)
+    # Someone with many addresses gets around that, so an account also has one limit for them all. A browser that got in before has its own, so that someone who
+    # keeps guessing can't keep the owner out.
+    device = known_device(request, email)
+    await rate_limit(f"login-device:{device}" if device else f"login-all:{email}", 30, LOGIN_WINDOW)
     key = f"login:{ip}:{email}"
     await rate_limit(key, 10, LOGIN_WINDOW)
     return key
@@ -527,6 +548,7 @@ async def setup_verify(body: SetupVerifyInput, request: Request, response: Respo
     await clear_rate_limit(mfa_key)
     user = await db.users.find_one({"_id": user["_id"]})
     set_auth_cookies(response, user)
+    remember_device(response, user["email"])
     return account_out(user)
 
 @api_router.post("/auth/login")
@@ -568,6 +590,7 @@ async def mfa_verify(body: MfaVerifyInput, response: Response):
         raise HTTPException(status_code=401, detail="Invalid authentication code")
     await clear_rate_limit(key)
     set_auth_cookies(response, user)
+    remember_device(response, user["email"])
     return account_out(user)
 
 # ---- Account management ----
@@ -3398,6 +3421,7 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
     # Simple rate limit per IP + form.
     await rate_limit(f"form:{client_ip(request)}:{token}", RATE_LIMIT_MAX, RATE_LIMIT_WINDOW,
                      "Too many submissions, please try again later")
+    await rate_limit(f"form-all:{token}", 300, RATE_LIMIT_WINDOW, "This form is very busy, please try again in a minute")
     # Drop internal/honeypot keys (real field keys never start with "_").
     data = {k: v for k, v in data.items() if not k.startswith(("_", "$")) and len(k) <= 200}
     if len(data) > MAX_FORM_KEYS:

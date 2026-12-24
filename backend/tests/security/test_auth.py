@@ -29,6 +29,18 @@ def test_login_is_rate_limited(api):
     assert codes[0] == 401 and codes[-1] == 429
 
 
+def test_made_up_addresses_do_not_help_and_owner_stays_in(api):
+    _, secret = api.add_user("victim@example.com")
+    owner = api.login("victim@example.com", secret)
+    wrong = {"email": "victim@example.com", "password": "wrong"}
+    c = api.session()
+    codes = [c.post("/api/auth/login", json=wrong, headers={"X-Forwarded-For": f"8.8.8.{i}"}).status_code for i in range(33)]
+    assert codes[0] == 401 and codes[-1] == 429
+    r = owner.post("/api/auth/login", json={"email": "victim@example.com", "password": PASSWORD})
+    assert r.status_code == 200
+    assert api.session().get("/api/auth/me", headers={"Authorization": f"Bearer {owner.cookies['known_device']}"}).status_code == 401
+
+
 def test_mfa_code_cannot_be_brute_forced(api):
     api.add_user("victim@example.com")
     c = api.session()
