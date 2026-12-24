@@ -6,6 +6,7 @@ import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
 import { Pill } from "@/components/shell/Overview";
+import { useMode } from "@/lib/modes";
 import { flowAfter, livePicks, slotIds } from "@/lib/flow";
 import { useFlowData } from "@/lib/useFlowData";
 
@@ -23,6 +24,7 @@ const Key = ({ children }) => <kbd className="px-1.5 py-0.5 rounded-md bg-zinc-1
 export default function FlowLive() {
   const { id } = useParams();
   const nav = useNavigate();
+  const { can, home } = useMode();
   const [flow, setFlow] = useState(null);
   const { panById, scenes, sourceValues, loaded } = useFlowData(flow?.workspace_id);
   const queue = useRef(Promise.resolve());
@@ -32,10 +34,10 @@ export default function FlowLive() {
   useEffect(() => {
     let alive = true;
     const load = () => api.get(`/flows/${id}`).then(({ data }) => { if (alive && !waiting.current) setFlow(data); });
-    load().catch(() => { toast.error("Flow not found"); nav("/flows"); });
+    load().catch(() => { toast.error("Flow not found"); nav(home); });
     const t = setInterval(() => load().catch(() => {}), 2000);
     return () => { alive = false; clearInterval(t); };
-  }, [id, nav]);
+  }, [id, nav, home]);
 
   // One request after the other, so quick presses arrive in order. The screen here follows at once.
   const send = useCallback((path, body, ahead) => {
@@ -79,7 +81,7 @@ export default function FlowLive() {
     <AppLayout title={flow.name} subtitle={placed.length ? `Live on ${placed.map((s) => s.name).join(", ")}` : "Not in a scene yet, so nothing comes on screen"}
       actions={<>
         {live ? <Pill tone="red" live>Live</Pill> : flow.paused ? <Pill tone="amber">Stopped</Pill> : null}
-        <SecondaryButton onClick={() => nav(`/flows/${flow.id}`)}>Edit flow</SecondaryButton>
+        {can("edit") && <SecondaryButton onClick={() => nav(`/flows/${flow.id}`)}>Edit flow</SecondaryButton>}
         <SecondaryButton data-testid="live-stop" onClick={() => send("stop")}>Stop</SecondaryButton>
       </>}>
       <div className="space-y-5">

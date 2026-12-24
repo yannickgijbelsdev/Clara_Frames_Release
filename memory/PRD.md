@@ -20,6 +20,8 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 
 - Stream Deck (`/stream-deck`): plugin voor Elgato Stream Deck in `backend/streamdeck` (zie README daar). Bedient de Studio rechtstreeks op dezelfde pc en flows via `/api/streamdeck/*` met een eigen sleutel per toestel. Verhoog `Version` in `manifest.json` bij elke wijziging en commit de gebouwde bestanden mee. De pagina toont het gedetecteerde toestel; de gekozen toetsen staan per toestel in `streamdeck_devices` en de plugin haalt ze op via `/api/streamdeck/sync`.
 
+- Drie modussen: Operator (`/operator`), Editor en Presenter (`/presenter`). De rol van een gebruiker bepaalt de rechten op de server (`MEMBER_RIGHTS` in `server.py`), `frontend/src/lib/modes.js` bepaalt welke pagina's iemand ziet. De Studio meldt zelf aan `/api/studio/live` welke camera live is (`clara_studio/frames.py`), met een sleutel die de Studio-pagina automatisch aanvraagt.
+
 ## Terminology
 - "Overlays" = individuele designs (DB/model: `pancartes`).
 - "Sequences" = geordende lijsten (DB/model: `flows`).

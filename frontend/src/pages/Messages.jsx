@@ -6,34 +6,10 @@ import { EmptyState } from "@/components/shell/Overview";
 import { SecondaryButton } from "@/components/PrimaryButton";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SongList } from "@/components/SongPicker";
+import { FieldValue, renderValue } from "@/components/MessageValue";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { ChevronDown, ChevronUp, Trash2, Check, Mail, Radio, X, ScrollText, Pencil, Save } from "lucide-react";
-
-function renderValue(field, value) {
-  if (value === undefined || value === null || value === "") return "—";
-  if (field?.type === "checkbox") return (value === true || value === "true" || value === "on" || value === 1) ? "Yes" : "No";
-  if (Array.isArray(value)) return value.join(", ");
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
-
-function toSongs(v) {
-  if (Array.isArray(v)) return v;
-  if (typeof v === "string") {
-    const t = v.trim();
-    if (t.startsWith("[") || t.startsWith("{")) { try { const p = JSON.parse(t); return Array.isArray(p) ? p : [p]; } catch (e) {} }
-    return t ? [t] : [];
-  }
-  if (v && typeof v === "object") return [v];
-  return [];
-}
-
-function FieldValue({ field, value, onLive }) {
-  if (field?.type === "song_pick") return <SongList songs={toSongs(value)} onLive={onLive} />;
-  return <span className="text-sm text-zinc-800 break-words">{renderValue(field, value)}</span>;
-}
 
 export default function Messages() {
   const { current } = useWorkspace();

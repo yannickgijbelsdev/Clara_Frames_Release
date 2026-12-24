@@ -10,6 +10,7 @@ import { TriggerChip, TriggerChips } from "@/components/flow/TriggerChip";
 import { KINDS } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { useMode } from "@/lib/modes";
 import { flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
@@ -86,6 +87,7 @@ function ElementRow({ el, span, now, ctx }) {
 
 export default function Timeline() {
   const nav = useNavigate();
+  const { can } = useMode();
   const { current } = useWorkspace();
   const { flows, scenes, panById, ctx, sourceValues, loaded, patchFlow } = useFlowData(current);
   const controls = useFlowControls(patchFlow);
@@ -135,7 +137,7 @@ export default function Timeline() {
             <div className="space-y-6">
               {busy.map(({ scene, flows: list, elements }) => (
                 <section key={scene.id} data-testid={`timeline-scene-${scene.id}`}>
-                  <button type="button" onClick={() => nav(`/scenes/${scene.id}`)} className="text-[13px] font-semibold text-zinc-900 hover:text-brand-600 mb-2">{scene.name}</button>
+                  <button type="button" disabled={!can("edit")} onClick={() => nav(`/scenes/${scene.id}`)} className="enabled:hover:text-brand-600 text-[13px] font-semibold text-zinc-900 mb-2">{scene.name}</button>
                   {list.map((r) => <FlowRow key={r.key} row={r} plan={plans[scene.id]} span={span} now={now} ctx={ctx} controls={controls} />)}
                   {elements.map((el) => <ElementRow key={el.id} el={el} span={span} now={now} ctx={ctx} />)}
                 </section>

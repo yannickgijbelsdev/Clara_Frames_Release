@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import { useMode } from "@/lib/modes";
 import SceneCanvas from "@/components/SceneCanvas";
 import StreamMonitor from "@/components/StreamMonitor";
 import { PageTabs } from "@/components/shell/PageHeader";
@@ -10,12 +11,13 @@ import { Input } from "@/components/ui/input";
 
 function ScenePreview({ scene, sourceValues, flowsData }) {
   const nav = useNavigate();
+  const { can } = useMode();
   return (
     <div data-testid={`live-scene-${scene.id}`} className="rounded-2xl border border-zinc-200 overflow-hidden">
       <div className="bg-zinc-900"><SceneCanvas scene={scene} sourceValues={sourceValues} flowsData={flowsData} /></div>
       <div className="px-3 py-2.5 flex items-center gap-2">
         <span className="text-sm font-medium text-zinc-900 truncate mr-auto">{scene.name}</span>
-        <button type="button" onClick={() => nav(`/scenes/${scene.id}`)} className="text-xs text-brand-600 font-medium shrink-0">Edit</button>
+        {can("edit") && <button type="button" onClick={() => nav(`/scenes/${scene.id}`)} className="text-xs text-brand-600 font-medium shrink-0">Edit</button>}
       </div>
     </div>
   );

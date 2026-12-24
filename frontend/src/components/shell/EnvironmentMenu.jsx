@@ -16,10 +16,10 @@ function EnvironmentItems({ onNew }) {
           {currentWs?.id === w.id && <Check className="h-4 w-4 text-brand-600" />}
         </DropdownMenuItem>
       ))}
-      <DropdownMenuSeparator className="bg-zinc-100" />
-      <DropdownMenuItem data-testid="new-env-btn" onClick={onNew} className="cursor-pointer rounded-2xl px-3 py-2.5 text-brand-600 font-medium">
+      {onNew && <DropdownMenuSeparator className="bg-zinc-100" />}
+      {onNew && <DropdownMenuItem data-testid="new-env-btn" onClick={onNew} className="cursor-pointer rounded-2xl px-3 py-2.5 text-brand-600 font-medium">
         <Plus className="h-4 w-4" />New environment
-      </DropdownMenuItem>
+      </DropdownMenuItem>}
     </>
   );
 }

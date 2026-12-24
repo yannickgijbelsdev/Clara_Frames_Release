@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import api, { apiErr } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import { MODES } from "@/lib/modes";
 import { useAuth } from "@/context/AuthContext";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,21 +12,31 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Trash2, ShieldCheck, ShieldOff, UserPlus } from "lucide-react";
 
+const ACCESS = [
+  ...Object.entries(MODES).map(([id, m]) => ({ id, label: m.label, hint: `${m.hint} Works in your environments.` })),
+  { id: "user", label: "Own account", hint: "Can do everything, but in environments of their own. Does not see yours." },
+  { id: "admin", label: "Admin", hint: "Can do everything in environments of their own, and manages the users." },
+];
+const EMPTY = { email: "", password: "", name: "", role: "presenter" };
+
 export default function Users() {
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ email: "", password: "", name: "", role: "user" });
+  const [form, setForm] = useState(EMPTY);
 
   const load = () => api.get("/users").then(({ data }) => setUsers(data)).catch(() => {});
   useEffect(() => { load(); }, []);
 
   const create = async () => {
     if (!form.email || !form.password) { toast.error("Email and password required"); return; }
-    try { await api.post("/users", form); toast.success("User created"); setOpen(false); setForm({ email: "", password: "", name: "", role: "user" }); load(); }
+    try { await api.post("/users", form); toast.success("User created"); setOpen(false); setForm(EMPTY); load(); }
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
   };
-  const changeRole = async (id, role) => { await api.put(`/users/${id}`, { role }); toast.success("Role updated"); load(); };
+  const changeRole = async (id, role) => {
+    try { await api.put(`/users/${id}`, { role }); toast.success("Access changed"); load(); }
+    catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
+  };
   const remove = async (id) => {
     try { await api.delete(`/users/${id}`); toast.success("User deleted"); load(); }
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
@@ -48,11 +59,11 @@ export default function Users() {
                   {u.mfa_enabled ? <ShieldCheck className="h-3 w-3" /> : <ShieldOff className="h-3 w-3" />}{u.mfa_enabled ? "2FA on" : "2FA pending"}
                 </span>
               </div>
-              <div className="text-sm text-zinc-500 truncate">{u.email}</div>
+              <div className="text-sm text-zinc-500 truncate">{u.email}{u.works_for && `, works in the environments of ${u.works_for}`}</div>
             </div>
             <Select value={u.role} onValueChange={(v) => changeRole(u.id, v)}>
-              <SelectTrigger data-testid={`role-${u.id}`} className="rounded-xl w-32 shrink-0 ml-auto"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="user">User</SelectItem><SelectItem value="admin">Admin</SelectItem></SelectContent>
+              <SelectTrigger data-testid={`role-${u.id}`} className="rounded-xl w-40 shrink-0 ml-auto" aria-label={`Access of ${u.name || u.email}`}><SelectValue /></SelectTrigger>
+              <SelectContent>{ACCESS.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
             </Select>
             <button data-testid={`del-user-${u.id}`} disabled={u.id === user?.id} onClick={() => remove(u.id)}
               className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 disabled:hover:bg-transparent shrink-0"><Trash2 className="h-4 w-4" /></button>
@@ -67,11 +78,12 @@ export default function Users() {
             <div className="space-y-1.5"><Label>Name</Label><Input data-testid="user-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div className="space-y-1.5"><Label>Email</Label><Input data-testid="user-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
             <div className="space-y-1.5"><Label>Temporary password (at least 10 characters)</Label><Input data-testid="user-password" type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label>Role</Label>
+            <div className="space-y-1.5"><Label>Access</Label>
               <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v })}>
                 <SelectTrigger data-testid="user-role"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="user">User</SelectItem><SelectItem value="admin">Admin</SelectItem></SelectContent>
-              </Select></div>
+                <SelectContent>{ACCESS.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
+              </Select>
+              <p className="text-xs text-zinc-500">{ACCESS.find((a) => a.id === form.role).hint}</p></div>
             <p className="text-xs text-zinc-400">The user sets up their authenticator app (2FA) on first login.</p>
             <div className="flex justify-end gap-2 pt-1">
               <SecondaryButton onClick={() => setOpen(false)}>Cancel</SecondaryButton>

@@ -9,6 +9,8 @@ import ProfileDock from "@/components/shell/ProfileDock";
 import SearchPalette from "@/components/shell/SearchPalette";
 import { MenuSwitcher, RailSwitcher } from "@/components/shell/EnvironmentMenu";
 import { isActivePath, navGroups, navTestId } from "@/components/shell/nav";
+import ModeSwitch from "@/components/shell/ModeSwitch";
+import { useMode } from "@/lib/modes";
 import { LogoLockup } from "@/components/Logo";
 import { TopLoadingBar } from "@/components/TopLoadingBar";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
@@ -39,6 +41,7 @@ export default function Shell() {
   const nav = useNavigate();
   const { pathname } = useLocation();
   const { user } = useAuth();
+  const mode = useMode();
   const { current, createWs } = useWorkspace();
   const unread = useUnread(current, pathname);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -46,13 +49,13 @@ export default function Shell() {
   const [newEnvOpen, setNewEnvOpen] = useState(false);
   const [envName, setEnvName] = useState("");
 
-  const groups = useMemo(() => navGroups(user).map((g) => g.map((item) => ({
+  const groups = useMemo(() => navGroups(user, mode).map((g) => g.map((item) => ({
     ...item,
     key: item.to,
     active: isActivePath(pathname, item.to),
     badge: item.to === "/messages" ? unread : 0,
     testId: navTestId(item.label),
-  }))), [user, pathname, unread]);
+  }))), [user, mode, pathname, unread]);
   const items = groups.flat();
   const here = items.find((i) => i.active)?.label || (pathname === "/settings" ? "Settings" : "");
 
@@ -65,7 +68,8 @@ export default function Shell() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const newEnv = () => setNewEnvOpen(true);
+  const canSearch = mode.can("edit");
+  const newEnv = canSearch ? () => setNewEnvOpen(true) : null;
   const submitEnv = async () => {
     if (!envName.trim()) return;
     await createWs(envName.trim());
@@ -82,7 +86,7 @@ export default function Shell() {
               className="lg:hidden w-9 h-9 shrink-0 flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors">
               <Menu className="w-5 h-5" />
             </button>
-            <button type="button" data-testid="logo-btn" onClick={() => nav("/dashboard")} aria-label="Clara Frames, to the dashboard" className="shrink-0 hover:opacity-80 transition-opacity">
+            <button type="button" data-testid="logo-btn" onClick={() => nav(mode.home)} aria-label="Clara Frames, to the first page" className="shrink-0 hover:opacity-80 transition-opacity">
               <LogoLockup />
             </button>
             {here && (
@@ -92,17 +96,18 @@ export default function Shell() {
               </span>
             )}
             <div className="ml-auto flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <button type="button" onClick={() => nav("/messages")} aria-label={unread ? `Messages, ${unread} unread` : "Messages"} className={`${roundButton} hidden sm:flex`}>
+              <div className="hidden xl:block"><ModeSwitch /></div>
+              {mode.shows("/messages") && <button type="button" onClick={() => nav("/messages")} aria-label={unread ? `Messages, ${unread} unread` : "Messages"} className={`${roundButton} hidden sm:flex`}>
                 <Inbox className="w-[18px] h-[18px]" />
                 {unread > 0 && (
                   <span data-testid="messages-unread-badge" className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white clara-rail-badge">
                     {unread > 99 ? "99+" : unread}
                   </span>
                 )}
-              </button>
-              <button type="button" onClick={() => setSearching(true)} aria-label="Search" data-testid="search-icon-btn" className={roundButton}>
+              </button>}
+              {canSearch && <button type="button" onClick={() => setSearching(true)} aria-label="Search" data-testid="search-icon-btn" className={roundButton}>
                 <Search className="w-[18px] h-[18px]" />
-              </button>
+              </button>}
             </div>
           </div>
         </header>
@@ -126,6 +131,7 @@ export default function Shell() {
           <MenuSwitcher onNew={newEnv} />
           <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"><X className="w-5 h-5" /></button>
         </div>
+        <div className="mb-4"><ModeSwitch size="sm" onChange={() => setMenuOpen(false)} /></div>
         <nav className="flex-1 overflow-y-auto panel-scroll space-y-0.5">
           {items.map(({ to, label, icon: Icon, active, badge }) => (
             <NavLink key={to} to={to} className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors ${active ? "bg-brand-500/10 text-brand-600" : "text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50"}`}>
@@ -136,7 +142,7 @@ export default function Shell() {
         </nav>
       </aside>
 
-      {searching && <SearchPalette onClose={() => setSearching(false)} />}
+      {searching && canSearch && <SearchPalette onClose={() => setSearching(false)} />}
 
       <Dialog open={newEnvOpen} onOpenChange={setNewEnvOpen}>
         <DialogContent>

@@ -37,7 +37,7 @@ import boto3
 from botocore.config import Config
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body
+from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body, Query
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
@@ -241,7 +241,7 @@ def account_out(user: dict) -> dict:
     """The account as the app may see it: no hashes and no 2FA secrets."""
     return {
         "id": str(user["_id"]), "email": user["email"], "name": user.get("name"),
-        "role": user.get("role", "user"), "avatar": user.get("avatar"),
+        "role": user.get("role", "user"), "account_id": user.get("account_id") or str(user["_id"]), "avatar": user.get("avatar"),
         "mfa_enabled": user.get("mfa_enabled", False), "created_at": user.get("created_at"),
         "backup_codes_count": len(user.get("backup_codes", [])),
         "security_actions": security_actions(user),
@@ -276,6 +276,30 @@ async def get_current_user(user: dict = Depends(get_session_user)) -> dict:
     if user["security_actions"]:
         raise HTTPException(status_code=403, detail="Renew your password and two-step check in Settings first")
     return user
+
+# What each kind of account may do. An admin and a "user" have their own scenes, overlays and
+# messages; an operator, editor or presenter works in those of the admin who gave them access.
+FULL_RIGHTS = {"messages", "view", "air", "studio", "edit"}
+MEMBER_RIGHTS = {
+    "operator": {"messages", "view", "air", "studio"},  # runs the broadcast, changes no designs
+    "editor": {"messages", "view", "air", "edit"},      # makes everything that comes on screen
+    "presenter": {"messages"},                          # reads the messages and sees which camera is live
+}
+
+def may(user: dict, right: str) -> bool:
+    return right in MEMBER_RIGHTS.get(user["role"], FULL_RIGHTS if user["role"] in ("admin", "user") else set())
+
+def as_account(user: dict, right: str) -> dict:
+    """The user as the owner of the data: "id" is the account they work in, "self_id" their own."""
+    if not may(user, right):
+        raise HTTPException(status_code=403, detail="Your access to Clara Frames does not include this")
+    return {**user, "id": user["account_id"], "self_id": user["id"]}
+
+def allow(right: str):
+    """For every endpoint that is not about someone's own login. Without it, everyone gets in."""
+    async def check(user: dict = Depends(get_current_user)) -> dict:
+        return as_account(user, right)
+    return check
 
 async def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user.get("role") != "admin":
@@ -436,15 +460,17 @@ class PasswordConfirm(BaseModel):
 class TwoFAConfirm(BaseModel):
     code: str
 
+Role = Literal["admin", "user", "operator", "editor", "presenter"]
+
 class UserCreate(BaseModel):
     email: EmailStr
     password: str
     name: str = "User"
-    role: Literal["admin", "user"] = "user"
+    role: Role = "user"
 
 class UserUpdate(BaseModel):
     name: Optional[str] = None
-    role: Optional[Literal["admin", "user"]] = None
+    role: Optional[Role] = None
 
 class WorkspaceInput(BaseModel):
     name: str
@@ -596,9 +622,10 @@ async def regen_backup_codes(body: PasswordConfirm, user: dict = Depends(get_cur
 @api_router.get("/users")
 async def list_users(admin: dict = Depends(require_admin)):
     docs = await db.users.find({}).to_list(500)
+    names = {str(d["_id"]): d.get("name") or d["email"] for d in docs}
     return [{"id": str(d["_id"]), "email": d["email"], "name": d.get("name"),
              "role": d.get("role", "user"), "mfa_enabled": d.get("mfa_enabled", False),
-             "created_at": d.get("created_at")} for d in docs]
+             "created_at": d.get("created_at"), "works_for": names.get(d.get("account_id"))} for d in docs]
 
 def user_oid(user_id: str) -> ObjectId:
     try:
@@ -615,18 +642,31 @@ async def create_user(body: UserCreate, admin: dict = Depends(require_admin)):
     doc = {"email": email, "password_hash": hash_password(body.password), "name": body.name,
            "role": body.role, "totp_secret": pyotp.random_base32(), "mfa_enabled": False,
            "created_at": datetime.now(timezone.utc).isoformat()}
+    if body.role in MEMBER_RIGHTS:
+        doc["account_id"] = admin["id"]
     res = await db.users.insert_one(doc)
     return {"id": str(res.inserted_id), "email": email, "name": body.name, "role": body.role, "mfa_enabled": False}
 
+async def check_no_members(user_id: str):
+    if await db.users.count_documents({"account_id": user_id}):
+        raise HTTPException(status_code=400, detail="Other people work in the environments of this user. Change their access first")
+
 @api_router.put("/users/{user_id}")
 async def update_user(user_id: str, body: UserUpdate, admin: dict = Depends(require_admin)):
+    target = await db.users.find_one({"_id": user_oid(user_id)})
     if body.role and body.role != "admin":
-        target = await db.users.find_one({"_id": user_oid(user_id)})
         if target and target.get("role") == "admin":
             admin_count = await db.users.count_documents({"role": "admin"})
             if admin_count <= 1:
                 raise HTTPException(status_code=400, detail="You cannot demote the last admin")
     upd = {k: v for k, v in {"name": body.name, "role": body.role}.items() if v is not None}
+    if body.role in MEMBER_RIGHTS:
+        if user_id == admin["id"]:
+            raise HTTPException(status_code=400, detail="You cannot take away your own admin access")
+        await check_no_members(user_id)
+        upd["account_id"] = (target or {}).get("account_id") or admin["id"]
+    elif body.role:
+        upd["account_id"] = None  # back to their own scenes and messages
     if upd:
         await db.users.update_one({"_id": user_oid(user_id)}, {"$set": upd})
     return {"ok": True}
@@ -640,6 +680,7 @@ async def delete_user(user_id: str, admin: dict = Depends(require_admin)):
         admin_count = await db.users.count_documents({"role": "admin"})
         if admin_count <= 1:
             raise HTTPException(status_code=400, detail="You cannot delete the last admin")
+    await check_no_members(user_id)
     await db.users.delete_one({"_id": user_oid(user_id)})
     return {"ok": True}
 
@@ -654,13 +695,13 @@ async def ensure_default_workspace(user_id: str) -> str:
     return ws["id"]
 
 @api_router.get("/workspaces")
-async def list_workspaces(user: dict = Depends(get_current_user)):
+async def list_workspaces(user: dict = Depends(allow("messages"))):
     await ensure_default_workspace(user["id"])
     docs = await db.workspaces.find({"user_id": user["id"]}, {"_id": 0}).to_list(200)
     return docs
 
 @api_router.post("/workspaces")
-async def create_workspace(body: WorkspaceInput, user: dict = Depends(get_current_user)):
+async def create_workspace(body: WorkspaceInput, user: dict = Depends(allow("edit"))):
     doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "name": body.name,
            "color": body.color, "created_at": datetime.now(timezone.utc).isoformat()}
     await db.workspaces.insert_one(doc)
@@ -668,12 +709,12 @@ async def create_workspace(body: WorkspaceInput, user: dict = Depends(get_curren
     return doc
 
 @api_router.put("/workspaces/{ws_id}")
-async def update_workspace(ws_id: str, body: WorkspaceInput, user: dict = Depends(get_current_user)):
+async def update_workspace(ws_id: str, body: WorkspaceInput, user: dict = Depends(allow("edit"))):
     await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, {"$set": {"name": body.name, "color": body.color}})
     return {"ok": True}
 
 @api_router.delete("/workspaces/{ws_id}")
-async def delete_workspace(ws_id: str, user: dict = Depends(get_current_user)):
+async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
     existing = await db.workspaces.find_one({"id": ws_id, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Environment not found")
@@ -724,7 +765,9 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_cur
     if len(data) > limit:
         raise HTTPException(status_code=400, detail=f"File too large (max {50 if is_video else 10} MB)")
     ext = _TYPE_EXT[file.content_type]
-    key = f"uploads/{user['id']}/{uuid.uuid4().hex}.{ext}"
+    # Everyone may upload a profile photo. Only who edits puts files in the shared library.
+    owner = user["account_id"] if may(user, "edit") else user["id"]
+    key = f"uploads/{owner}/{uuid.uuid4().hex}.{ext}"
     try:
         await asyncio.to_thread(
             get_s3().put_object,
@@ -736,7 +779,7 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_cur
         raise HTTPException(status_code=502, detail="Upload to storage failed")
     url = f"{S3_ENDPOINT.rstrip('/')}/{S3_BUCKET}/{key}"
     media = {
-        "id": str(uuid.uuid4()), "user_id": user["id"], "key": key, "url": url,
+        "id": str(uuid.uuid4()), "user_id": owner, "key": key, "url": url,
         "content_type": file.content_type, "size": len(data),
         "name": file.filename or key.split("/")[-1], "is_video": is_video,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -745,12 +788,12 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_cur
     return {"url": url, "key": key, "id": media["id"]}
 
 @api_router.get("/media")
-async def list_media(user: dict = Depends(get_current_user)):
+async def list_media(user: dict = Depends(allow("view"))):
     docs = await db.media.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
     return docs
 
 @api_router.delete("/media/{media_id}")
-async def delete_media(media_id: str, user: dict = Depends(get_current_user)):
+async def delete_media(media_id: str, user: dict = Depends(allow("edit"))):
     doc = await db.media.find_one({"id": media_id, "user_id": user["id"]})
     if not doc:
         raise HTTPException(status_code=404, detail="Media not found")
@@ -776,7 +819,7 @@ def _overlay_kind(content_type: str, filename: str) -> str:
     return "image"
 
 @api_router.post("/overlays/upload")
-async def upload_overlay(file: UploadFile = File(...), workspace_id: str = Form(...), user: dict = Depends(get_current_user)):
+async def upload_overlay(file: UploadFile = File(...), workspace_id: str = Form(...), user: dict = Depends(allow("edit"))):
     name = (file.filename or "").lower()
     is_html = file.content_type in ALLOWED_OVERLAY_HTML or name.endswith((".html", ".htm"))
     if file.content_type not in ALLOWED_OVERLAY_TYPES and not is_html:
@@ -811,7 +854,7 @@ async def upload_overlay(file: UploadFile = File(...), workspace_id: str = Form(
     return doc
 
 @api_router.get("/overlays")
-async def list_overlays(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_overlays(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -819,7 +862,7 @@ async def list_overlays(workspace_id: Optional[str] = None, user: dict = Depends
     return docs
 
 @api_router.delete("/overlays/{overlay_id}")
-async def delete_overlay(overlay_id: str, user: dict = Depends(get_current_user)):
+async def delete_overlay(overlay_id: str, user: dict = Depends(allow("edit"))):
     doc = await db.overlays.find_one({"id": overlay_id, "user_id": user["id"]})
     if not doc:
         raise HTTPException(status_code=404, detail="Overlay not found")
@@ -841,7 +884,7 @@ def _font_family_from_name(filename: str) -> str:
     return base or "Custom Font"
 
 @api_router.post("/fonts/upload")
-async def upload_font(file: UploadFile = File(...), workspace_id: str = Form(...), family: Optional[str] = Form(None), user: dict = Depends(get_current_user)):
+async def upload_font(file: UploadFile = File(...), workspace_id: str = Form(...), family: Optional[str] = Form(None), user: dict = Depends(allow("edit"))):
     name = (file.filename or "").lower()
     ext = re.sub(r"[^a-z0-9]", "", name.rsplit(".", 1)[-1] if "." in name else "")[:5]
     if ext not in _FONT_FORMATS:
@@ -871,7 +914,7 @@ async def upload_font(file: UploadFile = File(...), workspace_id: str = Form(...
     return doc
 
 @api_router.get("/fonts")
-async def list_fonts(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_fonts(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -879,7 +922,7 @@ async def list_fonts(workspace_id: Optional[str] = None, user: dict = Depends(ge
     return docs
 
 @api_router.delete("/fonts/{font_id}")
-async def delete_font(font_id: str, user: dict = Depends(get_current_user)):
+async def delete_font(font_id: str, user: dict = Depends(allow("edit"))):
     doc = await db.fonts.find_one({"id": font_id, "user_id": user["id"]})
     if not doc:
         raise HTTPException(status_code=404, detail="Font not found")
@@ -1224,14 +1267,14 @@ async def _get_or_create_live_source(user: dict, workspace_id: str) -> dict:
     return doc
 
 @api_router.get("/sources/live")
-async def get_live_source(workspace_id: str, user: dict = Depends(get_current_user)):
+async def get_live_source(workspace_id: str, user: dict = Depends(allow("view"))):
     src = await _get_or_create_live_source(user, workspace_id)
     src.pop("_id", None)
     src.pop("last_raw", None)
     return src
 
 @api_router.post("/sources/live")
-async def set_live_song(body: LiveSongInput, user: dict = Depends(get_current_user)):
+async def set_live_song(body: LiveSongInput, user: dict = Depends(allow("air"))):
     src = await _get_or_create_live_source(user, body.workspace_id)
     title = (body.title or "").strip()
     artist = (body.artist or "").strip()
@@ -1245,24 +1288,27 @@ async def set_live_song(body: LiveSongInput, user: dict = Depends(get_current_us
     return {"ok": True, "source_id": src["id"], "live": live}
 
 @api_router.delete("/sources/live")
-async def clear_live_song(workspace_id: str, user: dict = Depends(get_current_user)):
+async def clear_live_song(workspace_id: str, user: dict = Depends(allow("air"))):
     src = await _get_or_create_live_source(user, workspace_id)
     await db.sources.update_one({"id": src["id"]}, {"$set": {"live": {}}})
     return {"ok": True}
 
 
 @api_router.get("/sources")
-async def list_sources(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_sources(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
     docs = await db.sources.find(q, {"last_raw": 0}).to_list(500)
     for d in docs:
         d.pop("_id", None)
+        if not may(user, "edit"):  # these can hold the password of an API
+            d.pop("headers", None)
+            d.pop("url", None)
     return docs
 
 @api_router.get("/sources/values")
-async def resolve_all_source_values(workspace_id: str, user: dict = Depends(get_current_user)):
+async def resolve_all_source_values(workspace_id: str, user: dict = Depends(allow("view"))):
     """Resolve every source in a workspace to a {sourceId:fieldKey -> value} map for live editor previews."""
     srcs = await db.sources.find({"user_id": user["id"], "workspace_id": workspace_id}).to_list(200)
     out = {}
@@ -1279,7 +1325,7 @@ async def resolve_all_source_values(workspace_id: str, user: dict = Depends(get_
 
 
 @api_router.post("/sources")
-async def create_source(body: SourceInput, user: dict = Depends(get_current_user)):
+async def create_source(body: SourceInput, user: dict = Depends(allow("edit"))):
     prep = _prep_builtin(body)
     doc = {
         "id": str(uuid.uuid4()),
@@ -1309,7 +1355,7 @@ async def create_source(body: SourceInput, user: dict = Depends(get_current_user
     return doc
 
 @api_router.put("/sources/{source_id}")
-async def update_source(source_id: str, body: SourceInput, user: dict = Depends(get_current_user)):
+async def update_source(source_id: str, body: SourceInput, user: dict = Depends(allow("edit"))):
     existing = await db.sources.find_one({"id": source_id, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -1335,12 +1381,12 @@ async def update_source(source_id: str, body: SourceInput, user: dict = Depends(
     return doc
 
 @api_router.delete("/sources/{source_id}")
-async def delete_source(source_id: str, user: dict = Depends(get_current_user)):
+async def delete_source(source_id: str, user: dict = Depends(allow("edit"))):
     await db.sources.delete_one({"id": source_id, "user_id": user["id"]})
     return {"ok": True}
 
 @api_router.post("/sources/{source_id}/test")
-async def test_source(source_id: str, user: dict = Depends(get_current_user)):
+async def test_source(source_id: str, user: dict = Depends(allow("edit"))):
     source = await db.sources.find_one({"id": source_id, "user_id": user["id"]})
     if not source:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -1356,7 +1402,7 @@ async def test_source(source_id: str, user: dict = Depends(get_current_user)):
 # Scenes
 # ---------------------------------------------------------------------------
 @api_router.get("/scenes")
-async def list_scenes(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_scenes(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -1366,7 +1412,7 @@ async def list_scenes(workspace_id: Optional[str] = None, user: dict = Depends(g
     return docs
 
 @api_router.post("/scenes")
-async def create_scene(body: SceneInput, user: dict = Depends(get_current_user)):
+async def create_scene(body: SceneInput, user: dict = Depends(allow("edit"))):
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
@@ -1386,14 +1432,14 @@ async def create_scene(body: SceneInput, user: dict = Depends(get_current_user))
     return doc
 
 @api_router.get("/scenes/{scene_id}")
-async def get_scene(scene_id: str, user: dict = Depends(get_current_user)):
+async def get_scene(scene_id: str, user: dict = Depends(allow("view"))):
     doc = await db.scenes.find_one({"id": scene_id, "user_id": user["id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Scene not found")
     return doc
 
 @api_router.put("/scenes/{scene_id}")
-async def update_scene(scene_id: str, body: SceneInput, user: dict = Depends(get_current_user)):
+async def update_scene(scene_id: str, body: SceneInput, user: dict = Depends(allow("edit"))):
     existing = await db.scenes.find_one({"id": scene_id, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -1406,12 +1452,12 @@ async def update_scene(scene_id: str, body: SceneInput, user: dict = Depends(get
     return doc
 
 @api_router.delete("/scenes/{scene_id}")
-async def delete_scene(scene_id: str, user: dict = Depends(get_current_user)):
+async def delete_scene(scene_id: str, user: dict = Depends(allow("edit"))):
     await db.scenes.delete_one({"id": scene_id, "user_id": user["id"]})
     return {"ok": True}
 
 @api_router.post("/scenes/{scene_id}/rename")
-async def rename_scene(scene_id: str, body: RenameInput, user: dict = Depends(get_current_user)):
+async def rename_scene(scene_id: str, body: RenameInput, user: dict = Depends(allow("edit"))):
     existing = await db.scenes.find_one({"id": scene_id, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -1419,7 +1465,7 @@ async def rename_scene(scene_id: str, body: RenameInput, user: dict = Depends(ge
     return {"ok": True, "name": body.name}
 
 @api_router.post("/scenes/{scene_id}/regenerate-token")
-async def regenerate_token(scene_id: str, user: dict = Depends(get_current_user)):
+async def regenerate_token(scene_id: str, user: dict = Depends(allow("edit"))):
     existing = await db.scenes.find_one({"id": scene_id, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Scene not found")
@@ -1431,7 +1477,7 @@ async def regenerate_token(scene_id: str, user: dict = Depends(get_current_user)
 # Pancartes (reusable card designs) CRUD
 # ---------------------------------------------------------------------------
 @api_router.get("/pancartes")
-async def list_pancartes(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_pancartes(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -1444,7 +1490,7 @@ async def list_pancartes(workspace_id: Optional[str] = None, user: dict = Depend
     return docs
 
 @api_router.post("/pancartes")
-async def create_pancarte(body: PancarteInput, user: dict = Depends(get_current_user)):
+async def create_pancarte(body: PancarteInput, user: dict = Depends(allow("edit"))):
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
@@ -1458,7 +1504,7 @@ async def create_pancarte(body: PancarteInput, user: dict = Depends(get_current_
     return doc
 
 @api_router.get("/pancartes/{pid}")
-async def get_pancarte(pid: str, user: dict = Depends(get_current_user)):
+async def get_pancarte(pid: str, user: dict = Depends(allow("view"))):
     doc = await db.pancartes.find_one({"id": pid, "user_id": user["id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Pancarte not found")
@@ -1468,7 +1514,7 @@ async def get_pancarte(pid: str, user: dict = Depends(get_current_user)):
     return doc
 
 @api_router.put("/pancartes/{pid}")
-async def update_pancarte(pid: str, body: PancarteInput, user: dict = Depends(get_current_user)):
+async def update_pancarte(pid: str, body: PancarteInput, user: dict = Depends(allow("edit"))):
     existing = await db.pancartes.find_one({"id": pid, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Pancarte not found")
@@ -1479,7 +1525,7 @@ async def update_pancarte(pid: str, body: PancarteInput, user: dict = Depends(ge
     return await db.pancartes.find_one({"id": pid}, {"_id": 0})
 
 @api_router.delete("/pancartes/{pid}")
-async def delete_pancarte(pid: str, user: dict = Depends(get_current_user)):
+async def delete_pancarte(pid: str, user: dict = Depends(allow("edit"))):
     await db.pancartes.delete_one({"id": pid, "user_id": user["id"]})
     return {"ok": True}
 
@@ -1512,7 +1558,7 @@ def part_pancarte_id(flow: dict, part: str) -> str:
 FLOW_PARTS = ("intro", "transition", "outro")
 
 @api_router.get("/flows")
-async def list_flows(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_flows(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -1522,7 +1568,7 @@ async def list_flows(workspace_id: Optional[str] = None, user: dict = Depends(ge
     return docs
 
 @api_router.post("/flows")
-async def create_flow(body: FlowInput, user: dict = Depends(get_current_user)):
+async def create_flow(body: FlowInput, user: dict = Depends(allow("edit"))):
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
@@ -1543,14 +1589,14 @@ async def create_flow(body: FlowInput, user: dict = Depends(get_current_user)):
     return doc
 
 @api_router.get("/flows/{fid}")
-async def get_flow(fid: str, user: dict = Depends(get_current_user)):
+async def get_flow(fid: str, user: dict = Depends(allow("view"))):
     doc = await db.flows.find_one({"id": fid, "user_id": user["id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Flow not found")
     return doc
 
 @api_router.post("/flows/{fid}/duplicate")
-async def duplicate_flow(fid: str, user: dict = Depends(get_current_user)):
+async def duplicate_flow(fid: str, user: dict = Depends(allow("edit"))):
     src = await db.flows.find_one({"id": fid, "user_id": user["id"]}, {"_id": 0})
     if not src:
         raise HTTPException(status_code=404, detail="Flow not found")
@@ -1566,7 +1612,7 @@ async def duplicate_flow(fid: str, user: dict = Depends(get_current_user)):
     return copy
 
 @api_router.post("/flows/{fid}/rename")
-async def rename_flow(fid: str, body: RenameInput, user: dict = Depends(get_current_user)):
+async def rename_flow(fid: str, body: RenameInput, user: dict = Depends(allow("edit"))):
     existing = await db.flows.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Flow not found")
@@ -1574,7 +1620,7 @@ async def rename_flow(fid: str, body: RenameInput, user: dict = Depends(get_curr
     return {"ok": True, "name": body.name}
 
 @api_router.put("/flows/{fid}")
-async def update_flow(fid: str, body: FlowInput, user: dict = Depends(get_current_user)):
+async def update_flow(fid: str, body: FlowInput, user: dict = Depends(allow("edit"))):
     existing = await db.flows.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Flow not found")
@@ -1593,7 +1639,7 @@ async def update_flow(fid: str, body: FlowInput, user: dict = Depends(get_curren
     return await db.flows.find_one({"id": fid}, {"_id": 0})
 
 @api_router.delete("/flows/{fid}")
-async def delete_flow(fid: str, user: dict = Depends(get_current_user)):
+async def delete_flow(fid: str, user: dict = Depends(allow("edit"))):
     await db.flows.delete_one({"id": fid, "user_id": user["id"]})
     return {"ok": True}
 
@@ -1606,7 +1652,7 @@ def _detect_stream_kind(url: str, kind: Optional[str]) -> str:
     return "vimeo" if re.search(r"vimeo\.com", url or "", re.I) else "hls"
 
 @api_router.get("/streams")
-async def list_streams(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_streams(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -1616,7 +1662,7 @@ async def list_streams(workspace_id: Optional[str] = None, user: dict = Depends(
     return docs
 
 @api_router.post("/streams")
-async def create_stream(body: StreamInput, user: dict = Depends(get_current_user)):
+async def create_stream(body: StreamInput, user: dict = Depends(allow("air"))):
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
@@ -1628,7 +1674,7 @@ async def create_stream(body: StreamInput, user: dict = Depends(get_current_user
     return doc
 
 @api_router.put("/streams/{sid}")
-async def update_stream(sid: str, body: StreamInput, user: dict = Depends(get_current_user)):
+async def update_stream(sid: str, body: StreamInput, user: dict = Depends(allow("air"))):
     existing = await db.streams.find_one({"id": sid, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Stream not found")
@@ -1638,12 +1684,12 @@ async def update_stream(sid: str, body: StreamInput, user: dict = Depends(get_cu
     return await db.streams.find_one({"id": sid}, {"_id": 0})
 
 @api_router.delete("/streams/{sid}")
-async def delete_stream(sid: str, user: dict = Depends(get_current_user)):
+async def delete_stream(sid: str, user: dict = Depends(allow("air"))):
     await db.streams.delete_one({"id": sid, "user_id": user["id"]})
     return {"ok": True}
 
 @api_router.post("/flows/{fid}/trigger")
-async def trigger_flow(fid: str, user: dict = Depends(get_current_user)):
+async def trigger_flow(fid: str, user: dict = Depends(allow("air"))):
     """Manually start a sequence right now (overlays pick this up via /version polling)."""
     existing = await db.flows.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
@@ -1653,7 +1699,7 @@ async def trigger_flow(fid: str, user: dict = Depends(get_current_user)):
     return {"ok": True, "manual_trigger": ts, "live": None}
 
 @api_router.post("/flows/{fid}/stop")
-async def stop_flow(fid: str, user: dict = Depends(get_current_user)):
+async def stop_flow(fid: str, user: dict = Depends(allow("air"))):
     """Interrupt a sequence: stop its countdown and break off now, playing the outro."""
     existing = await db.flows.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
@@ -1663,7 +1709,7 @@ async def stop_flow(fid: str, user: dict = Depends(get_current_user)):
     return {"ok": True, "manual_stop": ts, "paused": True, "live": None}
 
 @api_router.post("/flows/{fid}/live")
-async def live_flow(fid: str, body: FlowLiveInput, user: dict = Depends(get_current_user)):
+async def live_flow(fid: str, body: FlowLiveInput, user: dict = Depends(allow("air"))):
     """Play a flow by hand. The overlay pages follow `live`, so one that opens later
     shows the same item. `run` also decides the random picks, so every page agrees."""
     flow = await db.flows.find_one({"id": fid, "user_id": user["id"]})
@@ -1683,7 +1729,7 @@ async def live_flow(fid: str, body: FlowLiveInput, user: dict = Depends(get_curr
     return {"ok": True, "live": new, "paused": False}
 
 @api_router.post("/flows/{fid}/resume")
-async def resume_flow(fid: str, user: dict = Depends(get_current_user)):
+async def resume_flow(fid: str, user: dict = Depends(allow("air"))):
     """Resume an interrupted sequence (re-enable its schedule / loop)."""
     existing = await db.flows.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
@@ -2867,7 +2913,7 @@ async def public_element_json(token: str, element_id: str):
 # Forms (website form builder) + Submissions (messages)
 # ---------------------------------------------------------------------------
 @api_router.get("/forms")
-async def list_forms(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_forms(workspace_id: Optional[str] = None, user: dict = Depends(allow("messages"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
@@ -2877,7 +2923,7 @@ async def list_forms(workspace_id: Optional[str] = None, user: dict = Depends(ge
     return docs
 
 @api_router.post("/forms")
-async def create_form(body: FormInput, user: dict = Depends(get_current_user)):
+async def create_form(body: FormInput, user: dict = Depends(allow("edit"))):
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
@@ -2890,14 +2936,14 @@ async def create_form(body: FormInput, user: dict = Depends(get_current_user)):
     return doc
 
 @api_router.get("/forms/{fid}")
-async def get_form(fid: str, user: dict = Depends(get_current_user)):
+async def get_form(fid: str, user: dict = Depends(allow("view"))):
     doc = await db.forms.find_one({"id": fid, "user_id": user["id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Form not found")
     return doc
 
 @api_router.put("/forms/{fid}")
-async def update_form(fid: str, body: FormInput, user: dict = Depends(get_current_user)):
+async def update_form(fid: str, body: FormInput, user: dict = Depends(allow("edit"))):
     existing = await db.forms.find_one({"id": fid, "user_id": user["id"]})
     if not existing:
         raise HTTPException(status_code=404, detail="Form not found")
@@ -2907,37 +2953,38 @@ async def update_form(fid: str, body: FormInput, user: dict = Depends(get_curren
     return await db.forms.find_one({"id": fid}, {"_id": 0})
 
 @api_router.delete("/forms/{fid}")
-async def delete_form(fid: str, user: dict = Depends(get_current_user)):
+async def delete_form(fid: str, user: dict = Depends(allow("edit"))):
     await db.forms.delete_one({"id": fid, "user_id": user["id"]})
     await db.submissions.delete_many({"form_id": fid, "user_id": user["id"]})
     return {"ok": True}
 
 @api_router.get("/submissions")
-async def list_submissions(workspace_id: Optional[str] = None, form_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_submissions(workspace_id: Optional[str] = None, form_id: Optional[str] = None,
+                           limit: Annotated[int, Query(ge=1, le=1000)] = 1000, user: dict = Depends(allow("messages"))):
     q = {"user_id": user["id"]}
     if workspace_id:
         q["workspace_id"] = workspace_id
     if form_id:
         q["form_id"] = form_id
-    docs = await db.submissions.find(q).sort("created_at", -1).to_list(1000)
+    docs = await db.submissions.find(q).sort("created_at", -1).to_list(limit)
     for d in docs:
         d.pop("_id", None)
     return docs
 
 @api_router.get("/submissions/unread-count")
-async def unread_count(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def unread_count(workspace_id: Optional[str] = None, user: dict = Depends(allow("messages"))):
     q = {"user_id": user["id"], "read": False}
     if workspace_id:
         q["workspace_id"] = workspace_id
     return {"count": await db.submissions.count_documents(q)}
 
 @api_router.post("/submissions/{sid}/read")
-async def mark_submission_read(sid: str, user: dict = Depends(get_current_user)):
+async def mark_submission_read(sid: str, user: dict = Depends(allow("air"))):
     await db.submissions.update_one({"id": sid, "user_id": user["id"]}, {"$set": {"read": True}})
     return {"ok": True}
 
 @api_router.put("/submissions/{sid}")
-async def edit_submission(sid: str, body: Dict[str, Any] = Body(...), user: dict = Depends(get_current_user)):
+async def edit_submission(sid: str, body: Dict[str, Any] = Body(...), user: dict = Depends(allow("air"))):
     data = body.get("data")
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="data object required")
@@ -2948,7 +2995,7 @@ async def edit_submission(sid: str, body: Dict[str, Any] = Body(...), user: dict
     return doc
 
 @api_router.delete("/submissions/{sid}")
-async def delete_submission(sid: str, user: dict = Depends(get_current_user)):
+async def delete_submission(sid: str, user: dict = Depends(allow("air"))):
     await db.submissions.delete_one({"id": sid, "user_id": user["id"]})
     return {"ok": True}
 
@@ -2974,7 +3021,7 @@ def _submission_ticker_text(form: dict, data: dict, keys: list = None) -> str:
     return " \u00B7 ".join(parts)
 
 @api_router.post("/submissions/{sid}/ticker")
-async def toggle_submission_ticker(sid: str, body: Dict[str, Any], user: dict = Depends(get_current_user)):
+async def toggle_submission_ticker(sid: str, body: Dict[str, Any], user: dict = Depends(allow("air"))):
     on = bool(body.get("on", True))
     await db.submissions.update_one({"id": sid, "user_id": user["id"]}, {"$set": {"ticker": on}})
     return {"ok": True, "ticker": on}
@@ -2997,7 +3044,7 @@ def _parse_keys(fields: Optional[str]) -> Optional[list]:
     return ks or None
 
 @api_router.get("/forms/{fid}/ticker-items")
-async def form_ticker_items(fid: str, fields: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def form_ticker_items(fid: str, fields: Optional[str] = None, user: dict = Depends(allow("view"))):
     form = await db.forms.find_one({"id": fid, "user_id": user["id"]})
     return {"items": await _ticker_items_for_form(form, _parse_keys(fields))}
 
@@ -3181,13 +3228,56 @@ def _studio_zip() -> bytes:
     return out.getvalue()
 
 @api_router.get("/studio/version")
-async def studio_version(user: dict = Depends(get_current_user)):
+async def studio_version(user: dict = Depends(allow("studio"))):
     return {"version": _studio_version()}
 
 @api_router.get("/studio/download")
-async def studio_download(user: dict = Depends(get_current_user)):
+async def studio_download(user: dict = Depends(allow("studio"))):
     return Response(_studio_zip(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="Clara Frames Studio.zip"'})
+
+# ---- Which camera is live, for presenters on another device ----
+# The Studio tells it with a key of its own, that can do nothing else.
+STUDIO_KEY_PREFIX = "cfst_"
+MAX_STUDIO_KEYS = 20
+STUDIO_SILENT = 15  # seconds without news before a studio counts as off
+
+class StudioLive(BaseModel):
+    computer: str = Field(default="", max_length=200)
+    camera: Optional[str] = Field(default=None, max_length=200)  # None: black
+    next: Optional[str] = Field(default=None, max_length=200)
+    on_air: bool = False
+
+@api_router.post("/studio/link")
+async def link_studio(user: dict = Depends(allow("studio"))):
+    """The Studio page asks this key for the Studio on its computer. It ends with a new password or two-step check."""
+    mine = {"user_id": user["self_id"]}
+    old = await db.studio_keys.find(mine, {"id": 1}).sort("created_at", -1).to_list(1000)
+    await db.studio_keys.delete_many({**mine, "id": {"$in": [k["id"] for k in old[MAX_STUDIO_KEYS - 1:]]}})
+    key = STUDIO_KEY_PREFIX + secrets.token_urlsafe(32)
+    await db.studio_keys.insert_one({
+        "id": str(uuid.uuid4()), **mine, "tv": await _token_version(user["self_id"]), "hash": sha256_hex(key),
+        "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"key": key, "account": user["id"]}
+
+@api_router.post("/studio/live")
+async def studio_live(body: StudioLive, request: Request):
+    refused = HTTPException(status_code=401, detail="This Studio is not connected with Clara Frames")
+    key = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    doc = await db.studio_keys.find_one({"hash": sha256_hex(key)}) if key.startswith(STUDIO_KEY_PREFIX) else None
+    user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
+    if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
+        raise refused
+    user = as_account(await get_current_user(account_out(user)), "studio")
+    await db.studio_live.update_one({"user_id": user["id"], "computer": body.computer}, {"$set": {
+        "camera": body.camera, "next": body.next, "on_air": body.on_air, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
+    return {"ok": True}
+
+@api_router.get("/studio/live")
+async def get_studio_live(user: dict = Depends(allow("messages"))):
+    since = datetime.now(timezone.utc) - timedelta(seconds=STUDIO_SILENT)
+    return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": since}},
+                                     {"_id": 0, "user_id": 0, "seen_at": 0}).sort("computer", 1).to_list(20)
 
 # ---------------------------------------------------------------------------
 # Stream Deck: the plugin and what its keys may do here
@@ -3260,11 +3350,11 @@ def _deck_plugin() -> bytes:
     return out.getvalue()
 
 @api_router.get("/streamdeck/version")
-async def deck_version(user: dict = Depends(get_current_user)):
+async def deck_version(user: dict = Depends(allow("studio"))):
     return {"version": _deck_version()}
 
 @api_router.get("/streamdeck/download")
-async def deck_download(user: dict = Depends(get_current_user)):
+async def deck_download(user: dict = Depends(allow("studio"))):
     return Response(_deck_plugin(), media_type="application/octet-stream",
                     headers={"Content-Disposition": 'attachment; filename="Clara Frames.streamDeckPlugin"'})
 
@@ -3272,27 +3362,27 @@ async def _token_version(user_id: str) -> int:
     return (await db.users.find_one({"_id": ObjectId(user_id)}) or {}).get("token_version", 0)
 
 @api_router.get("/streamdeck/keys")
-async def list_deck_keys(user: dict = Depends(get_current_user)):
-    q = {"user_id": user["id"], "tv": await _token_version(user["id"])}
+async def list_deck_keys(user: dict = Depends(allow("studio"))):
+    q = {"user_id": user["self_id"], "tv": await _token_version(user["self_id"])}
     return await db.streamdeck_keys.find(q, {"_id": 0, "user_id": 0, "hash": 0, "tv": 0}).sort("created_at", -1).to_list(MAX_DECK_KEYS)
 
 @api_router.post("/streamdeck/keys")
-async def create_deck_key(user: dict = Depends(get_current_user)):
+async def create_deck_key(user: dict = Depends(allow("studio"))):
     """Like the sessions, keys end when the password or the two-step check is renewed."""
-    tv = await _token_version(user["id"])
+    tv = await _token_version(user["self_id"])
     # Keys that never reached a Stream Deck go too: nobody can see them.
-    await db.streamdeck_keys.delete_many({"user_id": user["id"], "$or": [{"tv": {"$ne": tv}}, {"last_used_at": None}]})
-    if await db.streamdeck_keys.count_documents({"user_id": user["id"]}) >= MAX_DECK_KEYS:
+    await db.streamdeck_keys.delete_many({"user_id": user["self_id"], "$or": [{"tv": {"$ne": tv}}, {"last_used_at": None}]})
+    if await db.streamdeck_keys.count_documents({"user_id": user["self_id"]}) >= MAX_DECK_KEYS:
         raise HTTPException(status_code=400, detail="Disconnect a Stream Deck that you no longer use first")
     key = DECK_KEY_PREFIX + secrets.token_urlsafe(32)
-    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "tv": tv, "hash": sha256_hex(key),
+    doc = {"id": str(uuid.uuid4()), "user_id": user["self_id"], "tv": tv, "hash": sha256_hex(key),
            "created_at": datetime.now(timezone.utc).isoformat(), "last_used_at": None, "version": None}
     await db.streamdeck_keys.insert_one(doc)
     return {"id": doc["id"], "key": key}
 
 @api_router.delete("/streamdeck/keys/{key_id}")
-async def delete_deck_key(key_id: str, user: dict = Depends(get_current_user)):
-    await db.streamdeck_keys.delete_one({"id": key_id, "user_id": user["id"]})
+async def delete_deck_key(key_id: str, user: dict = Depends(allow("studio"))):
+    await db.streamdeck_keys.delete_one({"id": key_id, "user_id": user["self_id"]})
     return {"ok": True}
 
 async def get_deck_user(request: Request) -> dict:
@@ -3309,7 +3399,7 @@ async def get_deck_user(request: Request) -> dict:
     version = version if re.fullmatch(r"[0-9.]{1,20}", version) else None
     if (doc.get("last_used_at") or "") < (now - timedelta(minutes=1)).isoformat() or version != doc.get("version"):
         await db.streamdeck_keys.update_one({"id": doc["id"]}, {"$set": {"last_used_at": now.isoformat(), "version": version}})
-    return {**await get_current_user(account_out(user)), "deck_key_id": doc["id"]}
+    return {**as_account(await get_current_user(account_out(user)), "studio"), "deck_key_id": doc["id"]}
 
 def flow_loops(flow: dict) -> bool:
     """The same as flowAfter(flow) === "loop" in frontend/src/lib/flow.js."""
@@ -3363,7 +3453,7 @@ async def deck_sync(body: DeckSyncInput, user: dict = Depends(get_deck_user)):
             "watched": (watched.get("deck_page_at") or "") > (now - timedelta(seconds=20)).isoformat()}
 
 @api_router.get("/streamdeck/devices")
-async def list_deck_devices(user: dict = Depends(get_current_user)):
+async def list_deck_devices(user: dict = Depends(allow("studio"))):
     """For the Stream Deck page. While someone looks at it, the plugin looks for changes more often."""
     now = datetime.now(timezone.utc)
     await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"deck_page_at": now.isoformat()}})
@@ -3389,7 +3479,7 @@ async def _own_device(device_id: str, user: dict) -> dict:
     return device
 
 @api_router.put("/streamdeck/devices/{device_id}/keys")
-async def save_deck_keys(device_id: str, body: DeckKeysInput, user: dict = Depends(get_current_user)):
+async def save_deck_keys(device_id: str, body: DeckKeysInput, user: dict = Depends(allow("studio"))):
     device = await _own_device(device_id, user)
     check_deck_keys(device, body.keys)
     keys = {place: key.model_dump() for place, key in body.keys.items()}
@@ -3397,21 +3487,21 @@ async def save_deck_keys(device_id: str, body: DeckKeysInput, user: dict = Depen
     return {"keys": keys}
 
 @api_router.put("/streamdeck/devices/{device_id}/name")
-async def name_deck_device(device_id: str, body: DeckNameInput, user: dict = Depends(get_current_user)):
+async def name_deck_device(device_id: str, body: DeckNameInput, user: dict = Depends(allow("studio"))):
     """A name of their own, to tell two Stream Decks of the same model apart. Empty: the name in the Stream Deck app."""
     device = await _own_device(device_id, user)
     await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"label": body.label.strip()}})
     return {"label": body.label.strip()}
 
 @api_router.post("/streamdeck/devices/{device_id}/show")
-async def show_deck_keys(device_id: str, user: dict = Depends(get_current_user)):
+async def show_deck_keys(device_id: str, user: dict = Depends(allow("studio"))):
     """Ask the plugin to put the layout on this Stream Deck. It hears this at its next sync."""
     device = await _own_device(device_id, user)
     await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"show": True}})
     return {"ok": True}
 
 @api_router.delete("/streamdeck/devices/{device_id}")
-async def delete_deck_device(device_id: str, user: dict = Depends(get_current_user)):
+async def delete_deck_device(device_id: str, user: dict = Depends(allow("studio"))):
     await db.streamdeck_devices.delete_one({"user_id": user["id"], "id": device_id})
     return {"ok": True}
 
@@ -3480,6 +3570,9 @@ async def startup():
     await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.streamdeck_keys.create_index("hash")
     await db.streamdeck_devices.create_index([("user_id", 1), ("device_id", 1)], unique=True)
+    await db.studio_keys.create_index("hash")
+    await db.studio_live.create_index([("user_id", 1), ("computer", 1)], unique=True)
+    await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()

@@ -1,10 +1,20 @@
 import {
-  Activity, CircleHelp, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
+  Activity, CircleHelp, Clapperboard, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
   Package, PanelTop, RadioTower, Type, Users, Workflow,
 } from "lucide-react";
 
-// Groups are split by a thin line in the side menu.
-export const navGroups = (user) => [
+const MODE_PAGES = {
+  operator: { to: "/operator", label: "Operator", icon: Clapperboard },
+  presenter: { to: "/presenter", label: "Presenter", icon: Inbox },
+};
+
+// Groups are split by a thin line in the side menu. `mode` comes from useMode.
+export const navGroups = (user, mode) => [
+  MODE_PAGES[mode.id] ? [MODE_PAGES[mode.id]] : [],
+  ...allGroups(user).map((group) => group.filter((item) => mode.shows(item.to))),
+].filter((group) => group.length);
+
+const allGroups = (user) => [
   [
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   ],

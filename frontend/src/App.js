@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { WorkspaceProvider } from "@/context/WorkspaceContext";
 import { Toaster } from "@/components/ui/sonner";
 import Shell from "@/components/shell/Shell";
+import { useMode } from "@/lib/modes";
 import { ShellSkeleton } from "@/components/shell/LoadingSkeleton";
 import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
@@ -12,6 +13,7 @@ import SceneEditor from "@/pages/SceneEditor";
 import SceneOverview from "@/pages/SceneOverview";
 import Timeline from "@/pages/Timeline";
 import Studio from "@/pages/Studio";
+import Presenter from "@/pages/Presenter";
 import StreamDeck from "@/pages/StreamDeck";
 import Pancartes from "@/pages/Pancartes";
 import PancarteEditor from "@/pages/PancarteEditor";
@@ -34,18 +36,29 @@ import Users from "@/pages/Users";
 function Protected({ children }) {
   const { user } = useAuth();
   const { pathname } = useLocation();
+  const { can, home, shows } = useMode();
   if (user === null) return <ShellSkeleton />;
   if (!user) return <Navigate to="/login" replace />;
   // The server refuses everything else until a leaked password or 2FA secret is renewed.
   if (user.security_actions?.length && pathname !== "/settings") return <Navigate to="/settings" replace />;
+  if (!shows(pathname)) {
+    // Who can't change a flow can often still play it.
+    const flow = pathname.match(/^\/flows\/([^/]+)$/);
+    return <Navigate to={flow && can("air") ? `/flows/${flow[1]}/live` : home} replace />;
+  }
   return children;
 }
 
 function Public({ children }) {
   const { user } = useAuth();
   if (user === null) return <div className="min-h-screen clara-canvas-bg" />;
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Home />;
   return children;
+}
+
+function Home() {
+  const { home } = useMode();
+  return <Navigate to={home} replace />;
 }
 
 // Flows used to be called sequences.
@@ -76,7 +89,9 @@ function App() {
                 <Route path="/sequences/*" element={<OldSequences />} />
                 <Route path="/flows/:id/live" element={<FlowLive />} />
                 <Route path="/timeline" element={<Timeline />} />
-                <Route path="/studio" element={<Studio />} />
+                <Route path="/studio" element={<Studio key="studio" />} />
+                <Route path="/operator" element={<Studio key="operator" operator />} />
+                <Route path="/presenter" element={<Presenter />} />
                 <Route path="/stream-deck" element={<StreamDeck />} />
                 <Route path="/forms" element={<Forms />} />
                 <Route path="/forms/:id" element={<FormEditor />} />
@@ -89,7 +104,7 @@ function App() {
                 <Route path="/users" element={<Users />} />
                 <Route path="/help" element={<Help />} />
               </Route>
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
+              <Route path="*" element={<Home />} />
             </Routes>
             <Toaster />
           </WorkspaceProvider>

@@ -11,6 +11,7 @@ from .autocut import Director
 from .clara import ClaraError, ClaraOutput, call
 from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
+from .frames import Reporter
 from .gst import Gst
 from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
 from .runner import CLOCK, Runner, peaks
@@ -137,6 +138,7 @@ class Engine:
         self.auto_cut = False       # off after a start: somebody has to choose it
         self.director = Director()
         self._cut_at = 0
+        self.reporter = Reporter(self)
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -152,6 +154,7 @@ class Engine:
             self._start_mixer()
         threading.Thread(target=self._mix_loop, name="fades", daemon=True).start()
         threading.Thread(target=self._auto_cut_loop, name="auto cut", daemon=True).start()
+        self.reporter.start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
@@ -195,6 +198,7 @@ class Engine:
     def stop(self):
         with self.lock:
             self._mixing.set()
+            self.reporter.stop()
             self._stop_all(list(self.outputs.values()))
             self.outputs_running = ()
             if self.encoder:
@@ -582,6 +586,21 @@ class Engine:
         except ClaraError as e:
             raise Problem(f"{e}. Make a new one in Clara" if e.code == 401 else str(e)) from None
 
+    # -- the account in Clara Frames that hears which input is live
+    def connect_frames(self, url, key, account):
+        url, key = text(url, 200).rstrip("/"), text(key, 200)
+        if url not in allowed_origins() or not key.isascii() or not key.isprintable() or not key:
+            raise Problem("This is not Clara Frames")
+        with self.lock:
+            self.conf["frames"] = {"url": url, "key": key, "account": text(account, 100)}
+            self._save()
+
+    def forget_frames(self, key):
+        with self.lock:
+            if self.conf["frames"] and self.conf["frames"]["key"] == key:
+                self.conf["frames"] = None
+                self._save()
+
     # -- settings
     def set_format(self, format=None, bitrate=None, record_dir=None, **_):
         with self.lock:
@@ -622,6 +641,7 @@ class Engine:
             "outputs": [view_output(s) for s in list(conf["outputs"])],
             "encoder": {"name": self.encoder.used, "state": self.encoder.state, "error": self.encoder.error} if self.encoder else None,
             "clara": [{"id": c["id"], "name": c["name"]} for c in conf["clara"]],
+            "frames": conf["frames"] and conf["frames"]["account"],
             "devices": self.device_list, "can": self.capabilities,
         }
 

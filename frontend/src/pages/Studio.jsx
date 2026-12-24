@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import VUMeter from "@/components/VUMeter";
@@ -10,6 +10,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import LiveCamera from "@/components/LiveCamera";
+import OperatorPanels from "@/components/OperatorPanels";
+import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useLevel, useLivePicture, useStudio } from "@/lib/studio";
 import { toast } from "sonner";
@@ -70,7 +73,7 @@ function Monitor({ title, name, live = false, tag }) {
   );
 }
 
-function InputTile({ input, live, preview, send, onEdit }) {
+function InputTile({ input, live, preview, send, onEdit, number, meter = false }) {
   const [tone, label] = INPUT_STATE[input.state] || INPUT_STATE.stopped;
   const ring = live ? "ring-2 ring-rose-500" : preview ? "ring-2 ring-emerald-500" : "";
   return (
@@ -84,6 +87,8 @@ function InputTile({ input, live, preview, send, onEdit }) {
             </span>
           )}
           {live && <span className="absolute left-2 top-2 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">LIVE</span>}
+          {number && <kbd className="absolute right-2 top-2 rounded-md bg-zinc-950/70 px-1.5 py-0.5 font-sans text-[11px] text-white">{number}</kbd>}
+          {meter && <Meter name={input.id} className="absolute bottom-2 right-2 h-1/2 w-2.5" />}
         </Picture>
       </button>
       <div className="flex items-center gap-1 py-2 pl-3.5 pr-2">
@@ -603,7 +608,41 @@ function Install() {
   );
 }
 
-export default function Studio() {
+/** Lets the Studio on this computer tell Clara Frames which camera is live, so presenters see it on their own device. */
+function useLiveLink(state, send) {
+  const { user } = useAuth();
+  const asked = useRef(0);
+  const linked = !state || state.frames === undefined || state.frames === user.account_id; // undefined: an older Studio
+  useEffect(() => {
+    if (linked || Date.now() - asked.current < 30000) return;
+    asked.current = Date.now();
+    api.post("/studio/link")
+      .then(({ data }) => send("connect_frames", { url: BACKEND || window.location.origin, ...data }))
+      .catch(() => {}); // the broadcast does not need it
+  }, [linked, state, send]);
+}
+
+/** Keys for the operator: a number puts that source in preview, space cuts and F fades. */
+function useCutKeys(on, inputs, send) {
+  useEffect(() => {
+    if (!on) return undefined;
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || e.target.closest?.("input, textarea, select, [role=dialog], [role=slider], [role=listbox], [role=menu]")) return;
+      const input = /^[1-9]$/.test(e.key) && inputs[Number(e.key) - 1];
+      if (input) run(send("set_preview", { id: input.id }));
+      else if (e.key === " ") { e.preventDefault(); run(send("take")); }
+      else if (e.key.toLowerCase() === "f") run(send("take", { fade: true }));
+    };
+    // A focused button would also react to the space bar.
+    const onKeyUp = (e) => { if (e.key === " " && e.target.closest?.("button") && !e.target.closest("[role=dialog]")) e.preventDefault(); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onKeyUp); };
+  }, [on, inputs, send]);
+}
+
+/** The Studio. As `operator` it also shows everything around the cameras, for who runs the broadcast. */
+export default function Studio({ operator = false }) {
   const { current } = useWorkspace();
   const { status, state, version, send } = useStudio();
   const [scenes, setScenes] = useState([]);
@@ -617,12 +656,15 @@ export default function Studio() {
 
   const byId = useMemo(() => Object.fromEntries((state?.inputs || []).map((i) => [i.id, i])), [state]);
   const online = status === "online" && state;
+  const pictures = useMemo(() => (state?.inputs || []).filter((i) => i.kind !== "audio"), [state]);
+  useLiveLink(online ? state : null, send);
+  useCutKeys(operator && online && !dialog, pictures, send);
   const onAir = online && state.outputs.some((o) => o.state === "running" && o.kind !== "record");
   const close = () => setDialog(null);
   const output = dialog?.type.startsWith("output") || dialog?.type === "stop" ? state?.outputs.find((o) => o.id === dialog.id) : null;
 
   return (
-    <AppLayout title="Studio" subtitle="Mix your cameras with your overlays and broadcast, without vMix."
+    <AppLayout title={operator ? "Operator" : "Studio"} subtitle={operator ? "Every camera, source, output and flow in one place." : "Mix your cameras with your overlays and broadcast, without vMix."}
       actions={online && (
         <>
           {onAir ? <Pill tone="red" live>On air</Pill> : <Pill tone="green" dot>Connected</Pill>}
@@ -630,7 +672,7 @@ export default function Studio() {
           <PrimaryButton onClick={() => setDialog({ type: "input" })} data-testid="studio-add-input">Add input</PrimaryButton>
         </>
       )}>
-      {!online ? (status === "connecting" ? null : <Install />) : (
+      {!online ? (status === "connecting" ? null : <div className="space-y-5">{operator && <LiveCamera />}<Install /></div>) : (
         <div className="space-y-7">
           {newest && version && newest !== version && (
             <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3 text-sm text-zinc-600">
@@ -651,14 +693,15 @@ export default function Studio() {
 
           {state.auto_cut && state.inputs.length > 0 && <AutoCut state={state} send={send} onEdit={() => setDialog({ type: "auto" })} />}
 
-          <Section title="Inputs" count={state.inputs.length} hint="Click a picture to put it in preview.">
+          <Section title={operator ? "Sources" : "Inputs"} count={state.inputs.length}
+            hint={operator ? "Click a picture or press its number for preview. Space cuts, F fades." : "Click a picture to put it in preview."}>
             {state.inputs.length === 0 ? (
               <EmptyState title="No inputs yet" hint="Add a camera, an NDI source, an SDI input or a microphone."
                 action={<SecondaryButton onClick={() => setDialog({ type: "input" })}>Add input</SecondaryButton>} />
             ) : (
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-                {state.inputs.filter((i) => i.kind !== "audio").map((i) => (
-                  <InputTile key={i.id} input={i} live={state.live === i.id} preview={state.preview === i.id} send={send} onEdit={() => setDialog({ type: "edit", id: i.id })} />
+              <div className={`grid grid-cols-2 gap-3 md:grid-cols-3 ${operator ? "xl:grid-cols-4" : "xl:grid-cols-5"}`}>
+                {pictures.map((i, n) => (
+                  <InputTile key={i.id} input={i} number={operator && n < 9 ? n + 1 : null} meter={operator} live={state.live === i.id} preview={state.preview === i.id} send={send} onEdit={() => setDialog({ type: "edit", id: i.id })} />
                 ))}
               </div>
             )}
@@ -692,6 +735,8 @@ export default function Studio() {
           </div>
         </div>
       )}
+
+      {operator && <div className="mt-7 space-y-7"><OperatorPanels workspaceId={current} /></div>}
 
       {online && (
         <>
