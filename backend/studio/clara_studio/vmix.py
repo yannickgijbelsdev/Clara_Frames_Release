@@ -11,6 +11,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 
 from .autocut import Director
+from .problem import Problem
 
 log = logging.getLogger("studio")
 
@@ -19,6 +20,9 @@ LOOK = 0.1              # seconds between two looks
 RETRY = 5
 LONGEST = 16 * 1024 * 1024
 FADE_MS = 1000
+KEY = re.compile(r"[\w-]+")
+BROADCAST = {("streaming", "on"): "StartStreaming", ("streaming", "off"): "StopStreaming",
+             ("recording", "on"): "StartRecording", ("recording", "off"): "StopRecording"}
 HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 
@@ -58,6 +62,7 @@ class Vmix:
         self.director = Director()
         self.seen = None            # the last look, None without a connection
         self._socket = self._file = None
+        self._sending = threading.Lock()
         self._own = None            # the cut that was asked here: (key, until)
         self._cut_at = 0
         self._stopped, self._again = threading.Event(), threading.Event()
@@ -109,7 +114,8 @@ class Vmix:
         self._socket = self._file = None
 
     def _ask(self) -> dict:
-        self._socket.sendall(b"XML\r\n")
+        with self._sending:
+            self._socket.sendall(b"XML\r\n")
         while True:
             line = self._file.readline(4096)
             if not line:
@@ -155,7 +161,38 @@ class Vmix:
         self._send(f"Fade Input={target}&Duration={FADE_MS}" if conf["fade"] else f"CutDirect Input={target}")
 
     def _send(self, function: str):
-        self._socket.sendall(f"FUNCTION {function}\r\n".encode())
+        with self._sending:
+            self._socket.sendall(f"FUNCTION {function}\r\n".encode())
+
+    def cue(self, type, do, target, fade, volume):
+        """One block of a show. Called from another thread than the one that looks."""
+        seen = self.seen
+        if not seen:
+            raise Problem("vMix is not connected")
+        if type == "broadcast":
+            function = BROADCAST.get((target, do))
+        elif do == "follow":
+            if not self.conf["links"]:
+                raise Problem("Choose a camera for at least one microphone first")
+            if not self.auto:
+                self.director, self.auto = Director(), True
+            return
+        elif not any(i["id"] == target for i in seen["inputs"]) or not KEY.fullmatch(target):
+            raise Problem("This input is no longer in vMix")
+        elif type == "sound":
+            function = f"SetVolume Input={target}&Value={int(volume)}" if do == "volume" else f"Audio{'On' if do == 'on' else 'Off'} Input={target}"
+        else:
+            self.auto = False
+            if target == seen["live"]:
+                return
+            self._own = (target, time.monotonic() + 2 + FADE_MS / 1000)
+            function = f"Fade Input={target}&Duration={FADE_MS}" if fade else f"CutDirect Input={target}"
+        if not function:
+            raise Problem("Clara Frames Studio is too old for this block")
+        try:
+            self._send(function)
+        except (OSError, AttributeError):  # the connection was lost just now
+            raise Problem("vMix is not connected") from None
 
     def state(self) -> dict:
         seen, conf = self.seen, self.conf

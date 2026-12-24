@@ -44,9 +44,10 @@ class Handler(socketserver.StreamRequestHandler):
                 self.wfile.write(f"XML {len(body)}\r\n".encode() + body)
             elif word == "FUNCTION":
                 name, _, query = rest.partition(" ")
-                key = parse_qs(query)["Input"][0]
+                key = parse_qs(query).get("Input", [""])[0]
                 self.server.functions.append((name, key))
-                self.server.live = ["cam-a", "cam-b", "wide"].index(key) + 1
+                if name in ("CutDirect", "Fade"):
+                    self.server.live = ["cam-a", "cam-b", "wide"].index(key) + 1
                 self.wfile.write(f"FUNCTION OK {name}\r\n".encode())
 
 
@@ -118,3 +119,26 @@ def test_vmix_that_stops_and_comes_back(vmix, engine):  # noqa: F811
     engine.set_vmix(host="127.0.0.1")
     assert wait_for(lambda: engine.state()["vmix"]["connected"], 10)
     assert not engine.hands_on
+
+
+def test_a_show_cuts_in_vmix(vmix, engine):  # noqa: F811
+    assert wait_for(lambda: engine.state()["vmix"]["connected"])
+    assert {"id": "cam-b", "name": "Camera <b>", "picture": True, "sound": False} in engine.usable()["vmix"]
+    engine.set_vmix(links={"a": "cam-a"}, on=True)
+    assert engine.cue("camera", "cut", "cam-b", vmix=True) == {}
+    assert wait_for(lambda: vmix.functions == [("CutDirect", "cam-b")], 2)
+    time.sleep(0.5)
+    assert not engine.hands_on and not engine.state()["vmix"]["on"]     # not a cut by hand, and the show decides now
+    engine.cue("camera", "cut", "wide", vmix=True, fade=True)
+    engine.cue("sound", "off", "a", vmix=True)
+    engine.cue("sound", "volume", "a", vmix=True, volume=40)
+    engine.cue("broadcast", "on", "recording", vmix=True)
+    assert wait_for(lambda: vmix.functions[1:] == [("Fade", "wide"), ("AudioOff", "a"), ("SetVolume", "a"), ("StartRecording", "")], 2)
+    engine.cue("camera", "follow", vmix=True)
+    assert engine.state()["vmix"]["on"]
+    for wrong in ("gone", "a&Function=Quit"):
+        with pytest.raises(Problem):
+            engine.cue("camera", "cut", wrong, vmix=True)
+    vmix.live = 1
+    assert wait_for(lambda: engine.hands_on, 2)
+    assert engine.cue("camera", "cut", "cam-b", vmix=True) == {"busy": True}

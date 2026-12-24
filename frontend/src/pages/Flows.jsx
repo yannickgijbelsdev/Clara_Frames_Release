@@ -5,7 +5,9 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import AutoHold from "@/components/flow/AutoHold";
-import { EmptyState, Pill, RowButton } from "@/components/shell/Overview";
+import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
+import { PageTabs } from "@/components/shell/PageHeader";
+import ShowList, { useShows } from "@/components/show/ShowList";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
 import { KINDS, TRIGGER_TYPES, newTrigger } from "@/components/flow/kinds";
@@ -19,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
+import { exampleShow, newBlock } from "@/lib/show";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
 /** The overlays of a flow side by side, as wide as the time they get. */
@@ -41,10 +44,19 @@ function NewFlow({ open, onClose, workspaceId }) {
   const nav = useNavigate();
   const [name, setName] = useState("");
   const [type, setType] = useState("every");
+  const [what, setWhat] = useState("show");
+  const [example, setExample] = useState(true);
+  const list = (path) => api.get(`${path}?workspace_id=${workspaceId}`).then(({ data }) => data).catch(() => []);
   const create = async (e) => {
     e.preventDefault();
     if (!name.trim()) return;
     try {
+      if (what === "show") {
+        const [scenes, walls, designs, studio] = example ? await Promise.all([...["/scenes", "/screens", "/now-playing"].map(list), api.get("/studio/inputs").then(({ data }) => data).catch(() => ({}))]) : [];
+        const { data } = await api.post("/shows", { name: name.trim(), workspace_id: workspaceId, ...(example ? exampleShow({ scenes, walls, designs, studios: studio.studios }) : { blocks: [newBlock("start")] }) });
+        nav(`/shows/${data.id}`);
+        return;
+      }
       const { data } = await api.post("/flows", {
         name: name.trim(), workspace_id: workspaceId, interval: 5, entrance: "fade", entranceDuration: 0.6,
         triggers: type === "manual" ? [] : [newTrigger(type)], after: type === "always" ? "loop" : "stop",
@@ -57,9 +69,22 @@ function NewFlow({ open, onClose, workspaceId }) {
       <DialogContent>
         <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
         <form onSubmit={create} className="space-y-4">
-          <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
-            <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example New song" autoFocus /></div>
           <div>
+            <PageTabs value={what} onChange={setWhat} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }]} />
+            <p className="text-xs text-zinc-500 mt-2">{what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
+            <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>
+          {what === "show" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
+                <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}
+                  className={`p-3 rounded-2xl border text-left ${example === v ? "border-brand-500 bg-brand-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
+                  <span className="block text-[13px] font-medium text-zinc-900">{label}</span><span className="block text-xs text-zinc-500">{hint}</span>
+                </button>
+              ))}
+            </div>
+          ) : <div>
             <p className="text-sm font-medium text-zinc-900 mb-2">What starts it?</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[...TRIGGER_TYPES, "manual"].map((t) => {
@@ -74,7 +99,7 @@ function NewFlow({ open, onClose, workspaceId }) {
               })}
             </div>
             <p className="text-xs text-zinc-500 mt-2">You can add more triggers later.</p>
-          </div>
+          </div>}
           <div className="flex justify-end gap-2">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={!name.trim()}>Create</PrimaryButton>
@@ -93,28 +118,34 @@ export default function Flows() {
   const controls = useFlowControls(patchFlow);
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState(null);
+  const { shows, reload: reloadShows } = useShows(current);
 
   const duplicate = async (f) => {
     try { await api.post(`/flows/${f.id}/duplicate`); toast.success("Flow duplicated"); reload(); }
     catch (e) { toast.error("Duplicate failed"); }
   };
   const remove = async () => {
-    try { await api.delete(`/flows/${removing.id}`); toast.success("Flow deleted"); reload(); }
+    try {
+      await api.delete(`/${removing.types ? "shows" : "flows"}/${removing.id}`);
+      toast.success(removing.types ? "Show deleted" : "Flow deleted"); reload(); reloadShows();
+    }
     catch (e) { toast.error("Delete failed"); }
     setRemoving(null);
   };
   const placedIn = (f) => scenes.filter((s) => (s.flows || []).some((p) => p.flow_id === f.id));
   const dependents = removing ? flows.filter((f) => flowTriggers(f).some((t) => t.type === "flow" && t.flowId === removing.id)) : [];
 
-  if (!loaded) return <AppLayout loading />;
+  if (!loaded || !shows) return <AppLayout loading />;
   return (
     <AppLayout title="Flows" subtitle="What starts, what plays and what happens after"
       actions={<><SecondaryButton onClick={() => nav("/timeline")}>Timeline</SecondaryButton><PrimaryButton data-testid="new-flow-btn" onClick={() => setCreating(true)}>New flow</PrimaryButton></>}>
-      {flows.length === 0 ? (
-        <EmptyState title="No flows yet" hint="A flow puts overlays on screen by itself: on the clock, on a new song or after another flow." />
-      ) : (
-        <div className="space-y-3 clara-stagger">
-          <AutoHold workspaceId={current} />
+      {flows.length + shows.length > 0 && <div className="mb-6"><AutoHold workspaceId={current} /></div>}
+      {shows.length > 0 && <div className="mb-7"><ShowList shows={shows} reload={reloadShows} onRemove={setRemoving} /></div>}
+      {flows.length + shows.length === 0 && (
+        <EmptyState title="No flows yet" hint="Draw a whole show with cameras, overlays, player and screens, or let overlays come on screen by themselves." />
+      )}
+      {flows.length > 0 && (
+        <Section title="Only overlays" hint="These come on screen by themselves. A show can play them too."><div className="space-y-3 clara-stagger">
           {flows.map((f) => {
             const scenesOf = placedIn(f), next = f.paused ? null : nextStartMs(f, now), then = describeAfter(f);
             const total = flowSeconds(f);
@@ -154,7 +185,7 @@ export default function Flows() {
               </div>
             );
           })}
-        </div>
+        </div></Section>
       )}
 
       <NewFlow open={creating} onClose={() => setCreating(false)} workspaceId={current} />
@@ -163,7 +194,7 @@ export default function Flows() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {removing?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The overlays in it stay.{dependents.length > 0 && ` ${dependents.map((f) => f.name).join(", ")} will no longer start after it.`}
+              {removing?.types ? "What it uses stays, only the drawing goes away." : "The overlays in it stay."}{dependents.length > 0 && ` ${dependents.map((f) => f.name).join(", ")} will no longer start after it.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

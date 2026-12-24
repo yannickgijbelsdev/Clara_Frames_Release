@@ -23,6 +23,7 @@ import Screens from "@/pages/Screens";
 import ScreensEditor from "@/pages/ScreensEditor";
 import Flows from "@/pages/Flows";
 import FlowEditor from "@/pages/FlowEditor";
+import ShowEditor from "@/pages/ShowEditor";
 import FlowLive from "@/pages/FlowLive";
 import Forms from "@/pages/Forms";
 import FormEditor from "@/pages/FormEditor";
@@ -96,6 +97,7 @@ function App() {
                 <Route path="/screens/:id" element={<ScreensEditor />} />
                 <Route path="/flows" element={<Flows />} />
                 <Route path="/flows/:id" element={<FlowEditor />} />
+                <Route path="/shows/:id" element={<ShowEditor />} />
                 <Route path="/sequences/*" element={<OldSequences />} />
                 <Route path="/flows/:id/live" element={<FlowLive />} />
                 <Route path="/timeline" element={<Timeline />} />

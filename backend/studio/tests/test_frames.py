@@ -17,6 +17,7 @@ class Frames(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.news, self.answer = [], 200
         self.pictures, self.watched = [], False
+        self.cues, self.answers = [], {}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
 
@@ -24,9 +25,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_GET(self):
+        assert self.path.startswith("/api/studio/cues?computer=") and self.headers["Authorization"] == "Bearer cfst_key"
+        time.sleep(0.05)
+        cues, self.server.cues = self.server.cues, []
+        answer = json.dumps(cues).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        if self.path.startswith("/api/studio/picture?computer="):
+        if self.path.startswith("/api/studio/cues/"):
+            self.server.answers[self.path.split("/")[-1]] = json.loads(body)
+        elif self.path.startswith("/api/studio/picture?computer="):
             self.server.pictures.append((self.headers["Authorization"], body))
         else:
             assert self.path == "/api/studio/live"
@@ -88,3 +101,30 @@ def test_pictures_only_when_someone_looks(engine, frames):  # noqa: F811
     count = len(frames.pictures)
     time.sleep(1)
     assert len(frames.pictures) == count
+
+
+def test_a_show_runs_the_studio(engine, frames):  # noqa: F811
+    one, two, mic = engine.add_input("test", "Camera 1"), engine.add_input("test", "Camera 2"), engine.add_input("test", "Mic")
+    engine.connect_frames(f"http://127.0.0.1:{frames.server_port}", "cfst_key", "account")
+    assert wait_for(lambda: frames.news and [i["name"] for i in frames.news[-1][1]["can"]["inputs"]] == ["Camera 1", "Camera 2", "Mic"], 3)
+    assert frames.news[-1][1]["can"]["vmix"] is None
+
+    def cue(type, do, target="", **more):
+        number = str(len(frames.answers))
+        frames.cues = [{"id": number, "type": type, "do": do, "target": target, "vmix": False, "fade": False, "volume": 100, "forced": False, **more}]
+        assert wait_for(lambda: number in frames.answers, 5)
+        return frames.answers[number]
+
+    assert cue("camera", "cut", one) == {} and engine.live == one and not engine.hands_on
+    engine.set_auto_cut(links={mic: two}, on=True)
+    assert cue("camera", "cut", two) == {} and engine.live == two and not engine.auto_cut
+    assert cue("camera", "follow") == {} and engine.auto_cut
+    assert cue("camera", "black") == {} and engine.live is None and not engine.auto_cut
+    assert cue("sound", "off", mic) == {} and engine._spec("inputs", mic)["muted"]
+    assert cue("sound", "volume", mic, volume=50) == {} and engine._spec("inputs", mic)["volume"] == 0.5
+    assert "no longer exists" in cue("camera", "cut", "gone")["error"]
+    assert "vMix" in cue("camera", "cut", one, vmix=True)["error"]
+    engine.take(one)                                                    # somebody cuts by hand
+    assert cue("camera", "cut", two) == {"busy": True} and engine.live == one
+    assert cue("camera", "cut", two, forced=True) == {} and engine.live == two
+    assert "too old" in cue("lights", "on")["error"]

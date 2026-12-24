@@ -4,6 +4,7 @@ import { Play, Radio, RotateCcw, Square } from "lucide-react";
 import api from "@/lib/api";
 import StreamMonitor from "@/components/StreamMonitor";
 import { ListCard, ListRow, Pill, RowButton, Section } from "@/components/shell/Overview";
+import ShowList, { useShows } from "@/components/show/ShowList";
 import AutoHold from "@/components/flow/AutoHold";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { flowSeconds, nextStartMs } from "@/lib/flow";
@@ -73,6 +74,7 @@ export default function OperatorPanels({ workspaceId }) {
   const { flows, scenes, sources, sourceValues, reload, patchFlow } = useFlowData(workspaceId);
   const controls = useFlowControls(patchFlow);
   const [streams, setStreams] = useState([]);
+  const { shows, reload: reloadShows } = useShows(workspaceId);
 
   // Others can play flows too, from a Stream Deck or another screen.
   useEffect(() => { const t = setInterval(reload, 5000); return () => clearInterval(t); }, [reload]);
@@ -83,6 +85,7 @@ export default function OperatorPanels({ workspaceId }) {
   return (
     <>
       <AutoHold workspaceId={workspaceId} />
+      {shows?.length > 0 && <ShowList shows={shows} reload={reloadShows} />}
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <FlowList flows={flows} scenes={scenes} controls={controls} />
         <DataSources sources={sources} values={sourceValues} />

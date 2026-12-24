@@ -13,7 +13,7 @@ import { KINDS, KIND_LABEL, isText, newItem } from "@/lib/screens";
 const small = "h-8 w-8 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-30 transition-colors";
 const REFS = { now_playing: ["Design", "/now-playing", "Now playing"], overlay: ["Overlay", "/overlays", "Overlays"], scene: ["Scene", "/scenes", "Scenes"] };
 
-function ItemFields({ item, set, lib, fonts }) {
+export function ItemFields({ item, set, lib, fonts }) {
   const { kind } = item;
   const ref = REFS[kind];
   const text = isText(kind);

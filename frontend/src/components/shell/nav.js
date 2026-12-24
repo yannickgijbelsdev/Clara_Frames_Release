@@ -44,6 +44,7 @@ const allGroups = (user) => [
   ],
 ];
 
-export const isActivePath = (pathname, to) => pathname === to || pathname.startsWith(`${to}/`);
+// A show is one kind of flow, so its page belongs to Flows in the menu.
+export const isActivePath = (pathname, to) => pathname === to || pathname.startsWith(`${to}/`) || (to === "/flows" && pathname.startsWith("/shows/"));
 
 export const navTestId = (label) => `nav-${label.toLowerCase().replace(/\s+/g, "-")}`;

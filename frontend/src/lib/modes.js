@@ -7,12 +7,12 @@ export const MODES = {
   operator: {
     label: "Operator", hint: "Runs the broadcast: cameras, sound, outputs, flows and every source.",
     home: "/operator", rights: ["messages", "view", "air", "studio"],
-    pages: ["/operator", "/timeline", "/screens", "/stream-deck", "/messages"],
+    pages: ["/operator", "/shows", "/timeline", "/screens", "/stream-deck", "/messages"],
   },
   editor: {
     label: "Editor", hint: "Makes and changes scenes, overlays, flows, forms and assets.",
     home: "/dashboard", rights: ["messages", "view", "air", "edit"],
-    pages: ["/dashboard", "/scenes", "/overlays", "/now-playing", "/flows", "/timeline", "/screens", "/forms", "/messages", "/sources", "/media", "/assets", "/fonts", "/help"],
+    pages: ["/dashboard", "/scenes", "/overlays", "/now-playing", "/flows", "/shows", "/timeline", "/screens", "/forms", "/messages", "/sources", "/media", "/assets", "/fonts", "/help"],
   },
   presenter: {
     label: "Presenter", hint: "Only reads the messages and sees which camera is live.",

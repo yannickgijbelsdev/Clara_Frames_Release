@@ -12,6 +12,7 @@ import urllib.request
 from PIL import Image
 
 from . import __version__
+from .problem import Problem
 
 log = logging.getLogger("studio")
 
@@ -36,6 +37,13 @@ def tell(url: str, key: str, path: str, body: bytes, kind: str) -> dict:
         return json.loads(answer.read() or b"{}")
 
 
+def ask(url: str, key: str, path: str) -> list:
+    request = urllib.request.Request(url + path, headers={
+        "Authorization": f"Bearer {key}", "User-Agent": f"ClaraFramesStudio/{__version__}"})
+    with OPENER.open(request, timeout=30) as answer:
+        return json.loads(answer.read())
+
+
 def smaller(jpeg: bytes) -> bytes:
     out = io.BytesIO()
     with Image.open(io.BytesIO(jpeg)) as picture:
@@ -54,6 +62,7 @@ class Reporter:
     def start(self):
         threading.Thread(target=self._loop, name="live for Clara Frames", daemon=True).start()
         threading.Thread(target=self._picture_loop, name="picture for Clara Frames", daemon=True).start()
+        threading.Thread(target=self._cue_loop, name="shows of Clara Frames", daemon=True).start()
 
     def stop(self):
         self.stopped.set()
@@ -62,7 +71,7 @@ class Reporter:
         engine = self.engine
         names = {s["id"]: s["name"] for s in list(engine.conf["inputs"])}
         return {"computer": self.computer, "camera": names.get(engine.live), "next": names.get(engine.preview),
-                "talking": engine.talking, "hands_on": engine.hands_on,
+                "talking": engine.talking, "hands_on": engine.hands_on, "can": engine.usable(),
                 "on_air": any(o.state == "running" and o.kind != "record" for o in list(engine.outputs.values()))}
 
     def _told(self, answer):
@@ -109,3 +118,38 @@ class Reporter:
             except Exception:  # noqa: BLE001 - the other thread tells what is wrong
                 log.debug("No picture for Clara Frames", exc_info=True)
                 self.stopped.wait(2)
+
+    def _cue_loop(self):
+        """Shows run in Clara Frames. What they want here comes in this way, one after another."""
+        path = f"/api/studio/cues?computer={urllib.parse.quote(self.computer, safe='')}"
+        while not self.stopped.is_set():
+            link = self.engine.conf["frames"]
+            if not link:
+                self.stopped.wait(1)
+                continue
+            try:
+                cues = ask(link["url"], link["key"], path)
+            except Exception:  # noqa: BLE001 - the other thread tells what is wrong
+                log.debug("No shows from Clara Frames", exc_info=True)
+                self.stopped.wait(2)
+                continue
+            for cue in cues:
+                if cue.get("type") == "broadcast":  # can take seconds, a cut must not wait for it
+                    threading.Thread(target=self._cue, args=(link, cue), daemon=True).start()
+                else:
+                    self._cue(link, cue)
+
+    def _cue(self, link, cue):
+        cue = dict(cue)
+        path = f"/api/studio/cues/{cue.pop('id')}"
+        try:
+            answer = self.engine.cue(**cue)
+        except Problem as e:
+            answer = {"error": str(e)}
+        except Exception as e:  # noqa: BLE001 - the broadcast goes on
+            log.exception("A block of a show failed")
+            answer = {"error": str(e)[:500] or "This did not work"}
+        try:
+            tell(link["url"], link["key"], path, json.dumps(answer).encode(), "application/json")
+        except Exception:  # noqa: BLE001 - the show goes on without the answer
+            log.debug("The answer did not arrive", exc_info=True)

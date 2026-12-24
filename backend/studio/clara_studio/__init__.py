@@ -1,2 +1,2 @@
 """Clara Frames Studio: mixes cameras, NDI, SDI and Clara Frames overlays, and broadcasts them."""
-__version__ = "0.7.1"
+__version__ = "0.8.0"

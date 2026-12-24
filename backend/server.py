@@ -44,6 +44,9 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
+from pymongo.errors import DuplicateKeyError
+
+import shows
 
 # ---------------------------------------------------------------------------
 # Config / DB
@@ -78,7 +81,10 @@ def get_s3():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await startup()
+    runner = asyncio.create_task(run_shows())
     yield
+    runner.cancel()
+    await asyncio.gather(runner, return_exceptions=True)
     client.close()
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -822,6 +828,7 @@ async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
     await db.sources.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.now_playing.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.screens.delete_many({"user_id": user["id"], "workspace_id": ws_id})
+    await db.shows.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     return {"ok": True}
 
 @api_router.post("/auth/logout")
@@ -3031,14 +3038,39 @@ async function poll(){
 }
 setInterval(poll, 5000); poll();
 
-// Play, stop, resume and the live panel: looked at every second, one request at a time.
+// What a show puts on top of this scene: a page of its own per overlay or video, that fades in and out.
+var cuesOn={};
+function showCues(list){
+  var now={};
+  list.forEach(function(c){
+    now[c.id]=true;
+    if(cuesOn[c.id]) return;
+    var k=Math.min(SCENE.width/c.width, SCENE.height/c.height), f=document.createElement('iframe');
+    f.setAttribute('scrolling','no'); f.setAttribute('allowtransparency','true'); f.setAttribute('allow','autoplay');
+    f.style.cssText='position:absolute;border:0;background:transparent;opacity:0;transition:opacity .4s;transform-origin:top left;z-index:1000;';
+    f.style.width=c.width+'px'; f.style.height=c.height+'px'; f.style.transform='scale('+k+')';
+    f.style.left=((SCENE.width-c.width*k)/2)+'px'; f.style.top=((SCENE.height-c.height*k)/2)+'px';
+    f.onload=function(){ f.style.opacity=1; };
+    setTimeout(f.onload, 1500); // a slow font or cover does not keep it away
+    f.src=PUBBASE+'/cue/'+c.id;
+    stage.appendChild(f); cuesOn[c.id]=f;
+  });
+  Object.keys(cuesOn).forEach(function(id){
+    if(now[id]) return;
+    var f=cuesOn[id]; delete cuesOn[id];
+    f.style.opacity=0; setTimeout(function(){ f.remove(); }, 500);
+  });
+}
+
+// Play, stop, resume, the live panel and shows: looked at every second, one request at a time.
 (function(){
-  if(!(placements.length || timedEls.length) || PUBKIND!=='scene') return;
+  if(PUBKIND!=='scene') return;
   function look(){
     fetch(PUBBASE + '/control', {cache:'no-store'})
       .then(function(r){ if(!r.ok) throw r; return r.json(); })
       .then(function(d){
         holding=!!d.hold;
+        showCues(d.cues||[]);
         placements.forEach(function(f){
           var c=f.flow && d[f.flow.id]; if(!c) return;
           var go=c.trigger>f._lastTrig, halt=c.stop>f._lastStop, lv=c.live && c.live.ts>f._lastLive ? c.live : null;
@@ -3144,14 +3176,15 @@ async def set_hold(body: HoldInput, user: dict = Depends(allow("air"))):
 @api_router.get("/public/scene/{token}/control")
 async def public_control(token: str):
     """What was pressed for the flows in this scene. Asked every second, so only what is needed."""
-    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "user_id": 1, "workspace_id": 1, "flows.flow_id": 1})
+    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "id": 1, "user_id": 1, "workspace_id": 1, "flows.flow_id": 1})
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     ids = [pl["flow_id"] for pl in scene.get("flows") or [] if isinstance(pl.get("flow_id"), str)]
     flows = await db.flows.find({"id": {"$in": ids}, "user_id": scene.get("user_id")},
                                 {"_id": 0, "id": 1, "manual_trigger": 1, "manual_stop": 1, "paused": 1, "live": 1}).to_list(200)
     hold = await _auto_hold(scene.get("user_id"), scene.get("workspace_id"))
-    return JSONResponse({"hold": hold["held"] or hold["talking"] or hold["cutting"], **{f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
+    cues = await db.show_cues.find({**_on_now(), "scene_id": scene["id"], "user_id": scene.get("user_id")}, {"_id": 0, "id": 1, "width": 1, "height": 1}).sort("at", 1).to_list(20)
+    return JSONResponse({"hold": hold["held"] or hold["talking"] or hold["cutting"], **({"cues": cues} if cues else {}), **{f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
                                    "paused": bool(f.get("paused")), "live": f.get("live")} for f in flows}},
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
@@ -3658,6 +3691,17 @@ STUDIO_KEY_PREFIX = "cfst_"
 MAX_STUDIO_KEYS = 20
 STUDIO_SILENT = 15  # seconds without news before a studio counts as off
 
+class StudioItem(BaseModel):
+    id: str = Field(max_length=200)
+    name: str = Field(default="", max_length=300)
+    picture: bool = False
+    sound: bool = False
+
+class StudioCan(BaseModel):
+    inputs: List[StudioItem] = Field([], max_length=1000)
+    outputs: List[StudioItem] = Field([], max_length=100)
+    vmix: Optional[List[StudioItem]] = Field(None, max_length=1000)  # None: not connected with vMix
+
 class StudioLive(BaseModel):
     computer: str = Field(default="", max_length=200)
     camera: Optional[str] = Field(default=None, max_length=200)  # None: black
@@ -3665,6 +3709,7 @@ class StudioLive(BaseModel):
     on_air: bool = False
     talking: Optional[bool] = None  # None: this Studio does not listen to microphones
     hands_on: bool = False  # somebody cut by hand not long ago
+    can: Optional[StudioCan] = None  # what a show can use there. None: a Studio from before shows
 
 @api_router.post("/studio/link")
 async def link_studio(user: dict = Depends(allow("studio"))):
@@ -3697,13 +3742,24 @@ async def _is_watched(user: dict, computer: str) -> bool:
 async def studio_live(body: StudioLive, user: dict = Depends(get_studio_user)):
     """The answer tells if someone looks, so the Studio only sends pictures when it has a use."""
     await db.studio_live.update_one({"user_id": user["id"], "computer": body.computer}, {"$set": {
-        "camera": body.camera, "next": body.next, "on_air": body.on_air, "talking": body.talking, "hands_on": body.hands_on, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
+        "camera": body.camera, "next": body.next, "on_air": body.on_air, "talking": body.talking, "hands_on": body.hands_on, "shows": body.can is not None, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
+    if body.can:
+        await _remember_studio(user["id"], body.computer, body.can.model_dump())
     return {"watched": await _is_watched(user, body.computer)}
+
+async def _remember_studio(owner: str, computer: str, can: dict):
+    """Kept when the Studio is off, so a show can be drawn at home."""
+    mine = {"user_id": owner, "computer": computer}
+    old = await db.studio_inputs.find_one(mine) or {}
+    if can["vmix"] is None:
+        can["vmix"] = old.get("vmix")
+    if any(old.get(k) != v for k, v in can.items()):
+        await db.studio_inputs.update_one(mine, {"$set": can}, upsert=True)
 
 @api_router.get("/studio/live")
 async def get_studio_live(user: dict = Depends(allow("messages"))):
     return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}},
-                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0}).sort("computer", 1).to_list(20)
+                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0, "shows": 0}).sort("computer", 1).to_list(20)
 
 MAX_LIVE_PICTURE = 200 * 1024
 Computer = Annotated[str, Query(max_length=200)]
@@ -4076,8 +4132,20 @@ def _loose_tv() -> dict:
     return {"user_id": None, "wall_id": None, "screen_id": None, "code": "".join(secrets.choice(TV_CODE_LETTERS) for _ in range(6)),
             "expires_at": datetime.now(timezone.utc) + timedelta(days=1)}
 
+def _with_takeover(wall: dict, screen: dict) -> tuple:
+    """What a show put on this screen, or on all of them, goes before what the screens normally show."""
+    now = _now_ms()
+    on = {k: t for k, t in (wall.get("takeover") or {}).items() if t["until"] is None or t["until"] > now}
+    if screen["id"] in on:
+        screen = {**screen, "use": "own", "items": [on[screen["id"]]["item"]]}
+        return {**wall, "screens": [screen if s["id"] == screen["id"] else s for s in wall["screens"]]}, screen
+    if "all" in on:
+        return {**wall, "items": [on["all"]["item"]], "screens": [{**s, "use": "wall"} for s in wall["screens"]]}, {**screen, "use": "wall"}
+    return wall, screen
+
 async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
     """What a TV has to show, and the values of the song. The content only when it is not `known`."""
+    wall, screen = _with_takeover(wall, screen)
     owner, refs, songs = wall["user_id"], {}, [wall]
     backend = os.environ.get("FRONTEND_URL", "")
 
@@ -4240,6 +4308,555 @@ TV_HTML = r"""<!DOCTYPE html>
 </script></body></html>"""
 
 # ---------------------------------------------------------------------------
+# Shows: a drawn flow that runs cameras, overlays, the player, screens and sound (rules in shows.py)
+# ---------------------------------------------------------------------------
+# One server process at a time runs the shows. The others, and the endpoints, only leave orders.
+class ShowBlock(shows.Block):
+    item: Optional[ScreenItem] = None  # what comes on the screens
+    times: List[ClockTime] = Field([], max_length=200)
+    days: List[Weekday] = Field([], max_length=7)
+
+class ShowInput(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    workspace_id: Optional[str] = Field(None, max_length=64)
+    zone: str = Field("Europe/Brussels", max_length=64)  # of the clock times
+    blocks: List[ShowBlock] = Field([], max_length=shows.MAX_BLOCKS)
+    lines: List[shows.Line] = Field([], max_length=shows.MAX_LINES)
+
+class ShowOnInput(BaseModel):
+    on: bool
+
+class ShowStartInput(BaseModel):
+    rehearsal: bool = False
+    block: str = Field("", max_length=64)  # one start; empty: those that start by hand
+
+class ShowNextInput(BaseModel):
+    path: str = Field("", max_length=64)
+
+def _show_fields(body: ShowInput) -> dict:
+    try:
+        ZoneInfo(body.zone)
+    except (ValueError, OSError, KeyError):
+        raise HTTPException(status_code=400, detail="Unknown time zone")
+    blocks = [b.model_dump() for b in body.blocks]
+    if len({b["id"] for b in blocks}) < len(blocks):
+        raise HTTPException(status_code=400, detail="Two blocks have the same id")
+    for b in blocks:
+        if b["url"] and urlsplit(b["url"]).scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="The address of a file must start with https://")
+        if len(b["texts"]) > 50 or any(len(k) > 100 or len(v) > 1000 for k, v in b["texts"].items()):
+            raise HTTPException(status_code=400, detail="This text is too long")
+    return {"name": body.name, "zone": body.zone, "blocks": blocks,
+            "lines": shows.clean_lines(blocks, [x.model_dump(by_alias=True) for x in body.lines])}
+
+async def _own_show(sid: str, user: dict) -> dict:
+    show = await find_owned("shows", user["id"], sid)
+    if not show:
+        raise HTTPException(status_code=404, detail="Show not found")
+    return show
+
+async def _show_problems(show: dict) -> Dict[str, str]:
+    """What is not filled in, or no longer exists: { block id: text }."""
+    owner, out = show["user_id"], {}
+    lengths = {}
+    for b in show["blocks"]:
+        if b["type"] == "flow" and b["flow_id"]:
+            lengths[b["flow_id"]] = shows.flow_seconds(await find_owned("flows", owner, b["flow_id"]))
+        try:
+            await _check_block(b, owner)
+        except shows.Problem as e:
+            out[b["id"]] = str(e)
+    for bid in shows.endless(show, lengths):
+        out[bid] = "This loop never waits. Put a Wait block in it"
+    into = {x["to"] for x in show["lines"]}
+    for b in show["blocks"]:
+        if b["type"] != "start" and b["id"] not in into:
+            out.setdefault(b["id"], "Nothing leads to this block yet")
+    return out
+
+async def _check_block(b: dict, owner: str) -> dict:
+    """The things that a block uses. Raises shows.Problem when one is missing."""
+    kind, do, got = b["type"], b["do"], {}
+
+    async def need(coll, item_id, choose, gone):
+        if not item_id:
+            raise shows.Problem(choose)
+        doc = await find_owned(coll, owner, item_id)
+        if not doc:
+            raise shows.Problem(gone)
+        return doc
+
+    if do == "data":
+        got["source"] = await need("sources", b["source_id"], "Choose a source", "This source no longer exists")
+        if not b["field"]:
+            raise shows.Problem("Choose a field")
+        if b["match"] != "change" and not b["value"].strip():
+            raise shows.Problem("Fill in the text to look for")
+    if do == "times" and not b["times"]:
+        raise shows.Problem("Add a time")
+    if kind == "wait" and do == "time" and not b["begin"]:
+        raise shows.Problem("Choose a time")
+    if kind in shows.STUDIO_TYPES:
+        whole = do in ("follow", "black")
+        if not b["computer"] or not (whole or b["target"]):
+            raise shows.Problem("Choose a studio computer" if whole else {"camera": "Choose a camera", "sound": "Choose a microphone or other sound",
+                                                                          "broadcast": "Choose what to start or stop"}[kind])
+        if not whole:
+            known = await db.studio_inputs.find_one({"user_id": owner, "computer": b["computer"]}) or {}
+            here = known.get("vmix" if b["vmix"] else "outputs" if kind == "broadcast" else "inputs") or []
+            if not (b["vmix"] and kind == "broadcast") and not any(i["id"] == b["target"] for i in here):
+                raise shows.Problem(f"{b['target_name'] or 'This input'} is no longer there")
+    if kind in shows.SHOWS_SOMETHING:
+        got["scene"] = await need("scenes", b["scene_id"], "Choose a scene to show it in", "This scene no longer exists")
+        if do == "show":
+            if b["kind"] in ("overlay", "now_playing"):
+                coll, name = ("pancartes", "an overlay") if b["kind"] == "overlay" else ("now_playing", "a Now playing design")
+                got["doc"] = await need(coll, b["ref"], f"Choose {name}", f"This {name.split(' ', 1)[1]} no longer exists")
+            elif not b["url"]:
+                raise shows.Problem(f"Choose {'a video' if b['kind'] == 'video' else 'an image'}")
+    if kind == "screens":
+        got["wall"] = await need("screens", b["wall_id"], "Choose the screens", "These screens no longer exist")
+        if b["screen_id"] and not any(s["id"] == b["screen_id"] for s in got["wall"]["screens"]):
+            raise shows.Problem("This screen no longer exists")
+        if do == "show":
+            item = b.get("item")
+            if not item:
+                raise shows.Problem("Choose what to show")
+            coll = {"now_playing": "now_playing", "scene": "scenes", "overlay": "pancartes"}.get(item["kind"])
+            if coll:
+                await need(coll, item["ref"], "Choose what to show", "What this shows no longer exists")
+            if item["kind"] in ("image", "video") and not item["url"]:
+                raise shows.Problem(f"Choose {'a video' if item['kind'] == 'video' else 'an image'}")
+    if kind == "flow":
+        got["flow"] = await need("flows", b["flow_id"], "Choose a flow", "This flow no longer exists")
+        if not await db.scenes.find_one({"user_id": owner, "flows": {"$elemMatch": {"flow_id": b["flow_id"], "enabled": {"$ne": False}}}}, {"_id": 1}):
+            raise shows.Problem("This flow is not in a scene yet, so it cannot come on screen")
+    return got
+
+async def _show_out(show: dict) -> dict:
+    return {**{k: v for k, v in show.items() if k not in ("user_id", "run", "fired", "looked_at")},
+            "running": bool(show.get("run")), "problems": await _show_problems(show)}
+
+@api_router.get("/shows")
+async def list_shows(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
+    q = {"user_id": user["id"], **({"workspace_id": workspace_id} if workspace_id else {})}
+    return [{**{k: s.get(k) for k in ("id", "name", "workspace_id", "on", "updated_at")}, "running": bool(s.get("run")),
+             "rehearsal": bool((s.get("run") or {}).get("rehearsal")), "types": [b["type"] for b in s["blocks"]],
+             "starts": [b for b in s["blocks"] if b["type"] == "start"]}
+            for s in await db.shows.find(q).sort("name", 1).to_list(200)]
+
+@api_router.post("/shows")
+async def create_show(body: ShowInput, user: dict = Depends(allow("edit"))):
+    now = datetime.now(timezone.utc).isoformat()
+    show = {"id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id, **_show_fields(body),
+            "on": False, "run": None, "created_at": now, "updated_at": now}
+    await db.shows.insert_one(dict(show))
+    return await _show_out(show)
+
+@api_router.get("/shows/{sid}")
+async def get_show(sid: str, user: dict = Depends(allow("view"))):
+    return await _show_out(await _own_show(sid, user))
+
+@api_router.put("/shows/{sid}")
+async def update_show(sid: str, body: ShowInput, user: dict = Depends(allow("edit"))):
+    """A show that is running goes on as it was. Who may not use the Studio can draw a show for it, but
+    not leave one behind that starts by itself."""
+    show = await _own_show(sid, user)
+    change = {**_show_fields(body), "updated_at": datetime.now(timezone.utc).isoformat()}
+    if show["on"] and (shows.uses_studio(change) and not may(user, "studio") or await _loops(show, change)):
+        change["on"] = False
+    await db.shows.update_one({"id": sid, "user_id": user["id"]}, {"$set": change})
+    return await _show_out(await _own_show(sid, user))
+
+async def _loops(show: dict, change: dict) -> List[str]:
+    lengths = {b["flow_id"]: shows.flow_seconds(await find_owned("flows", show["user_id"], b["flow_id"]))
+               for b in change["blocks"] if b["type"] == "flow"}
+    return shows.endless({**show, **change}, lengths)
+
+@api_router.post("/shows/{sid}/duplicate")
+async def duplicate_show(sid: str, user: dict = Depends(allow("edit"))):
+    show, now = await _own_show(sid, user), datetime.now(timezone.utc).isoformat()
+    copy = {k: show[k] for k in ("user_id", "workspace_id", "zone", "blocks", "lines")}
+    copy.update(id=str(uuid.uuid4()), name=f"{show['name'][:190]} (copy)", on=False, run=None, created_at=now, updated_at=now)
+    await db.shows.insert_one(dict(copy))
+    return await _show_out(copy)
+
+@api_router.delete("/shows/{sid}")
+async def delete_show(sid: str, user: dict = Depends(allow("edit"))):
+    await _own_show(sid, user)
+    await db.shows.delete_one({"id": sid, "user_id": user["id"]})
+    await _take_off({"id": sid, "user_id": user["id"]})
+    return {"ok": True}
+
+async def _check_start(show: dict, user: dict):
+    if shows.uses_studio(show) and not may(user, "studio"):
+        raise HTTPException(status_code=403, detail="This show uses the Studio, so an operator has to start it")
+    if await _loops(show, show):
+        raise HTTPException(status_code=400, detail="This show has a loop that never waits. Put a Wait block in it")
+
+@api_router.post("/shows/{sid}/on")
+async def turn_show_on(sid: str, body: ShowOnInput, user: dict = Depends(allow("air"))):
+    """On: the clock and the data start it. Off: it only starts by hand."""
+    show = await _own_show(sid, user)
+    if body.on:
+        await _check_start(show, user)
+    await db.shows.update_one({"id": sid, "user_id": user["id"]}, {"$set": {"on": body.on, "looked_at": _now_ms(), "fired": {}}})
+    return {"on": body.on}
+
+async def _order(show: dict, do: str, **more):
+    await db.show_orders.insert_one({"show_id": show["id"], "do": do, "at": time.time_ns(), **more})
+    return {"ok": True}
+
+@api_router.post("/shows/{sid}/start")
+async def start_show(sid: str, body: ShowStartInput, user: dict = Depends(allow("air"))):
+    show = await _own_show(sid, user)
+    starts = [b for b in show["blocks"] if b["type"] == "start"]
+    chosen = [b for b in starts if b["id"] == body.block] if body.block else [b for b in starts if b["do"] == "hand"] or starts[:1]
+    if not any(x["from"] == b["id"] for b in chosen for x in show["lines"]):
+        raise HTTPException(status_code=400, detail="Draw a line from the start to another block first")
+    if not body.rehearsal:
+        await _check_start(show, user)
+    elif await _loops(show, show):
+        raise HTTPException(status_code=400, detail="This show has a loop that never waits. Put a Wait block in it")
+    return await _order(show, "start", blocks=[b["id"] for b in chosen], rehearsal=body.rehearsal)
+
+@api_router.post("/shows/{sid}/stop")
+async def stop_show(sid: str, user: dict = Depends(allow("air"))):
+    """Stops it and takes away what it put on screen. The camera and the sound stay as they are."""
+    return await _order(await _own_show(sid, user), "stop")
+
+@api_router.post("/shows/{sid}/next")
+async def next_in_show(sid: str, body: ShowNextInput, user: dict = Depends(allow("air"))):
+    """Do not wait any longer, for one path or for all."""
+    return await _order(await _own_show(sid, user), "next", path=body.path)
+
+@api_router.get("/shows/{sid}/run")
+async def show_run(sid: str, user: dict = Depends(allow("view"))):
+    show = await _own_show(sid, user)
+    run = show.get("run")
+    return {"now": _now_ms(), "on": show["on"], "last": show.get("last"),
+            "run": run and {k: run[k] for k in ("id", "started_at", "rehearsal", "paths", "log")}}
+
+@api_router.get("/studio/inputs")
+async def list_studio_inputs(user: dict = Depends(allow("view"))):
+    """The cameras, sound and outputs of every studio computer, also when it is off."""
+    online = {s["computer"]: s for s in await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}).to_list(20)}
+    known = await db.studio_inputs.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("computer", 1).to_list(20)
+    return {"studios": [{**k, "online": bool(online.get(k["computer"], {}).get("shows"))} for k in known],
+            "old": [c for c, s in online.items() if not s.get("shows")]}  # these need an update
+
+# ---- What a show puts on a scene ----
+def _on_now() -> dict:
+    return {"$or": [{"until": None}, {"until": {"$gt": _now_ms()}}]}
+
+CUE_HTML = r"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"/><style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}video,img{width:100%;height:100%;display:block}</style></head><body><script>
+var CUE=__CUE__, el=document.createElement(CUE.kind==='video'?'video':'img');
+el.style.objectFit=CUE.fit;
+if(CUE.kind==='video'){
+  el.autoplay=true; el.setAttribute('playsinline',''); el.muted=!CUE.sound;
+}
+el.src=CUE.url; document.body.appendChild(el);
+// A browser may refuse sound that nobody asked for. Then the picture still plays.
+if(CUE.kind==='video') el.play().catch(function(){ el.muted=true; el.play().catch(function(){}); });
+</script></body></html>"""
+
+@api_router.get("/public/scene/{token}/cue/{cue_id}", response_class=HTMLResponse)
+async def public_cue(token: str, cue_id: str):
+    scene = await _get_public_scene(token)
+    cue = await db.show_cues.find_one({"id": cue_id, "scene_id": scene["id"], "user_id": scene.get("user_id")}, {"_id": 0})
+    if not cue:
+        raise HTTPException(status_code=404, detail="This is no longer on screen")
+    owner, kind = scene.get("user_id"), cue["kind"]
+    if kind in ("video", "image"):
+        data = json.dumps({k: cue[k] for k in ("kind", "url", "fit", "sound")}).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        return HTMLResponse(CUE_HTML.replace("__CUE__", data), headers=OVERLAY_HEADERS)
+    doc = await find_owned("pancartes" if kind == "overlay" else "now_playing", owner, cue["ref"])
+    if not doc:
+        raise HTTPException(status_code=404, detail="This design no longer exists")
+    if kind == "now_playing":
+        return HTMLResponse(await _render_overlay_html(await _get_public_now_playing(doc["public_token"]), doc["public_token"], "now-playing"), headers=OVERLAY_HEADERS)
+    for el in doc.get("elements", []):
+        said = cue["texts"].get(str(el.get("id")))
+        if el.get("type") == "text" and said:
+            el["props"] = {**(el.get("props") or {}), "text": said}
+    return HTMLResponse(await _render_overlay_html(_pancarte_as_scene(doc), doc["public_token"], "overlay"), headers=OVERLAY_HEADERS)
+
+# ---- Orders for a Studio ----
+CUE_FRESH = 5  # seconds. A cut that comes later than this would only surprise people
+CUE_LISTEN = 15
+
+@api_router.get("/studio/cues")
+async def studio_cues(computer: Computer = "", user: dict = Depends(get_studio_user)):
+    """The Studio waits here, so an order arrives within a few tenths of a second."""
+    mine = {"user_id": user["id"], "computer": computer, "state": "new"}
+    end = time.monotonic() + CUE_LISTEN
+    while True:
+        cues = []
+        while cue := await db.studio_cues.find_one_and_update({**mine, "at": {"$gt": _seconds_ago(CUE_FRESH)}}, {"$set": {"state": "sent"}}, sort=[("order", 1)]):
+            cues.append({"id": cue["id"], **cue["cue"]})
+        if cues or time.monotonic() > end:
+            return cues
+        await asyncio.sleep(0.15)
+
+class StudioAnswer(BaseModel):
+    busy: bool = False  # somebody just cut by hand
+    error: str = Field("", max_length=500)
+
+@api_router.post("/studio/cues/{cue_id}")
+async def studio_cue_done(cue_id: str, body: StudioAnswer, user: dict = Depends(get_studio_user)):
+    await db.studio_cues.update_one({"id": cue_id, "user_id": user["id"], "state": "sent"}, {"$set": {"state": "done", "answer": body.model_dump()}})
+    return {"ok": True}
+
+# ---- Running them ----
+class ShowIO:
+    """Carries out the blocks of one show. shows.step decides when."""
+    def __init__(self, show: dict, rehearsal: bool):
+        self.show, self.owner, self.rehearsal, self._hold = show, show["user_id"], rehearsal, None
+
+    async def hold(self) -> dict:
+        if self._hold is None:
+            self._hold = await _auto_hold(self.owner, self.show.get("workspace_id"))
+        return self._hold
+
+    async def blocked(self, b: dict) -> str:
+        """Nothing comes on screen by itself while somebody speaks, and nothing touches the picture
+        in the minutes after a cut by hand. The same rules as for flows and automatic cuts."""
+        if self.rehearsal:
+            return ""
+        if b["type"] == "camera":
+            return "cutting" if (await self.hold())["cutting"] else ""
+        shows_something = b["type"] in shows.SHOWS_SOMETHING and b["do"] == "show" or b["type"] == "flow" and b["do"] == "play"
+        if not shows_something or b["over_talk"]:
+            return ""
+        if b["type"] == "flow" and ((await find_owned("flows", self.owner, b["flow_id"])) or {}).get("overTalk"):
+            return ""
+        hold = await self.hold()
+        return next((why for why in ("held", "talking", "cutting") if hold[why]), "")
+
+    async def perform(self, b: dict, path: dict, now: int, forced: bool) -> dict:
+        kind, do, got = b["type"], b["do"], await _check_block(b, self.owner)
+        until = now + round(b["seconds"] * 1000) if b["seconds"] else None
+        stay = {"until": until} if until and not b["go_on"] else {}
+        if kind == "start":
+            return {}
+        if kind == "wait":
+            if do == "seconds":
+                return {"until": until or now}
+            if do == "time":
+                return {"until": shows.next_clock(b["begin"], self.show["zone"], now)}
+            if do == "data":
+                path["before"] = await source_value(self.owner, b)
+            return {"for": do}
+        if kind == "check":
+            if do == "talking":
+                yes = (await self.hold())["talking"]
+            elif do == "time":
+                local = datetime.now(ZoneInfo(self.show["zone"]))
+                yes = shows.between(local.hour * 60 + local.minute, b["begin"], b["end"])
+            else:
+                yes = shows.data_is(b, (await resolve_source_values(got["source"])).get(b["field"]))
+            return {"port": "yes" if yes else "no"}
+        if kind == "flow":
+            seconds = shows.flow_seconds(got["flow"]) if do == "play" else None
+            if not self.rehearsal:
+                await (trigger_flow if do == "play" else stop_flow)(b["flow_id"], {"id": self.owner})
+            return {"until": now + round(seconds * 1000)} if seconds and not b["go_on"] else {}
+        if self.rehearsal:
+            return stay if do == "show" else {}
+        if kind in shows.STUDIO_TYPES:
+            return {"ask": await self.ask_studio(b, forced)}
+        if kind == "screens":
+            return await self.on_screens(b, got["wall"], until, stay)
+        if do == "hide":
+            await db.show_cues.delete_many({"show_id": self.show["id"], "user_id": self.owner, "scene_id": b["scene_id"], **({"ref": b["ref"]} if b["ref"] else {})})
+            return {}
+        size = got.get("doc") or got["scene"]
+        cue = {"id": uuid.uuid4().hex, "user_id": self.owner, "show_id": self.show["id"], "scene_id": b["scene_id"], "at": now, "until": until,
+               "width": size.get("width") or 1920, "height": size.get("height") or 1080, **{k: b[k] for k in ("kind", "ref", "url", "texts", "fit", "sound")}}
+        await db.show_cues.delete_many({"user_id": self.owner, "until": {"$ne": None, "$lt": now - 60_000}})
+        await db.show_cues.insert_one(dict(cue))
+        path["cue"] = cue["id"]
+        return stay
+
+    async def on_screens(self, b: dict, wall: dict, until: Optional[int], stay: dict) -> dict:
+        place = {"id": wall["id"], "user_id": self.owner}
+        key = b["screen_id"] or "all"
+        if b["do"] == "back":
+            await db.screens.update_one(place, {"$unset": {f"takeover.{key}" if b["screen_id"] else "takeover": ""}})
+            return {}
+        new = {"show_id": self.show["id"], "item": b["item"], "until": until}
+        await db.screens.update_one(place, {"$set": {f"takeover.{key}": new} if b["screen_id"] else {"takeover": {"all": new}}})
+        return stay
+
+    async def ask_studio(self, b: dict, forced: bool) -> str:
+        studio = await db.studio_live.find_one({"user_id": self.owner, "computer": b["computer"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}})
+        if not studio:
+            raise shows.Problem(f"Clara Frames Studio is not running on {b['computer']}")
+        if not studio.get("shows"):
+            raise shows.Problem(f"Clara Frames Studio on {b['computer']} needs an update")
+        cue = {"id": uuid.uuid4().hex, "user_id": self.owner, "computer": b["computer"], "state": "new", "at": datetime.now(timezone.utc),
+               "order": time.time_ns(), "cue": {"type": b["type"], "forced": forced, **{k: b[k] for k in ("do", "target", "vmix", "fade", "volume")}}}
+        await db.studio_cues.insert_one(dict(cue))
+        return cue["id"]
+
+    async def answer(self, cue_id: str) -> Optional[dict]:
+        cue = await db.studio_cues.find_one({"id": cue_id, "user_id": self.owner})
+        return cue.get("answer") if cue else {"error": "The Studio did not answer"}
+
+    async def happened(self, b: dict, path: dict) -> bool:
+        if path["wait_for"] == "quiet":
+            return not (await self.hold())["talking"]
+        if path["wait_for"] == "data":
+            value = await source_value(self.owner, b)
+            if value is None:
+                return False
+            if path.get("before") is None:
+                path["before"] = value
+            return shows.data_is(b, value) if b["match"] != "change" else shows.data_fires(b, path["before"], value)
+        return False  # by hand: only Next
+
+    async def leave(self, b: dict, path: dict):
+        """Somebody pressed Next before the time was over, so what this block shows goes away too."""
+        if path.get("cue"):
+            await db.show_cues.delete_one({"id": path["cue"]})
+        if b["type"] == "screens" and not self.rehearsal:
+            await self.on_screens({**b, "do": "back"}, {"id": b["wall_id"]}, None, {})
+
+async def _take_off(show: dict):
+    """Takes away what a show put on the scenes and the screens."""
+    mine = {"user_id": show["user_id"]}
+    await db.show_cues.delete_many({**mine, "show_id": show["id"]})
+    async for wall in db.screens.find({**mine, "takeover": {"$exists": True}}, {"id": 1, "takeover": 1}):
+        gone = {f"takeover.{k}": "" for k, t in wall["takeover"].items() if t["show_id"] == show["id"]}
+        if gone:
+            await db.screens.update_one({**mine, "id": wall["id"]}, {"$unset": gone})
+
+_source_looks: Dict[tuple, dict] = {}  # (owner, source) -> its last values, fetched next to the shows so nothing has to wait
+
+async def source_value(owner: str, b: dict) -> Optional[str]:
+    """The newest value of a field, or None when it is not known yet."""
+    look = _source_looks.setdefault((owner, b["source_id"]), {"at": 0, "values": None, "task": None})
+
+    async def fetch():
+        source = await find_owned("sources", owner, b["source_id"])
+        look["values"] = await resolve_source_values(source) if source else {}
+
+    if time.monotonic() - look["at"] > 2 and (look["task"] is None or look["task"].done()):
+        look["at"] = time.monotonic()
+        look["task"] = asyncio.create_task(fetch())
+        look["task"].add_done_callback(lambda t: t.cancelled() or t.exception() and logger.warning("Source for a show: %s", t.exception()))
+    value = (look["values"] or {}).get(b["field"])
+    return None if look["values"] is None else str("" if value is None else value)
+
+_show_values: Dict[tuple, str] = {}  # (show, start block) -> the value at the last look
+
+async def _starts_now(show: dict, now: int) -> List[str]:
+    """The starts of this show that the clock or the data sets off. Changes show["fired"]."""
+    out = []
+    fired = show["fired"] = show.get("fired") or {}
+    for b in show["blocks"]:
+        if b["type"] != "start":
+            continue
+        if b["do"] in ("times", "every"):
+            at = shows.clock_due(b, show["zone"], max(show.get("looked_at") or now, fired.get(b["id"], 0)), now)
+            if at:
+                fired[b["id"]] = at
+                out.append(b["id"])
+        elif b["do"] == "data" and b["source_id"] and b["field"]:
+            value, key = await source_value(show["user_id"], b), (show["id"], b["id"])
+            if value is None:
+                continue
+            if shows.data_fires(b, _show_values.get(key), value):
+                out.append(b["id"])
+            # An empty value is a gap in the source, not something to compare the next value with.
+            if value.strip() or b["match"] != "change" or key not in _show_values:
+                _show_values[key] = value
+    return out
+
+async def _tick_show(show: dict, orders: List[dict], now: int):
+    before = json.dumps([show.get("run"), show.get("fired")])
+    run, last = show.get("run"), None
+    if show["on"]:
+        begun = await _starts_now(show, now)
+        if begun and not (run and run["rehearsal"]):  # somebody is trying it: nothing real starts now
+            orders = [*orders, {"do": "start", "blocks": begun, "rehearsal": False}]
+    else:
+        for b in show["blocks"]:
+            _show_values.pop((show["id"], b["id"]), None)
+    for order in orders:
+        if order["do"] == "stop":
+            last, run = run, None
+            await _take_off(show)
+        elif order["do"] == "next" and run:
+            shows.go(run, order["path"])
+        elif order["do"] == "start":
+            if run and run["rehearsal"] != order["rehearsal"]:
+                last, run = run, None
+            run = run or shows.new_run(show, now, order["rehearsal"])
+            for block_id in order["blocks"]:
+                if any(b["id"] == block_id for b in run["blocks"]):
+                    shows.begin(run, block_id, now)
+    if run:
+        await shows.step(run, now, ShowIO({**show, "zone": run["zone"]}, run["rehearsal"]))
+        if not run["paths"]:
+            last, run = run, None
+    change = {}
+    if json.dumps([run, show.get("fired")]) != before:
+        change.update(run=run, fired=show.get("fired"))
+    if last:
+        change["last"] = {"ended_at": now, "rehearsal": last["rehearsal"], "log": last["log"]}
+    if show["on"] and now - (show.get("looked_at") or 0) > 10_000:
+        change["looked_at"] = now
+    if change:
+        await db.shows.update_one({"id": show["id"], "user_id": show["user_id"]}, {"$set": change})
+
+async def shows_tick() -> bool:
+    """One look at every show that runs or can start. True when there is something to do."""
+    orders: Dict[str, list] = {}
+    for order in await db.show_orders.find({}).sort("at", 1).to_list(500):
+        await db.show_orders.delete_one({"_id": order["_id"]})
+        if time.time_ns() - order["at"] < 10e9:  # nobody expects an old order to be carried out
+            orders.setdefault(order["show_id"], []).append(order)
+    found = await db.shows.find({"$or": [{"on": True}, {"run": {"$ne": None}}, {"id": {"$in": list(orders)}}]}, {"_id": 0}).to_list(1000)
+    for show in found:
+        try:
+            await _tick_show(show, orders.get(show["id"], []), _now_ms())
+        except Exception:
+            logger.exception("Show %s", show["id"])
+    return any(s.get("run") for s in found) or bool(orders)
+
+LEAD_SECONDS = 6
+
+async def _leads(me: str) -> bool:
+    """Whether this process runs the shows. Another one takes over when it stops."""
+    now = datetime.now(timezone.utc)
+    until = {"$set": {"by": me, "until": now + timedelta(seconds=LEAD_SECONDS)}}
+    if await db.locks.find_one_and_update({"_id": "shows", "$or": [{"by": me}, {"until": {"$lt": now}}]}, until):
+        return True
+    if await db.locks.find_one({"_id": "shows"}):
+        return False
+    try:
+        await db.locks.insert_one({"_id": "shows", **until["$set"]})
+        return True
+    except DuplicateKeyError:
+        return False
+
+async def run_shows():
+    me = uuid.uuid4().hex
+    try:
+        while True:
+            busy = False
+            try:
+                if await _leads(me):
+                    busy = await shows_tick()
+            except Exception:
+                logger.exception("Shows")
+            await asyncio.sleep(0.2 if busy else 0.5)
+    finally:
+        await db.locks.delete_one({"_id": "shows", "by": me})
+
+# ---------------------------------------------------------------------------
 # Startup
 # ---------------------------------------------------------------------------
 async def seed_admin():
@@ -4285,6 +4902,11 @@ async def startup():
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
     await db.studio_pictures.create_index([("user_id", 1), ("computer", 1)], unique=True)
     await db.studio_pictures.create_index("at", expireAfterSeconds=60)
+    await db.studio_inputs.create_index([("user_id", 1), ("computer", 1)], unique=True)
+    await db.studio_cues.create_index([("user_id", 1), ("computer", 1), ("state", 1)])
+    await db.studio_cues.create_index("at", expireAfterSeconds=3600)
+    await db.shows.create_index("user_id")
+    await db.show_cues.create_index("scene_id")
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()

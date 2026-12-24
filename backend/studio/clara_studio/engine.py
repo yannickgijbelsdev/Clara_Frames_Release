@@ -14,6 +14,7 @@ from .devices import Devices, capabilities
 from .frames import Reporter
 from .gst import Gst
 from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
+from .problem import Problem
 from .runner import CLOCK, Runner, peaks
 from .sources import AUDIO_CAPS, Source
 from .vmix import HOST, Vmix
@@ -25,10 +26,6 @@ MIX_LATENCY = 80 * Gst.MSECOND
 KINDS = ("camera", "audio", "ndi", "sdi", "url", "test")
 OUTPUTS = ("rtmp", "srt", "clara", "record", "ndi", "sdi")
 OVERLAY_PATH = re.compile(r"/api/public/(scene|overlay)/[\w-]+/overlay")
-
-
-class Problem(Exception):
-    """Something the user can solve. The text is shown in Clara Frames."""
 
 
 class Slot:
@@ -334,6 +331,33 @@ class Engine:
             self._cut(id, fade)
             self.manual_cut()
 
+    def cue(self, type, do, target="", vmix=False, fade=False, volume=100, forced=False) -> dict:
+        """One block of a show that runs in Clara Frames. Whoever cuts by hand goes before the show."""
+        if type == "camera" and self.hands_on and not forced:
+            return {"busy": True}
+        if vmix:
+            self.vmix.cue(type, do, target, fade, volume)
+        elif type == "camera":
+            with self.lock:
+                if do == "follow":
+                    self.set_auto_cut(on=True)
+                elif do == "black":
+                    self._black = True
+                    self.auto_cut = False
+                    self.preview, self.live = self.live or self.preview, None
+                    self._fade = self.conf["transition_ms"] / 1000 if fade else 0
+                else:
+                    self._cut(target, fade, keep_preview=True)
+                    self.auto_cut = False   # the show decides, until a block says that the camera follows the voice
+                self.on_change()
+        elif type == "sound":
+            self.update_input(target, **({"volume": volume / 100} if do == "volume" else {"muted": do == "off"}))
+        elif type == "broadcast":
+            (self.start_output if do == "on" else self.stop_output)(target)
+        else:
+            raise Problem("Clara Frames Studio is too old for this block")
+        return {}
+
     def _cut(self, id, fade, keep_preview=False):
         with self.lock:
             target = id or self.preview
@@ -540,6 +564,14 @@ class Engine:
             self._close(id)
             self.conf["overlays"].remove(spec)
             self._save()
+
+    def usable(self) -> dict:
+        """What a show can use here. Clara Frames remembers it, so a show can be drawn on any computer."""
+        conf, seen = self.conf, self.vmix.seen
+        return {"inputs": [{"id": s["id"], "name": s["name"], "picture": s["kind"] != "audio", "sound": True} for s in list(conf["inputs"])],
+                "outputs": [{"id": s["id"], "name": s["name"]} for s in list(conf["outputs"])],
+                "vmix": [{"id": i["id"][:200], "name": i["name"][:300], "picture": i["picture"], "sound": i["sound"]}
+                         for i in seen["inputs"][:1000]] if seen else None}
 
     # -- outputs
     @property

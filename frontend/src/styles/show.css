@@ -1,0 +1,20 @@
+/* The canvas on which a show is drawn (React Flow). */
+.show-canvas .react-flow { background: transparent; }
+.show-canvas .react-flow__background pattern circle { fill: #d4d4d8; }
+.show-canvas .react-flow__handle { width: 14px; height: 14px; border: 3px solid #fff; background: #a1a1aa; }
+.show-canvas .react-flow__handle::after { content: ''; position: absolute; inset: -12px; }
+.show-canvas .react-flow__handle.connectingto,
+.show-canvas .react-flow__handle:hover { background: #7380b6; }
+.show-canvas .react-flow__edge-path.show-line { stroke: #a1a1aa; stroke-width: 2.5; }
+.show-canvas .react-flow__edge:hover .show-line { stroke: #7380b6; }
+.show-canvas .react-flow__edge-path.show-line.is-selected { stroke: #7380b6; stroke-width: 4; }
+.show-canvas .react-flow__edge.is-running .show-line { stroke: #10b981; }
+.show-canvas .react-flow__connectionline path { stroke: #7380b6; stroke-width: 2.5; }
+.show-canvas .react-flow__attribution { background: transparent; opacity: 0.6; }
+.theme-dark .show-canvas .react-flow__background pattern circle { fill: #2a3142; }
+.theme-dark .show-canvas .react-flow__handle { border-color: #161b26; background: #6b7489; }
+.theme-dark .show-canvas .react-flow__handle:hover { background: #8c99cf; }
+.theme-dark .show-canvas .react-flow__edge-path.show-line { stroke: #4a546b; }
+.theme-dark .show-canvas .react-flow__edge-path.show-line.is-selected { stroke: #8c99cf; }
+.theme-dark .show-canvas .react-flow__controls-button { background: #1b212e; border-color: #2a3142; color: #e8ecf4; fill: #e8ecf4; }
+.theme-dark .show-canvas .react-flow__attribution a { color: #6b7489; }

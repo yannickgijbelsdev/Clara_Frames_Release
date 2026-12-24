@@ -10,6 +10,7 @@ const KINDS = [
   { id: "now-playing", label: "Now playing", icon: Disc3, api: "/now-playing", route: "/now-playing" },
   { id: "screens", label: "Screens", icon: Tv, api: "/screens", route: "/screens" },
   { id: "flows", label: "Flows", icon: Workflow, api: "/flows", route: "/flows" },
+  { id: "shows", label: "Show flows", icon: Workflow, api: "/shows", route: "/shows" },
   { id: "forms", label: "Forms", icon: FileText, api: "/forms", route: "/forms" },
 ];
 
