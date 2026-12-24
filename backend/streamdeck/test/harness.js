@@ -52,14 +52,15 @@ export async function startDeck(env, globalSettings = {}, device = { size: { col
   });
 
   send({ event: "deviceDidConnect", device: "dev", deviceInfo: { name: "Deck", ...device } });
+  for (const { id, ...deviceInfo } of device.more || []) send({ event: "deviceDidConnect", device: id, deviceInfo });
 
   const kinds = {};
-  const event = (name, context, payload = {}) => send({ event: name, action: `${UUID}.${kinds[context].kind}`, context, device: "dev",
-    payload: { settings: kinds[context].settings, coordinates: kinds[context].at, controller: kinds[context].controller, isInMultiAction: false, ...payload, at: undefined } });
+  const event = (name, context, payload = {}) => send({ event: name, action: `${UUID}.${kinds[context].kind}`, context, device: kinds[context].device,
+    payload: { settings: kinds[context].settings, coordinates: kinds[context].at, controller: kinds[context].controller, isInMultiAction: false, ...payload, at: undefined, device: undefined } });
   Object.assign(deck, {
     add(context, kind, settings, controller = "Keypad", extra = {}) {
       const [column, row] = extra.at || [0, 0];
-      kinds[context] = { kind, settings, controller, at: { column, row } };
+      kinds[context] = { kind, settings, controller, at: { column, row }, device: extra.device || "dev" };
       deck.shown[context] = { images: 0, alerts: 0 };
       event("willAppear", context, extra);
       return deck.shown[context];

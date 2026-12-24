@@ -65,6 +65,21 @@ export function swap(keys, from, to) {
   return next;
 }
 
+/** The keys of one Stream Deck that also have a place on another one. */
+export function copyKeys(from, to) {
+  const all = places(to), there = new Set([...all.keys, ...all.dials]);
+  return Object.fromEntries(Object.entries(from.keys).filter(([place]) => there.has(place)));
+}
+
+/** A name for every Stream Deck by id. The same name twice gets a number. */
+export function deckNames(devices) {
+  const names = devices.map((d) => d.label || d.name || modelName(d)), seen = {};
+  return Object.fromEntries(devices.map((d, i) => {
+    const n = (seen[names[i]] = (seen[names[i]] || 0) + 1);
+    return [d.id, n > 1 ? `${names[i]} (${n})` : names[i]];
+  }));
+}
+
 /** All places of a Stream Deck, row by row, and then its dials. */
 export function places({ columns, rows, dials }) {
   const keys = Array.from({ length: columns * rows }, (_, i) => `${i % columns},${Math.floor(i / columns)}`);

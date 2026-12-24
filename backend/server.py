@@ -3221,6 +3221,9 @@ class DeckKey(BaseModel):
 class DeckKeysInput(BaseModel):
     keys: Dict[DeckPlace, DeckKey] = Field(max_length=100)
 
+class DeckNameInput(BaseModel):
+    label: str = Field(max_length=60)
+
 class DeckDevice(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     name: ShortText = ""
@@ -3306,7 +3309,7 @@ async def get_deck_user(request: Request) -> dict:
     version = version if re.fullmatch(r"[0-9.]{1,20}", version) else None
     if (doc.get("last_used_at") or "") < (now - timedelta(minutes=1)).isoformat() or version != doc.get("version"):
         await db.streamdeck_keys.update_one({"id": doc["id"]}, {"$set": {"last_used_at": now.isoformat(), "version": version}})
-    return await get_current_user(account_out(user))
+    return {**await get_current_user(account_out(user)), "deck_key_id": doc["id"]}
 
 def flow_loops(flow: dict) -> bool:
     """The same as flowAfter(flow) === "loop" in frontend/src/lib/flow.js."""
@@ -3340,7 +3343,8 @@ async def deck_sync(body: DeckSyncInput, user: dict = Depends(get_deck_user)):
     mine = {"user_id": user["id"]}
     layouts, show = {}, []
     for d in body.devices:
-        seen = {**d.model_dump(exclude={"id"}), "seen_at": now.isoformat(), "studio_on": body.studio is not None}
+        seen = {**d.model_dump(exclude={"id"}), "seen_at": now.isoformat(), "studio_on": body.studio is not None,
+                "key_id": user["deck_key_id"]}
         if body.studio:
             seen["studio"] = body.studio.model_dump()
         q = {**mine, "device_id": d.id}
@@ -3391,6 +3395,13 @@ async def save_deck_keys(device_id: str, body: DeckKeysInput, user: dict = Depen
     keys = {place: key.model_dump() for place, key in body.keys.items()}
     await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"keys": keys}})
     return {"keys": keys}
+
+@api_router.put("/streamdeck/devices/{device_id}/name")
+async def name_deck_device(device_id: str, body: DeckNameInput, user: dict = Depends(get_current_user)):
+    """A name of their own, to tell two Stream Decks of the same model apart. Empty: the name in the Stream Deck app."""
+    device = await _own_device(device_id, user)
+    await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"label": body.label.strip()}})
+    return {"label": body.label.strip()}
 
 @api_router.post("/streamdeck/devices/{device_id}/show")
 async def show_deck_keys(device_id: str, user: dict = Depends(get_current_user)):

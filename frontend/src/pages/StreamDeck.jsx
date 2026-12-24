@@ -4,8 +4,9 @@ import api, { apiErr, BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { ListCard, ListRow, Pill, RowButton, Section } from "@/components/shell/Overview";
-import DeckLayout from "@/components/streamdeck/DeckLayout";
+import DeckLayout, { useDecks } from "@/components/streamdeck/DeckLayout";
 import { Input } from "@/components/ui/input";
+import { deckNames } from "@/lib/streamdeck";
 
 const download = `${BACKEND || ""}/api/streamdeck/download`;
 // The Stream Deck app opens these links and hands them to the plugin.
@@ -44,6 +45,7 @@ export default function StreamDeck() {
   const [newest, setNewest] = useState(null);
   const [made, setMade] = useState(null); // {id, key, late}: the key that is being connected
   const [busy, setBusy] = useState(false);
+  const devices = useDecks();
   const timer = useRef(null);
 
   const load = useCallback(() => api.get("/streamdeck/keys").then(({ data }) => { setDecks(data); return data; }), []);
@@ -81,6 +83,8 @@ export default function StreamDeck() {
   };
   const copy = () => navigator.clipboard.writeText(made.key).then(() => toast.success("Copied"), () => toast.error("Select the key and copy it"));
 
+  const deviceNames = deckNames(devices.data?.devices || []);
+  const decksOf = (id) => (devices.data?.devices || []).filter((d) => d.key_id === id).map((d) => deviceNames[d.id]).join(", ");
   const connected = decks.filter((d) => d.last_used_at);
   return (
     <AppLayout title="Stream Deck" subtitle="Control the Studio and your flows with the keys of an Elgato Stream Deck.">
@@ -90,10 +94,10 @@ export default function StreamDeck() {
             Open the file on the computer with your Stream Deck. It needs the Stream Deck app 7.1 or newer, on Windows or a Mac.
           </Step>
           <Step n={2} title="Connect this computer" action={<SecondaryButton onClick={connect} disabled={busy} data-testid="deck-connect">{busy ? "Waiting for Stream Deck..." : "Connect this computer"}</SecondaryButton>}>
-            Do this on the computer with your Stream Deck. Clara Frames then sees which Stream Deck you have.
+            Do this once on every computer with a Stream Deck. Clara Frames then finds all Stream Decks on that computer.
           </Step>
           <Step n={3} title="Choose your keys">
-            Your Stream Deck appears below. Click a key, choose what it does and put the layout on your Stream Deck.
+            Every Stream Deck appears below with its own layout. Click a key, choose what it does and put the layout on your Stream Deck.
           </Step>
         </div>
 
@@ -107,15 +111,15 @@ export default function StreamDeck() {
           </div>
         )}
 
-        <DeckLayout connected={connected.length > 0} />
+        <DeckLayout connected={connected.length > 0} decks={devices} />
 
         {connected.length > 0 && (
-          <Section title="Connected" count={connected.length} hint="A new password disconnects them all.">
+          <Section title="Connected computers" count={connected.length} hint="A new password disconnects them all.">
             <ListCard>
               {connected.map((d) => {
                 const old = newest && d.version && older(d.version, newest);
                 return (
-                  <ListRow key={d.id} title={`Connected on ${when(d.created_at)}`} meta={`Last used ${when(d.last_used_at)}`} testId={`deck-${d.id}`}>
+                  <ListRow key={d.id} title={decksOf(d.id) || "No Stream Deck seen yet"} meta={`Connected on ${when(d.created_at)}, last used ${when(d.last_used_at)}`} testId={`deck-${d.id}`}>
                     {old && <Pill tone="amber">Update available</Pill>}
                     <RowButton onClick={() => disconnect(d.id)}>Disconnect</RowButton>
                   </ListRow>

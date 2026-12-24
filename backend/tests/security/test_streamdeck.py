@@ -175,6 +175,26 @@ def test_keys_that_do_not_fit_are_refused(api, victim, keys):
     assert victim.put(where + "/keys", json={"keys": keys}).status_code in (400, 422)
 
 
+def test_several_stream_decks_on_several_computers(api, victim, attacker):
+    a, b, c = ({**DEVICE, "id": i, "name": "Stream Deck XL"} for i in "abc")
+    one, _ = deck(api, victim)
+    one.post("/api/streamdeck/sync", json={"devices": [a, b], "studio": STUDIO})
+    two, _ = deck(api, victim)
+    two.post("/api/streamdeck/sync", json={"devices": [c]})
+    found = victim.get("/api/streamdeck/devices").json()["devices"]
+    assert [f["device_id"] for f in found] == ["a", "b", "c"]
+    assert found[0]["key_id"] == found[1]["key_id"] != found[2]["key_id"]
+    where = ["/api/streamdeck/devices/" + f["id"] for f in found]
+    victim.put(where[1] + "/keys", json={"keys": {"0,0": CAM}})
+    assert victim.put(where[2] + "/name", json={"label": " Sound desk "}).json() == {"label": "Sound desk"}
+    assert attacker.put(where[2] + "/name", json={"label": "x"}).status_code == 404
+    victim.post(where[1] + "/show")
+    assert two.post("/api/streamdeck/sync", json={"devices": [c]}).json() == {"layouts": {"c": {}}, "show": [], "watched": True}
+    r = one.post("/api/streamdeck/sync", json={"devices": [a, b]}).json()
+    assert (r["layouts"], r["show"]) == ({"a": {}, "b": {"0,0": CAM}}, ["b"])
+    assert victim.get("/api/streamdeck/devices").json()["devices"][2]["label"] == "Sound desk"
+
+
 def test_layouts_of_others_are_out_of_reach(api, victim, attacker):
     d, _ = deck(api, victim)
     d.post("/api/streamdeck/sync", json={"devices": [DEVICE]})

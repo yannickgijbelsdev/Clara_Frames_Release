@@ -248,6 +248,22 @@ test("keys that follow the layout of the Stream Deck page", async () => {
   await again.stop();
 });
 
+test("several Stream Decks on one computer have their own layout", async () => {
+  layouts = { one: { "0,0": { kind: "mix", do: "cut" } }, two: { "0,0": { kind: "mix", do: "black" } } };
+  show = ["two"];
+  const more = [{ id: "one", name: "XL", size: { columns: 8, rows: 4 }, type: 2 }, { id: "two", name: "Mini", size: { columns: 3, rows: 2 }, type: 1 }];
+  const both = await startDeck({ CLARA_STUDIO_URL: `ws://127.0.0.1:${studio.address().port}`, CLARA_FRAMES_URL: `http://127.0.0.1:${web.address().port}` },
+    { key: KEY }, { size: { columns: 5, rows: 3 }, type: 0, more });
+  const one = both.add("1", "key", {}, "Keypad", { device: "one" }), two = both.add("2", "key", {}, "Keypad", { device: "two" });
+  await until(() => one.title === "Cut" && two.title === "To black" && both.profiles.length);
+  assert.deepEqual(both.profiles, [["two", "profiles/mini"]]);
+  await until(() => synced.devices.length === 3 && synced.devices[2].shown.length === 1);
+  both.press("2");
+  await until(() => commands.length === 1);
+  assert.equal(commands[0][0], "fade_to_black");
+  await both.stop();
+});
+
 test("keys tell that the Studio is off, and come back", async () => {
   const a = deck.add("z", "input", { id: "cam1" });
   await until(() => a.title === "Camera 1");
