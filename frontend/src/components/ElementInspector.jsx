@@ -11,6 +11,7 @@ import api from "@/lib/api";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue } from "@/lib/fonts";
+import { MessageBubblesFields } from "@/components/MessageBubbles";
 
 function RoundingControl({ sel, updateStyle }) {
   const r = sel.style?.borderRadius ?? 0;
@@ -108,6 +109,8 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
       )}
 
       {sel.type === "now_playing" && <NowPlayingFields sel={sel} updateProps={updateProps} updateEl={updateEl} />}
+
+      {sel.type === "messages" && <MessageBubblesFields key={sel.id} sel={sel} forms={forms} customFonts={customFonts} updateProps={updateProps} updateStyle={updateStyle} inScene={allowTiming} />}
 
       {sel.type === "timed_text" && (
         <>
@@ -236,7 +239,7 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
         </>
       )}
 
-      {!["image", "overlay", "now_playing"].includes(sel.type) && (
+      {!["image", "overlay", "now_playing", "messages"].includes(sel.type) && (
         <>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1.5"><Label>Font size</Label><Input type="number" value={sel.style.fontSize || 40} onChange={(e) => updateStyle({ fontSize: parseInt(e.target.value) || 40 })} className="text-sm" /></div>

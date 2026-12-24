@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FieldValue, renderValue } from "@/components/MessageValue";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { ChevronDown, ChevronUp, Trash2, Check, Mail, Radio, X, ScrollText, Pencil, Save } from "lucide-react";
+import { ChevronDown, ChevronUp, Trash2, Check, Mail, Radio, X, ScrollText, Pencil, Save, MessageCircle, RotateCcw } from "lucide-react";
 
 export default function Messages() {
   const { current } = useWorkspace();
@@ -20,6 +20,8 @@ export default function Messages() {
   const [live, setLive] = useState(null);
   const [editing, setEditing] = useState(null); // submission id
   const [draft, setDraft] = useState({});
+
+  const changes = useRef(0); // goes up with every change here, so an older list can't undo it
 
   const loadLive = () => {
     if (!current) return;
@@ -34,6 +36,17 @@ export default function Messages() {
     loadLive();
   };
   useEffect(() => { load(); }, [current]);
+  // New messages come in by themselves, so they can be approved during a show.
+  useEffect(() => {
+    if (!current) return undefined;
+    let alive = true;
+    const t = setInterval(() => {
+      const asked = changes.current;
+      api.get(`/submissions?workspace_id=${current}`)
+        .then(({ data }) => { if (alive && asked === changes.current) setSubs(data); }).catch(() => {});
+    }, 5000);
+    return () => { alive = false; clearInterval(t); };
+  }, [current]);
 
   const sendLive = async (song) => {
     try {
@@ -55,6 +68,7 @@ export default function Messages() {
 
   const markRead = async (s) => {
     if (s.read) return;
+    changes.current += 1;
     setSubs((arr) => arr.map((x) => x.id === s.id ? { ...x, read: true } : x));
     try { await api.post(`/submissions/${s.id}/read`); window.dispatchEvent(new Event("submissions-changed")); } catch (e) {}
   };
@@ -63,20 +77,34 @@ export default function Messages() {
     if (!expanded[s.id]) markRead(s);
   };
   const remove = async (s) => {
+    changes.current += 1;
     setSubs((arr) => arr.filter((x) => x.id !== s.id));
     try { await api.delete(`/submissions/${s.id}`); window.dispatchEvent(new Event("submissions-changed")); toast.success("Message deleted"); } catch (e) { toast.error("Delete failed"); }
   };
 
   const toggleTicker = async (s) => {
     const on = !s.ticker;
+    changes.current += 1;
     setSubs((arr) => arr.map((x) => x.id === s.id ? { ...x, ticker: on } : x));
     try { await api.post(`/submissions/${s.id}/ticker`, { on }); toast.success(on ? "Live in ticker" : "Removed from ticker"); }
     catch (e) { toast.error("Failed"); setSubs((arr) => arr.map((x) => x.id === s.id ? { ...x, ticker: !on } : x)); }
   };
 
+  // Approve a message for the bubbles, show it again, or take it off.
+  const setBubble = async (s, on) => {
+    changes.current += 1;
+    try {
+      const { data } = await api.post(`/submissions/${s.id}/bubble`, { on });
+      setSubs((arr) => arr.map((x) => x.id === s.id ? { ...x, bubble_at: data.bubble_at } : x));
+      toast.success(on ? "Approved for the bubbles" : "Taken off the bubbles");
+    } catch (e) { toast.error("Failed"); }
+    changes.current += 1;
+  };
+
   const startEdit = (s) => { setEditing(s.id); setDraft({ ...(s.data || {}) }); setExpanded((e) => ({ ...e, [s.id]: true })); };
   const cancelEdit = () => { setEditing(null); setDraft({}); };
   const saveEdit = async (s) => {
+    changes.current += 1;
     try {
       const { data } = await api.put(`/submissions/${s.id}`, { data: draft });
       setSubs((arr) => arr.map((x) => x.id === s.id ? { ...x, data: data.data } : x));
@@ -195,7 +223,7 @@ export default function Messages() {
                     </>
                     )}
 
-                    <div className="mt-4 flex items-center gap-2">
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
                       {isEditing ? (
                         <>
                           <button data-testid={`message-save-${s.id}`} onClick={() => saveEdit(s)} className="text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-brand-500 text-white hover:bg-brand-600 transition-colors"><Save className="h-3.5 w-3.5" />Save</button>
@@ -216,6 +244,14 @@ export default function Messages() {
                             className={`text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition-colors ${s.ticker ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}>
                             <ScrollText className="h-3.5 w-3.5" />{s.ticker ? "Live in ticker" : "Live"}
                           </button>
+                          <button data-testid={`message-bubble-${s.id}`} onClick={() => setBubble(s, !s.bubble_at)} aria-pressed={!!s.bubble_at}
+                            title={s.bubble_at ? "Take it off the message bubbles" : "Show it in the message bubbles"}
+                            className={`text-xs font-semibold inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition-colors ${s.bubble_at ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}>
+                            <MessageCircle className="h-3.5 w-3.5" />{s.bubble_at ? "Bubble on" : "Bubble"}
+                          </button>
+                          {s.bubble_at && (
+                            <button data-testid={`message-bubble-again-${s.id}`} onClick={() => setBubble(s, true)} className="text-xs font-medium text-zinc-500 hover:text-brand-600 inline-flex items-center gap-1"><RotateCcw className="h-3.5 w-3.5" />Show again</button>
+                          )}
                         </>
                       )}
                       <button data-testid={`message-delete-${s.id}`} onClick={() => remove(s)} className="ml-auto h-8 w-8 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"><Trash2 className="h-4 w-4" /></button>

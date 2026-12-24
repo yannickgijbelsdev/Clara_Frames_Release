@@ -1,4 +1,4 @@
-import { Type, Clock, Image as ImageIcon, CalendarClock, Disc3, Radio, MonitorPlay, ScrollText } from "lucide-react";
+import { Type, Clock, Image as ImageIcon, CalendarClock, Disc3, Radio, MonitorPlay, ScrollText, MessageCircle } from "lucide-react";
 
 export const FONTS = ["'Outfit', sans-serif", "'Plus Jakarta Sans', sans-serif", "'JetBrains Mono', monospace", "Arial", "Georgia", "Impact"];
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -19,6 +19,9 @@ export const templates = {
     props: { name: "overlay", overlayId: "", url: "", kind: "" }, style: { objectFit: "contain" } }),
   now_playing: () => ({ id: uid(), type: "now_playing", x: 0, y: 0, w: 1920, h: 1080, rotation: 0, opacity: 1,
     props: { name: "now_playing", designId: "" }, style: {} }),
+  messages: () => ({ id: uid(), type: "messages", x: 80, y: 560, w: 860, h: 440, rotation: 0, opacity: 1,
+    props: { name: "messages", formId: "", nameField: "", textField: "", seconds: 12, max: 1, repeat: false, side: "left", bubbleColor: "#ffffff", nameColor: "#5f6da6", shadow: true },
+    style: { color: "#0f172a", fontSize: 44, fontWeight: 600, fontFamily: FONTS[0] } }),
   ticker: () => ({ id: uid(), type: "ticker", x: 0, y: 960, w: 1920, h: 120, rotation: 0, opacity: 1,
     props: { name: "ticker", formId: "", freeText: "", icon: "●", speed: 0.35 },
     style: { color: "#ffffff", fontSize: 48, fontWeight: 700, fontFamily: FONTS[0], backgroundColor: "#5f6da6", textAlign: "left", verticalAlign: "middle", padding: 16 } }),
@@ -32,5 +35,6 @@ export const TOOLS = [
   { type: "api_field", label: "API field", icon: Radio },
   { type: "overlay", label: "Overlay (HTML/video)", icon: MonitorPlay },
   { type: "now_playing", label: "Now playing", icon: Disc3 },
+  { type: "messages", label: "Message bubbles", icon: MessageCircle },
   { type: "ticker", label: "Ticker bar", icon: ScrollText },
 ];

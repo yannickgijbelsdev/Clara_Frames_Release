@@ -2124,6 +2124,7 @@ OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
 <script src="/engine/now-playing.js?v=2"></script>
+<script src="/engine/messages.js?v=1"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -2394,6 +2395,8 @@ function buildElementNode(el){
       function pullTicker(){ fetch(PUBBASE + '/ticker/' + p.formId + fq, {cache:'no-store'}).then(function(r){return r.json();}).then(function(d){ renderTicker(d.items||[]); }).catch(function(){}); }
       pullTicker(); setInterval(pullTicker, 3000);
     }
+  } else if(el.type==='messages'){
+    if(window.ClaraMessages) buildMessages(el, inner, inOverlay);
   } else if(el.type==='now_playing'){
     if(el._design && window.ClaraNowPlaying) ref.song = buildNowPlaying(el, inner);
   } else {
@@ -2409,6 +2412,26 @@ function buildElementNode(el){
     ref.timedEl = {d:d, ent:ent, p:p, timing:el.timing, key:tkey, _vis:null, _lastVal:undefined, _showUntil:0};
   }
   return ref;
+}
+
+// Approved messages as speech bubbles. An overlay in a flow is drawn anew each time it comes on, so this
+// stops by itself once it is off the page. There they take turns: the flow already decides when to start.
+var inOverlay = PUBKIND==='overlay';
+function buildMessages(el, host, takeTurns){
+  var view=null, put=false;
+  function look(){
+    if(host.isConnected) put=true; else if(put){ if(view) view.destroy(); return; }
+    fetch(PUBBASE + '/messages/' + encodeURIComponent(el.id), {cache:'no-store'})
+      .then(function(r){ if(!r.ok) throw r; return r.json(); })
+      .then(function(d){
+        if(!host.isConnected) return;
+        if(!view) view=ClaraMessages.mount(host, takeTurns ? Object.assign({}, el, {props:Object.assign({}, el.props, {repeat:true})}) : el);
+        view.update(takeTurns ? {items:d.items, now:d.now, hold:false} : d);
+      })
+      .catch(function(){})
+      .then(function(){ setTimeout(look, 2000); });
+  }
+  look();
 }
 
 // A Now playing design keeps its own size and is scaled to fit the element.
@@ -2469,6 +2492,7 @@ function renderPancarte(pan, w, h){
   st.style.width=pw+'px'; st.style.height=ph+'px'; st.style.transformOrigin='top left'; st.style.transform='scale('+scale+')'; st.style.overflow='hidden';
   applyBackground(st, pan.background);
   var res = {node:box, clocks:[], apis:[], images:[], songs:[]};
+  var outer = inOverlay; inOverlay = true;
   (pan.elements||[]).forEach(function(el){
     if(el.hidden) return;
     var ref = buildElementNode(el);
@@ -2478,6 +2502,7 @@ function renderPancarte(pan, w, h){
     if(ref.song) res.songs.push(ref.song);
     st.appendChild(ref.node);
   });
+  inOverlay = outer;
   box.appendChild(st);
   return res;
 }
@@ -3354,16 +3379,21 @@ async def form_ticker_items(fid: str, fields: Optional[str] = None, user: dict =
     form = await db.forms.find_one({"id": fid, "user_id": user["id"]})
     return {"items": await _ticker_items_for_form(form, _parse_keys(fields))}
 
-async def _public_ticker(scene: dict, form_id: str, requested: Optional[list]) -> dict:
-    """Ticker items for a public link: only of forms that a ticker in this scene shows, and
-    only the fields chosen there. Other answers (phone numbers, e-mail) stay private."""
+async def _elements_in(scene: dict) -> list:
+    """Every element that a public link can show, those of the overlays in its flows included."""
     owner = scene.get("user_id")
     elements = list(scene.get("elements") or [])
     for pl in scene.get("flows") or []:
         flow = await find_owned("flows", owner, pl.get("flow_id"))
         for pid in flow_pancarte_ids(flow):
             elements += (await find_owned("pancartes", owner, pid) or {}).get("elements") or []
-    chosen = [(e.get("props") or {}).get("fields") or [] for e in elements
+    return elements
+
+async def _public_ticker(scene: dict, form_id: str, requested: Optional[list]) -> dict:
+    """Ticker items for a public link: only of forms that a ticker in this scene shows, and
+    only the fields chosen there. Other answers (phone numbers, e-mail) stay private."""
+    owner = scene.get("user_id")
+    chosen = [(e.get("props") or {}).get("fields") or [] for e in await _elements_in(scene)
               if e.get("type") == "ticker" and (e.get("props") or {}).get("formId") == form_id]
     form = await find_owned("forms", owner, form_id) if chosen else None
     if not form:
@@ -3382,6 +3412,85 @@ async def public_ticker_items(token: str, form_id: str, fields: Optional[str] = 
 @api_router.get("/public/overlay/{token}/ticker/{form_id}")
 async def public_overlay_ticker_items(token: str, form_id: str, fields: Optional[str] = None):
     return await _public_ticker(await _get_public_overlay_scene(token), form_id, _parse_keys(fields))
+
+# ---- Message bubbles: approved messages as speech bubbles on screen ----
+BUBBLES_KEPT = 20      # only the last approved ones take part
+BUBBLE_TEXT_MAX = 600
+_PRIVATE_FIELD = re.compile(r"\b(tel|telefoon\w*|telephone\w*|phone\w*|gsm\w*|mobiel\w*|mobile\w*|e ?mail\w*|mail\w*|adres\w*|address\w*"
+                            r"|straat\w*|street\w*|postcode\w*|geboorte\w*|birth\w*|rijksregister\w*|iban|rekening\w*)\b", re.I)
+_EMAIL_IN_TEXT = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
+_PHONE_IN_TEXT = re.compile(r"(?<![\d/.-])(?:(?:\+|0)[\d\s./()-]{7,}\d|3[1-3]\d{8,9}(?!\d))")
+
+def _bubble_fields(form: Optional[dict]) -> list:
+    """The fields that may come on screen: nothing to contact a visitor with, whatever an element asks for."""
+    def private(f):
+        words = re.sub(r"[^\w]+|_", " ", f"{f.get('key')} {f.get('label')}")
+        return f.get("type") in ("tel", "email", "checkbox") or _PRIVATE_FIELD.search(words)
+    return [f for f in (form or {}).get("fields") or [] if f.get("key") and not private(f)]
+
+def _for_screen(text: str) -> str:
+    """People also type their number or address in the message itself."""
+    text = _EMAIL_IN_TEXT.sub("\u2022\u2022\u2022", text)
+    text = _PHONE_IN_TEXT.sub(lambda m: "\u2022\u2022\u2022" if sum(c.isdigit() for c in m[0]) >= 9 else m[0], text)
+    return text if len(text) <= BUBBLE_TEXT_MAX else text[:BUBBLE_TEXT_MAX].rstrip() + "\u2026"
+
+async def _bubble_items(form: Optional[dict], name_key: Any, text_key: Any) -> list:
+    """The approved messages, oldest approval first: [{id, at, name, text}]."""
+    allowed = {f["key"] for f in _bubble_fields(form)}
+    if not isinstance(text_key, str) or text_key not in allowed:
+        return []
+    subs = await db.submissions.find({"form_id": form["id"], "user_id": form["user_id"], "bubble_at": {"$gt": 0}}) \
+        .sort("bubble_at", -1).to_list(BUBBLES_KEPT)
+    out = []
+    for s in reversed(subs):
+        def value(key):
+            return _for_screen(_submission_ticker_text(form, s.get("data") or {}, [key]))
+        text = value(text_key)
+        if text:
+            out.append({"id": s["id"], "at": s["bubble_at"], "text": text,
+                        "name": value(name_key) if isinstance(name_key, str) and name_key in allowed else ""})
+    return out
+
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+@api_router.post("/submissions/{sid}/bubble")
+async def approve_submission_bubble(sid: str, body: Dict[str, Any], user: dict = Depends(allow("air"))):
+    """Approve a message for the bubbles. Doing it again shows it again."""
+    at = _now_ms() if body.get("on", True) else None
+    res = await db.submissions.update_one({"id": sid, "user_id": user["id"]}, {"$set": {"bubble_at": at}})
+    if not res.matched_count:
+        raise HTTPException(status_code=404, detail="Message not found")
+    return {"ok": True, "bubble_at": at}
+
+@api_router.get("/forms/{fid}/bubbles")
+async def form_bubbles(fid: str, name: str = "", text: str = "", user: dict = Depends(allow("view"))):
+    form = await find_owned("forms", user["id"], fid)
+    if not form:
+        raise HTTPException(status_code=404, detail="Form not found")
+    return {"items": await _bubble_items(form, name, text),
+            "fields": [{k: f.get(k) for k in ("key", "label", "type")} for f in _bubble_fields(form)]}
+
+async def _public_bubbles(scene: dict, element_id: str) -> JSONResponse:
+    """The bubbles of one element. The element says which form and fields, never the visitor of the link."""
+    owner = scene.get("user_id")
+    el = next((e for e in await _elements_in(scene) if e.get("type") == "messages" and e.get("id") == element_id), None)
+    if not el:
+        raise HTTPException(status_code=404, detail="Element not found")
+    p = el.get("props") or {}
+    form = await find_owned("forms", owner, p.get("formId"))
+    hold = await _auto_hold(owner, scene.get("workspace_id"))
+    return JSONResponse({"items": await _bubble_items(form, p.get("nameField"), p.get("textField")) if form else [],
+                         "now": _now_ms(), "hold": hold["held"] or hold["talking"] or hold["cutting"]},
+                        headers={"Cache-Control": "no-store"})
+
+@api_router.get("/public/scene/{token}/messages/{element_id}")
+async def public_scene_bubbles(token: str, element_id: str):
+    return await _public_bubbles(await _get_public_scene(token), element_id)
+
+@api_router.get("/public/overlay/{token}/messages/{element_id}")
+async def public_overlay_bubbles(token: str, element_id: str):
+    return await _public_bubbles(await _get_public_overlay_scene(token), element_id)
 
 # ---- Public form endpoints (consumed by external websites, permissive CORS) ----
 HONEYPOT_FIELD = "_gotcha"
