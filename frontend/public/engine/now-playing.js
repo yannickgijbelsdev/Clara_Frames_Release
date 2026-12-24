@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '1';
+  var VERSION = '2';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -139,16 +139,17 @@
   /**
    * Puts a design in `host`, which the caller gives the size of the design (and may scale with CSS).
    * update({title, artist, artwork}) shows a song, setDesign(design) restyles it, destroy() cleans up.
+   * `view` {x, y, w, h}, in pixels of the design: draw only that part, for a design that runs over several screens.
    */
-  function mount(host, design) {
-    var W, H, s, flakes, paths = null, pathShape = '';
+  function mount(host, design, view) {
+    var W, H, V, s, flakes, paths = null, pathShape = '';
     var song = null, cover = null, old = null, changedAt = -1e9, blurs = {}, asked = 0, first = true;
     var raf = 0, frame = 0, seen = true, dead = false, fitTimer = 0, placed = false, fitted = 0;
 
     var box = document.createElement('div');
     box.style.cssText = 'position:absolute;inset:0;overflow:hidden;transition:opacity .6s;opacity:0';
     var canvas = document.createElement('canvas');
-    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+    canvas.style.cssText = 'position:absolute';
     var text = document.createElement('div');
     text.style.cssText = 'position:absolute;display:flex;flex-direction:column;transform:translateY(-50%)';
     var nodes = {};
@@ -159,13 +160,18 @@
     });
     loadFonts();
     box.appendChild(canvas); box.appendChild(text); host.appendChild(box);
-    var ctx = canvas.getContext('2d');
+    var ctx = canvas.getContext('2d'), k = 1;
+    // Everything below counts from the corner of the design, also when the canvas is only a part of it.
+    function origin(a, b, c, d, e, f) { ctx.setTransform(a, b, c, d, e - V.x * k, f - V.y * k); }
 
     function accent() { return (s.accentCover && cover && cover.color) || s.accent; }
 
-    function setDesign(d) {
+    function setDesign(d, part) {
       design = d || {};
       W = clamp(parseInt(design.width, 10) || 1920, 16, 7680); H = clamp(parseInt(design.height, 10) || 1080, 16, 7680);
+      V = part || { x: 0, y: 0, w: W, h: H };
+      canvas.style.left = V.x + 'px'; canvas.style.top = V.y + 'px'; canvas.style.width = V.w + 'px'; canvas.style.height = V.h + 'px';
+      frame = 0;
       s = settings(design.style);
       flakes = makeFlakes(Math.round(s.snow));
       blurs = {};
@@ -281,7 +287,7 @@
     function onRing(i, t, R, k) {
       var size = R * ringRatio(i, s.ringSpread) * (1 + s.pulse / 100 * pulseAt(t, i, s));
       var f = size / RINGS[i][0] * k;
-      ctx.setTransform(f, 0, 0, f, W * s.coverX / 100 * k, H * s.coverY / 100 * k);
+      origin(f, 0, 0, f, W * s.coverX / 100 * k, H * s.coverY / 100 * k);
       return f / k;
     }
 
@@ -358,28 +364,29 @@
       if (frame % 30 === 0) {
         // As many pixels as are really on screen: small in a list, sharp in 4K.
         var shown = canvas.getBoundingClientRect().width * (root.devicePixelRatio || 1);
-        var pw = Math.round(W * clamp((shown || W) / W, 0.1, 2));
-        if (Math.abs(pw - canvas.width) > 2 || Math.abs(canvas.height - pw * H / W) > 2) { canvas.width = pw; canvas.height = Math.round(pw * H / W); }
+        var pw = Math.max(1, Math.round(V.w * clamp((shown || V.w) / V.w, 0.1, 2))), ph = Math.max(1, Math.round(pw * V.h / V.w));
+        if (Math.abs(pw - canvas.width) > 2 || Math.abs(canvas.height - ph) > 2) { canvas.width = pw; canvas.height = ph; }
       }
       frame += 1;
       if (!paths || pathShape !== s.shape) { pathShape = s.shape; paths = RINGS.map(function (_, i) { return shapePath(i); }); }
-      var k = canvas.width / W, t = now(), R = H * s.coverSize / 200, i;
+      k = canvas.width / V.w;
+      var FW = W * k, FH = H * k, t = now(), R = H * s.coverSize / 200, i;
       var p = clamp((t - changedAt) / s.transitionSec, 0, 1); if (s.transition === 'none') p = 1;
       if (p >= 1) old = null;
       var changing = p < 1, e = ease(p);
 
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      origin(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+      ctx.clearRect(V.x * k, V.y * k, canvas.width, canvas.height);
       if (s.background !== 'none') {
         ctx.globalAlpha = s.bgOpacity;
-        ctx.fillStyle = s.bgColor; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = s.bgColor; ctx.fillRect(0, 0, FW, FH);
         if (s.background === 'cover') {
           var drift = 1 + 0.06 * pulseAt(t, 0, { delay: 0, speed: s.speed * 3 });
           [[changing ? old : null, 1], [cover, changing ? e : 1]].forEach(function (b) {
             if (!b[0]) return;
-            var bw = canvas.width * drift, bh = canvas.height * drift;
+            var bw = FW * drift, bh = FH * drift;
             ctx.globalAlpha = s.bgOpacity * 0.72 * b[1];
-            ctx.drawImage(backdrop(b[0]), (canvas.width - bw) / 2, (canvas.height - bh) / 2, bw, bh);
+            ctx.drawImage(backdrop(b[0]), (FW - bw) / 2, (FH - bh) / 2, bw, bh);
           });
         }
         ctx.globalAlpha = 1;
@@ -388,7 +395,7 @@
       if (s.showCover) {
         var cx = W * s.coverX / 100, cy = H * s.coverY / 100, breath = pulseAt(t, 0, s);
         if (s.glow > 0) {
-          ctx.setTransform(k, 0, 0, k, cx * k, cy * k);
+          origin(k, 0, 0, k, cx * k, cy * k);
           var g = ctx.createRadialGradient(0, 0, R * 0.6, 0, 0, R * 2);
           g.addColorStop(0, accent()); g.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.globalAlpha = s.glow * (0.55 + 0.45 * breath); ctx.fillStyle = g;
@@ -410,11 +417,11 @@
           // The new cover spreads from the middle, along with a ring.
           var far = R * ringRatio(s.fill === 'inside' ? 0 : s.ringCount - 1, s.ringSpread) * 1.15 * (1 + s.pulse / 100);
           drawArt(old, t, R, k, 1, 1, 1);
-          ctx.save(); ctx.setTransform(k, 0, 0, k, cx * k, cy * k);
+          ctx.save(); origin(k, 0, 0, k, cx * k, cy * k);
           ctx.beginPath(); ctx.arc(0, 0, Math.max(0.01, far * e), 0, Math.PI * 2); ctx.clip();
           drawArt(cover, t, R, k, 1, 1, 1); ctx.restore();
           var wave = far * e / RINGS[0][0] * k;
-          ctx.save(); ctx.setTransform(wave, 0, 0, wave, cx * k, cy * k);
+          ctx.save(); origin(wave, 0, 0, wave, cx * k, cy * k);
           ctx.globalAlpha = (1 - e) * 0.9; ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, R * 0.02) * k / Math.max(wave, 0.001);
           ctx.stroke(paths[0]); ctx.restore();
         } else { drawArt(old, t, R, k, 1, 1, 1); drawArt(cover, t, R, k, e, 1, 1); }
@@ -426,7 +433,7 @@
       }
 
       if (flakes.length) {
-        ctx.setTransform(k, 0, 0, k, 0, 0); ctx.fillStyle = '#fff';
+        origin(k, 0, 0, k, 0, 0); ctx.fillStyle = '#fff';
         flakes.forEach(function (f) {
           var q = ((t + f.offset) / f.fall) % 1;
           ctx.globalAlpha = f.opacity; ctx.beginPath();
@@ -466,7 +473,7 @@
       if (box.parentNode) box.parentNode.removeChild(box);
     }
 
-    setDesign(design);
+    setDesign(design, view);
     raf = root.requestAnimationFrame(loop);
     return { update: update, setDesign: setDesign, destroy: destroy };
   }
@@ -478,5 +485,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, songOf: songOf, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -38,6 +38,7 @@ from botocore.config import Config
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body, Query
+from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
@@ -380,6 +381,63 @@ class NowPlayingInput(BaseModel):
     fields: Dict[Literal["title", "artist", "artwork"], str] = {}  # only for a source with other field names
     style: Dict[str, Any] = {}
     workspace_id: Optional[str] = None
+
+_COLOR = r"^#[0-9a-fA-F]{6}$"
+_ITEM_ID = r"^[\w-]{1,64}$"
+
+class ScreenItem(BaseModel):
+    """Something that can be on a TV. frontend/public/engine/screens.js draws it."""
+    id: str = Field(pattern=_ITEM_ID)
+    kind: Literal["cover", "title", "artist", "song", "text", "clock", "now_playing", "scene", "overlay", "image", "video", "black"]
+    ref: str = Field("", max_length=64)  # the now playing design, scene or overlay
+    url: str = Field("", max_length=2000)
+    text: str = Field("", max_length=2000)
+    look: Literal["full", "rings", "circle", "square", "vinyl"] = "full"
+    fit: Literal["cover", "contain"] = "contain"
+    size: float = Field(70, ge=5, le=200)
+    color: str = Field("#ffffff", pattern=_COLOR)
+    background: str = Field("#0b1020", pattern=_COLOR)
+    backdrop: Literal["color", "cover"] = "color"
+    font: str = Field("", max_length=200)
+    align: Literal["left", "center", "right"] = "center"
+    upper: bool = False
+    run: bool = False  # the text runs from right to left, over all screens when it is on the whole wall
+    speed: float = Field(25, ge=1, le=100)
+    timezone: str = Field("Europe/Brussels", max_length=64)
+    seconds_shown: bool = False
+    seconds: int = Field(15, ge=3, le=86400)  # how long it stays when there are more items
+
+class Screen(BaseModel):
+    id: str = Field(pattern=_ITEM_ID)
+    name: str = Field("", max_length=100)
+    inch: float = Field(55, ge=3, le=1000)
+    ratio: Literal["16:9", "21:9", "32:9", "16:10", "4:3", "1:1"] = "16:9"
+    portrait: bool = False
+    turn: Literal[90, 270] = 90  # which way a portrait TV hangs
+    x: float = Field(0, ge=-100000, le=100000)  # place on the wall in centimetres
+    y: float = Field(0, ge=-100000, le=100000)
+    use: Literal["wall", "own"] = "wall"
+    items: List[ScreenItem] = Field([], max_length=30)
+
+class ScreensInput(BaseModel):
+    """TVs that belong together. `items` is the picture that runs over all screens with use == "wall"."""
+    name: str = Field(max_length=200)
+    screens: List[Screen] = Field([], max_length=50)
+    items: List[ScreenItem] = Field([], max_length=30)
+    source_id: str = Field("", max_length=64)
+    fields: Dict[Literal["title", "artist", "artwork"], str] = {}
+    workspace_id: Optional[str] = None
+
+class ScreensOffInput(BaseModel):
+    off: bool
+
+class TvPairInput(BaseModel):
+    code: str = Field(max_length=20)
+    screen_id: str = Field(max_length=64)
+
+class TvHello(BaseModel):
+    key: str = Field("", max_length=100)
+    v: str = Field("", max_length=64)  # the version of the content it already shows
 
 _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 ClockTime = Annotated[str, Field(pattern=_CLOCK)]
@@ -763,6 +821,7 @@ async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
     await db.scenes.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.sources.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.now_playing.delete_many({"user_id": user["id"], "workspace_id": ws_id})
+    await db.screens.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     return {"ok": True}
 
 @api_router.post("/auth/logout")
@@ -2064,7 +2123,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=1"></script>
+<script src="/engine/now-playing.js?v=2"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -3817,6 +3876,261 @@ async def root():
     return {"message": "Clara Frames API"}
 
 # ---------------------------------------------------------------------------
+# Screens: TVs with content of their own, or one picture that runs over all of them
+# ---------------------------------------------------------------------------
+# A TV opens /tv, gets a key of its own and shows a code. Who types that code on the Screens page
+# connects the TV to a screen. A display on a computer can also open the address of its screen.
+SCREENS_VERSION = "1"  # the same as VERSION in frontend/public/engine/screens.js
+TV_SILENT = 20  # seconds without a question before a TV counts as off
+TV_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
+IDENTIFY_SECONDS = 10
+
+async def _own_wall(wall_id: str, user: dict) -> dict:
+    doc = await find_owned("screens", user["id"], wall_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Screens not found")
+    return doc
+
+@api_router.get("/screens")
+async def list_screens(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
+    q = {"user_id": user["id"]}
+    if workspace_id:
+        q["workspace_id"] = workspace_id
+    return await db.screens.find(q, {"_id": 0}).to_list(200)
+
+@api_router.post("/screens")
+async def create_screens(body: ScreensInput, user: dict = Depends(allow("air"))):
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], **body.model_dump(), "off": False,
+           "public_token": uuid.uuid4().hex, "created_at": now, "updated_at": now}
+    await db.screens.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/screens/{wall_id}")
+async def get_screens(wall_id: str, user: dict = Depends(allow("view"))):
+    return await _own_wall(wall_id, user)
+
+@api_router.put("/screens/{wall_id}")
+async def update_screens(wall_id: str, body: ScreensInput, user: dict = Depends(allow("air"))):
+    await _own_wall(wall_id, user)
+    await db.screens.update_one({"id": wall_id, "user_id": user["id"]}, {"$set": {
+        **body.model_dump(exclude={"workspace_id"}), "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return await _own_wall(wall_id, user)
+
+@api_router.delete("/screens/{wall_id}")
+async def delete_screens(wall_id: str, user: dict = Depends(allow("air"))):
+    """Its TVs notice at their next question, and show a code again."""
+    await db.screens.delete_one({"id": wall_id, "user_id": user["id"]})
+    return {"ok": True}
+
+@api_router.post("/screens/{wall_id}/off")
+async def black_screens(wall_id: str, body: ScreensOffInput, user: dict = Depends(allow("air"))):
+    await _own_wall(wall_id, user)
+    await db.screens.update_one({"id": wall_id, "user_id": user["id"]}, {"$set": {"off": body.off}})
+    return {"off": body.off}
+
+@api_router.post("/screens/{wall_id}/identify")
+async def identify_screens(wall_id: str, user: dict = Depends(allow("air"))):
+    """Every TV shows its number for a moment."""
+    await _own_wall(wall_id, user)
+    until = datetime.now(timezone.utc) + timedelta(seconds=IDENTIFY_SECONDS)
+    await db.screens.update_one({"id": wall_id, "user_id": user["id"]}, {"$set": {"identify_until": until.isoformat()}})
+    return {"seconds": IDENTIFY_SECONDS}
+
+@api_router.get("/screens/{wall_id}/tvs")
+async def list_tvs(wall_id: str, user: dict = Depends(allow("view"))):
+    await _own_wall(wall_id, user)
+    seen = _seconds_ago(TV_SILENT).isoformat()
+    return [{"id": tv["id"], "screen_id": tv["screen_id"], "online": tv.get("seen_at", "") > seen}
+            for tv in await db.tvs.find({"wall_id": wall_id, "user_id": user["id"]}).to_list(200)]
+
+@api_router.post("/screens/{wall_id}/tvs")
+async def pair_tv(wall_id: str, body: TvPairInput, user: dict = Depends(allow("air"))):
+    wall = await _own_wall(wall_id, user)
+    if not any(s["id"] == body.screen_id for s in wall["screens"]):
+        raise HTTPException(status_code=404, detail="This screen does not exist any more")
+    await rate_limit(f"tv-pair:{user['self_id']}", 20, 600)
+    code = re.sub(r"[^A-Z0-9]", "", body.code.upper())
+    tv = code and await db.tvs.find_one_and_update({"code": code, "wall_id": None}, {
+        "$set": {"user_id": user["id"], "wall_id": wall_id, "screen_id": body.screen_id, "code": None, "expires_at": None}})
+    if not tv:
+        raise HTTPException(status_code=404, detail="No TV shows this code. Check the code on the TV.")
+    return {"id": tv["id"], "screen_id": body.screen_id, "online": True}
+
+@api_router.delete("/screens/{wall_id}/tvs/{tv_id}")
+async def unpair_tv(wall_id: str, tv_id: str, user: dict = Depends(allow("air"))):
+    await db.tvs.update_one({"id": tv_id, "wall_id": wall_id, "user_id": user["id"]}, {"$set": _loose_tv()})
+    return {"ok": True}
+
+def _loose_tv() -> dict:
+    return {"user_id": None, "wall_id": None, "screen_id": None, "code": "".join(secrets.choice(TV_CODE_LETTERS) for _ in range(6)),
+            "expires_at": datetime.now(timezone.utc) + timedelta(days=1)}
+
+async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
+    """What a TV has to show, and the values of the song. The content only when it is not `known`."""
+    owner, refs, songs = wall["user_id"], {}, [wall]
+    backend = os.environ.get("FRONTEND_URL", "")
+
+    async def resolved(item: dict) -> dict:
+        kind = item["kind"]
+        coll = {"now_playing": "now_playing", "scene": "scenes", "overlay": "pancartes"}.get(kind)
+        if not coll:
+            return item
+        if (coll, item["ref"]) not in refs:
+            refs[coll, item["ref"]] = await find_owned(coll, owner, item["ref"])
+        doc = refs[coll, item["ref"]]
+        if not doc:
+            return item
+        if kind == "now_playing":
+            songs.append(doc)
+            return {**item, "_design": {k: doc.get(k) for k in ("width", "height", "source_id", "fields", "style")}}
+        return {**item, "_frame": {"url": f"{backend}/api/public/{kind}/{doc['public_token']}/overlay",
+                                   "width": doc.get("width") or 1920, "height": doc.get("height") or 1080}}
+
+    used = screen["use"]
+    fonts = await db.fonts.find({"user_id": owner, "workspace_id": wall.get("workspace_id")}, {"_id": 0}).to_list(200)
+    content = {
+        # The other screens only for where they hang: what they show is their own business.
+        "screens": [{**s, "items": [await resolved(i) for i in s["items"]] if s["id"] == screen["id"] and used == "own" else []} for s in wall["screens"]],
+        "items": [await resolved(i) for i in wall["items"]] if used == "wall" else [],
+        "source_id": wall["source_id"], "fields": wall["fields"], "off": bool(wall.get("off")),
+        "identify": wall.get("identify_until", "") > datetime.now(timezone.utc).isoformat(),
+    }
+    config = {"wall": content, "screen_id": screen["id"], "fonts": _font_faces_css(fonts, backend)}
+    v = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:20]
+
+    values, sources = {}, {}
+    for design in songs:
+        for part in ("title", "artist", "artwork"):
+            sid, field = now_playing_key(design, part)
+            if sid not in sources:
+                source = await find_owned("sources", owner, sid)
+                sources[sid] = await resolve_source_values(source) if source else {}
+            values[f"{sid}:{field}"] = sources[sid].get(field) or ""
+    return {"v": v, "values": values, **({} if v == known else {"config": config})}
+
+def _tv_answer(state: dict) -> JSONResponse:
+    return JSONResponse({"now": time.time_ns() // 1_000_000, "page": SCREENS_VERSION, **state}, headers={"Cache-Control": "no-store"})
+
+@api_router.post("/public/tv/state")
+async def tv_state(body: TvHello, request: Request):
+    """A TV asks this every two seconds. Without a known key it gets a new one."""
+    tv = await db.tvs.find_one({"hash": sha256_hex(body.key)}) if body.key else None
+    now = datetime.now(timezone.utc)
+    if not tv:
+        await rate_limit(f"tv-new:{client_ip(request)}", 60, 3600)
+        key = secrets.token_urlsafe(32)
+        tv = {"id": str(uuid.uuid4()), "hash": sha256_hex(key), "seen_at": now.isoformat(), **_loose_tv()}
+        await db.tvs.insert_one(tv)
+        return _tv_answer({"key": key, "code": tv["code"]})
+    wall = await find_owned("screens", tv.get("user_id"), tv.get("wall_id"))
+    screen = next((s for s in (wall or {}).get("screens", []) if s["id"] == tv.get("screen_id")), None)
+    change = {}
+    if tv.get("wall_id") and not screen:  # the screen it belonged to was deleted
+        change = _loose_tv()
+    elif tv.get("seen_at", "") < _seconds_ago(TV_SILENT / 4).isoformat():
+        change = {"seen_at": now.isoformat(), **({} if screen else {"expires_at": now + timedelta(days=1)})}
+    if change:
+        # Not when somebody connected it in the meantime.
+        await db.tvs.update_one({"id": tv["id"], "wall_id": tv.get("wall_id")}, {"$set": change})
+    if not screen:
+        return _tv_answer({"code": change.get("code") or tv["code"]})
+    return _tv_answer(await _screen_state(wall, screen, body.v))
+
+@api_router.post("/public/screens/{token}/{screen_id}/state")
+async def fixed_screen_state(token: str, screen_id: str, body: TvHello):
+    wall = await db.screens.find_one({"public_token": token}, {"_id": 0})
+    screen = next((s for s in (wall or {}).get("screens", []) if s["id"] == screen_id), None)
+    if not screen:
+        raise HTTPException(status_code=404, detail="Screen not found")
+    return _tv_answer(await _screen_state(wall, screen, body.v))
+
+def _tv_page(state_url: str) -> HTMLResponse:
+    address = urlsplit(os.environ.get("FRONTEND_URL", "")).netloc
+    return HTMLResponse(TV_HTML.replace("__VERSION__", SCREENS_VERSION).replace("__ADDRESS__", address)
+                        .replace("__STATE__", state_url), headers=OVERLAY_HEADERS)
+
+@api_router.get("/public/tv", response_class=HTMLResponse)
+async def tv_page():
+    return _tv_page("/api/public/tv/state")
+
+@api_router.get("/public/screens/{token}/{screen_id}", response_class=HTMLResponse)
+async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], screen_id: Annotated[str, PathParam(pattern=_ITEM_ID)]):
+    return _tv_page(f"/api/public/screens/{token}/{screen_id}/state")
+
+# Runs in the browser of a TV, also an old one: no modern syntax.
+TV_HTML = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<script src="/engine/now-playing.js?v=2"></script>
+<script src="/engine/screens.js?v=__VERSION__"></script>
+<style id="fonts"></style>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:Outfit,Arial,sans-serif;}
+  #screen{position:absolute;overflow:hidden;transform-origin:center;}
+  #hello{position:absolute;left:0;top:0;width:100%;height:100%;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;background:#0b1020;}
+  #hello p{margin:0;font-size:3.2vmin;color:#aab4d6;}
+  #code{margin:4vmin 0;font-size:20vmin;font-weight:700;letter-spacing:.08em;line-height:1;}
+</style></head><body>
+<div id="screen"></div>
+<div id="hello"><p>Type this code in Clara Frames, under Screens</p><div id="code"></div><p>__ADDRESS__</p></div>
+<script>
+(function(){
+  var STATE='__STATE__', VERSION='__VERSION__', host=document.getElementById('screen'), hello=document.getElementById('hello');
+  var key='', v='', config=null, values={}, view=null, clock=Date.now, offset=0, best=1e9, lock=null;
+  try{ key=localStorage.getItem('clara-tv')||''; }catch(e){}
+  // All screens on the time of the server, so they move together. TVs are often seconds off.
+  Date.now=function(){ return Math.round(clock.call(Date)+offset); };
+
+  function layout(){
+    if(!config) return;
+    var s=config.wall.screens.filter(function(x){ return x.id===config.screen_id; })[0], z=ClaraScreens.sizeOf(s);
+    var W=window.innerWidth, H=window.innerHeight, turned=s.portrait && W>H;  // a TV on its side still sends its picture lying down
+    var k=turned ? Math.min(H/z.w, W/z.h) : Math.min(W/z.w, H/z.h), w=Math.round(z.w*k), h=Math.round(z.h*k);
+    host.style.width=w+'px'; host.style.height=h+'px'; host.style.left=(W-w)/2+'px'; host.style.top=(H-h)/2+'px';
+    host.style.transform=turned ? 'rotate('+s.turn+'deg)' : 'none';
+  }
+  function show(d){
+    if(d.key){ key=d.key; try{ localStorage.setItem('clara-tv', key); }catch(e){} }
+    if(d.code){
+      if(view){ view.destroy(); view=null; }
+      config=null; v='';
+      document.getElementById('code').textContent=d.code.slice(0,3)+' '+d.code.slice(3); hello.style.display='flex';
+      return;
+    }
+    hello.style.display='none';
+    if(d.config){ config=d.config; v=d.v; document.getElementById('fonts').textContent=config.fonts; layout(); }
+    values=d.values;
+    if(!view) view=ClaraScreens.mount(host);
+    view.show(config.wall, config.screen_id, values);
+  }
+  function ask(){
+    var r=new XMLHttpRequest(), sent=clock.call(Date);
+    r.open('POST', STATE); r.setRequestHeader('Content-Type','application/json'); r.timeout=15000;
+    r.onloadend=function(){  // without an answer the last picture stays
+      if(r.status===200){
+        var d=JSON.parse(r.responseText), got=clock.call(Date), trip=got-sent, off=d.now-(sent+got)/2;
+        best*=1.02;
+        if(trip<best || Math.abs(off-offset)>trip+500){ best=trip; offset=off; }  // the quickest answer tells the time best
+        if(d.page!==VERSION){ setTimeout(function(){ location.reload(); }, 3000); return; }
+        show(d);
+      }
+      setTimeout(ask, 2000);
+    };
+    r.send(JSON.stringify({key:key, v:v}));
+  }
+  function awake(){
+    if(navigator.wakeLock && document.visibilityState==='visible') navigator.wakeLock.request('screen').then(function(l){ lock=l; }, function(){});
+  }
+  window.addEventListener('resize', layout);
+  document.addEventListener('visibilitychange', awake); awake();
+  document.addEventListener('click', function(){ var e=document.documentElement; if(!document.fullscreenElement && e.requestFullscreen) e.requestFullscreen().catch(function(){}); });
+  ask();
+})();
+</script></body></html>"""
+
+# ---------------------------------------------------------------------------
 # Startup
 # ---------------------------------------------------------------------------
 async def seed_admin():
@@ -3846,6 +4160,10 @@ async def startup():
     await db.sources.create_index("user_id")
     await db.scenes.create_index("public_token", unique=True)
     await db.now_playing.create_index("public_token", unique=True)
+    await db.screens.create_index("public_token", unique=True)
+    await db.tvs.create_index("hash", unique=True)
+    await db.tvs.create_index("wall_id")
+    await db.tvs.create_index("expires_at", expireAfterSeconds=0)
     await db.workspaces.create_index("user_id")
     await db.forms.create_index("public_token")
     await db.submissions.create_index([("user_id", 1), ("workspace_id", 1), ("read", 1)])

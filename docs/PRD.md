@@ -26,6 +26,8 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 - "Overlays" = individuele designs (DB/model: `pancartes`).
 - "Sequences" = geordende lijsten (DB/model: `flows`).
 
+- Schermen (`/screens`, collectie `screens`): tv's die samen horen, met grootte in inch en plaats in cm. Een scherm toont zijn deel van het beeld over alle schermen (`use: wall`) of iets eigens (`own`); meer items wisselen elkaar af. `frontend/public/engine/screens.js` tekent zowel de preview als de tv-pagina (`TV_HTML` in `server.py`); verhoog na een wijziging `VERSION` daar, in `src/lib/screens.js` en in `server.py`, dan laden de tv's vanzelf de nieuwe versie. Een tv opent `/tv`, toont een code en vraagt daarna elke 2 seconden `/api/public/tv/state` (collectie `tvs`). Alles beweegt op de klok van de server, zodat de tv's gelijk lopen.
+
 ## Architecture
 - Frontend: React + Tailwind + shadcn/ui, hls.js, Web Audio API. Auth via cookies.
 - Backend: FastAPI + PyMongo (PyObjectId), `requests.Session` voor resiliente scraping.

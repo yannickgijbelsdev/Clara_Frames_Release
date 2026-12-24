@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "1";
+export const ENGINE_VERSION = "2";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */

@@ -30,11 +30,11 @@ export function useAutoSave(data, saveFn, delay = 1000) {
   return status;
 }
 
-export function AutoSaveBadge({ status }) {
+export function AutoSaveBadge({ status, where = "in vMix" }) {
   const map = {
     pending: { t: "Editing…", dot: "bg-zinc-300", c: "text-zinc-400" },
     saving: { t: "Saving…", dot: "bg-amber-400", c: "text-zinc-500" },
-    saved: { t: "Auto-saved · live in vMix", dot: "bg-emerald-500", c: "text-emerald-600" },
+    saved: { t: `Auto-saved · live ${where}`, dot: "bg-emerald-500", c: "text-emerald-600" },
     error: { t: "Save failed — retrying on next edit", dot: "bg-rose-500", c: "text-rose-600" },
   };
   const s = map[status] || map.saved;

@@ -1,6 +1,6 @@
 import {
   Activity, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
-  Package, PanelTop, RadioTower, Type, Users, Workflow,
+  Package, PanelTop, RadioTower, Tv, Type, Users, Workflow,
 } from "lucide-react";
 
 const MODE_PAGES = {
@@ -24,6 +24,7 @@ const allGroups = (user) => [
     { to: "/now-playing", label: "Now playing", icon: Disc3 },
     { to: "/flows", label: "Flows", icon: Workflow },
     { to: "/timeline", label: "Timeline", icon: Activity },
+    { to: "/screens", label: "Screens", icon: Tv },
     { to: "/studio", label: "Studio", icon: RadioTower },
     { to: "/stream-deck", label: "Stream Deck", icon: LayoutGrid },
   ],

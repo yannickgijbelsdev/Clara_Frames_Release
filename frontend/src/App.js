@@ -19,6 +19,8 @@ import Pancartes from "@/pages/Pancartes";
 import PancarteEditor from "@/pages/PancarteEditor";
 import NowPlaying from "@/pages/NowPlaying";
 import NowPlayingEditor from "@/pages/NowPlayingEditor";
+import Screens from "@/pages/Screens";
+import ScreensEditor from "@/pages/ScreensEditor";
 import Flows from "@/pages/Flows";
 import FlowEditor from "@/pages/FlowEditor";
 import FlowLive from "@/pages/FlowLive";
@@ -78,6 +80,8 @@ function App() {
             <Routes>
               <Route path="/login" element={<Public><Login /></Public>} />
               <Route path="/f/:token" element={<PublicForm />} />
+              {/* public/engine/tv.js is already on its way to the TV page */}
+              <Route path="/tv" element={null} />
               <Route element={<Protected><Shell /></Protected>}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/scenes" element={<Scenes />} />
@@ -88,6 +92,8 @@ function App() {
                 <Route path="/overlays/:id" element={<PancarteEditor />} />
                 <Route path="/now-playing" element={<NowPlaying />} />
                 <Route path="/now-playing/:id" element={<NowPlayingEditor />} />
+                <Route path="/screens" element={<Screens />} />
+                <Route path="/screens/:id" element={<ScreensEditor />} />
                 <Route path="/flows" element={<Flows />} />
                 <Route path="/flows/:id" element={<FlowEditor />} />
                 <Route path="/sequences/*" element={<OldSequences />} />
