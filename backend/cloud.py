@@ -29,6 +29,10 @@ log = logging.getLogger("cloud")
 
 # width, height, pictures per second, kbit/s, and how much of CAPACITY it takes
 FORMATS = {"720p25": (1280, 720, 25, 2500, 1), "1080p25": (1920, 1080, 25, 4500, 2)}
+# Without a graphics card one core puts the picture together, and at 1080p a page with a lot of movement is
+# too much for it. Such a page is drawn at this size and enlarged. A page that is light enough makes 60 a second.
+LIGHT_SIZE = (1280, 720)
+LIGHT_ENOUGH = 40       # pictures per second
 CAPACITY = int(os.environ.get("CLOUD_CAPACITY", "2"))
 _cpus = sorted(os.sched_getaffinity(0))
 # A page is drawn without a graphics card, so that needs cores. Everything here has a low priority (nice),
@@ -186,6 +190,7 @@ class Broadcast:
         self.fps = None                 # pictures per second that the page can draw
         self.levels = deque(maxlen=20)  # (number, dB left, dB right), ten a second
         self.heard = 0                  # when the last one came
+        self.light = False              # drawn at LIGHT_SIZE, because the page is heavy
         self.dropped = self.sent = 0
         self.seen = time.monotonic()    # the last sign of life from the page
         self.folder = None
@@ -262,13 +267,55 @@ class Broadcast:
     def _run_once(self):
         if not TOOLS.ready():
             raise Problem("The server is getting ready to broadcast")
-        width, height, fps, *_ = FORMATS[self.spec["format"]]
         self.folder = Path(tempfile.mkdtemp(prefix="broadcast-"))
         account = _account()
         if account:
             os.chown(self.folder, account.pw_uid, account.pw_gid)
         self._wait_for_page()
 
+        sound = self.folder / "sound"
+        self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
+                              # Decimals leave room above the maximum, for who turns the volume up. FFmpeg limits it.
+                              "--load=module-null-sink sink_name=out format=float32le rate=48000 channels=2",
+                              f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
+        self._until(sound.exists, 10, "The sound on the server did not start")
+        self._until(self._set_volume, 10, "The sound on the server did not start")
+        env = {"PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
+        env["DISPLAY"] = self._open_page(env)
+        if not self.light and self._size() > LIGHT_SIZE and self._heavy():
+            self.light = True
+            log.info("Broadcast %s: the page is heavy, so it is drawn smaller", self.spec["id"])
+            self._end("browser")
+            self._end("screen")
+            env["DISPLAY"] = self._open_page(env)
+
+        wait = 1
+        while not self._stop.is_set():
+            began = time.monotonic()
+            try:
+                self._send(env)
+            except Problem as e:
+                self._end("video")
+                self.state, self.error, self.live_since = "retrying", str(e), None
+                self._check()  # is the picture itself still there?
+                wait = 1 if time.monotonic() - began > 60 else min(wait * 2, 30)
+                self._stop.wait(wait)
+
+    def _size(self) -> tuple:
+        """The size of the page on the server."""
+        return LIGHT_SIZE if self.light else FORMATS[self.spec["format"]][:2]
+
+    def _heavy(self) -> bool:
+        """Before it goes on air. The first seconds of a page are always slow, so one good count is enough."""
+        self.fps, end = None, time.monotonic() + 14
+        while time.monotonic() < end and not self._stop.wait(0.5):
+            if (self.fps or 0) >= LIGHT_ENOUGH:
+                return False
+        return self.fps is not None
+
+    def _open_page(self, env) -> str:
+        """Starts a screen with the browser on it. Returns the name of the screen."""
+        width, height = self._size()
         read, write = os.pipe()
         try:
             self._spawn("screen", ["Xvfb", "-displayfd", str(write), "-screen", "0", f"{width}x{height}x24",
@@ -279,14 +326,7 @@ class Broadcast:
             display = answer.readline().strip()
         if not display:
             raise Problem("The screen on the server did not start")
-        sound = self.folder / "sound"
-        self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
-                              # Decimals leave room above the maximum, for who turns the volume up. FFmpeg limits it.
-                              "--load=module-null-sink sink_name=out format=float32le rate=48000 channels=2",
-                              f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
-        self._until(sound.exists, 10, "The sound on the server did not start")
-        self._until(self._set_volume, 10, "The sound on the server did not start")
-        env = {"DISPLAY": f":{display}", "PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
+        env = {**env, "DISPLAY": f":{display}"}
         self.seen = time.monotonic()
         self._spawn("browser", [
             TOOLS.browser(), f"--app={self.page}", f"--user-data-dir={self.folder / 'profile'}", "--kiosk",
@@ -303,18 +343,7 @@ class Broadcast:
         before = self.seen
         self._until(lambda: self.seen > before, 60, "The page did not open on the server")
         self._stop.wait(2)  # pictures and fonts
-
-        wait = 1
-        while not self._stop.is_set():
-            began = time.monotonic()
-            try:
-                self._send(env)
-            except Problem as e:
-                self._end("video")
-                self.state, self.error, self.live_since = "retrying", str(e), None
-                self._check()  # is the picture itself still there?
-                wait = 1 if time.monotonic() - began > 60 else min(wait * 2, 30)
-                self._stop.wait(wait)
+        return env["DISPLAY"]
 
     def _wait_for_page(self):
         """After an update the website itself also has to start first."""
@@ -349,10 +378,10 @@ class Broadcast:
         try:
             process = self._spawn("video", [
                 "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-stats_period", "1", "-progress", f"pipe:{write}",
-                "-thread_queue_size", "256", "-f", "x11grab", "-draw_mouse", "0", "-video_size", f"{width}x{height}",
+                "-thread_queue_size", "256", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "{}x{}".format(*self._size()),
                 "-framerate", str(fps), "-i", env["DISPLAY"],
                 "-itsoffset", str(SOUND_DELAY), "-thread_queue_size", "1024", "-f", "pulse", "-i", "out.monitor",
-                "-map", "0:v", "-map", "1:a", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "-map", "0:v", "-map", "1:a", "-vf", f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p",
                 "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-bf", "0", "-g", str(fps * 2), "-sc_threshold", "0",
                 "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

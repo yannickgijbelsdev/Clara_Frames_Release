@@ -121,13 +121,13 @@ function StreamCard({ stream, sound, sources, onEdit, onStop, onChange, act }) {
           <Pill tone={tone} dot live={live}>{label}</Pill>
           <span className="text-[12px] tabular-nums text-zinc-500">{live && stream.since ? duration(stream.since) : ""}</span>
         </div>
-        <div className="text-[12px] text-zinc-500">To {place} · {stream.format.replace("p25", "p")}</div>
+        <div className="text-[12px] text-zinc-500">To {place} · {stream.format.replace("p25", "p")}{live && stream.light ? ", drawn lighter to keep it smooth" : ""}</div>
         <SourceSelect className="max-w-sm" sources={sources} value={sourceId(stream.source)} testId={`cloud-show-${stream.id}`} onChange={(v) => onChange(stream, { source: toSource(v) })} />
         <OutputVolume className="max-w-sm" volume={stream.volume} muted={stream.muted} name={stream.name} testId={`cloud-volume-${stream.id}`}
           onChange={(changes) => act("put", `/cloud/streams/${stream.id}/volume`, changes)} />
         {stream.error && <p className="text-[12px] text-rose-600" data-testid={`cloud-error-${stream.id}`}>{stream.error}.{stream.on ? " It keeps trying." : ""}</p>}
         {live && stream.fps != null && stream.fps < 18 && (
-          <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. Choose something calmer, or broadcast it from a computer with a graphics card.</p>
+          <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. {stream.light || stream.format !== "1080p25" ? "Choose something calmer, or broadcast it from a computer with a graphics card." : "Press Stop and Start, then the server draws it lighter."}</p>
         )}
         {!stream.error && note && <p className="text-[12px] text-amber-700">{new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: {note.text}</p>}
       </div>

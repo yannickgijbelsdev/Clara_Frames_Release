@@ -7,7 +7,7 @@ import server
 class FakeBroadcast:
     def __init__(self, spec, page, key):
         self.spec, self.page, self.key = spec, page, key
-        self.state, self.error, self.live_since, self.cpu, self.fps = "starting", "", None, 0, None
+        self.state, self.error, self.live_since, self.cpu, self.fps, self.light = "starting", "", None, 0, None, False
         self.stopped = False
 
     def set_volume(self, volume):

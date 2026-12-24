@@ -166,6 +166,26 @@ def test_the_volume_changes_while_it_is_on_air(site):
     assert abs(normal - max(left for _, left, _ in b.sound()) - 12) < 1
 
 
+@pytest.mark.parametrize("fps, light", [(12.0, True), (60.0, False)])
+def test_a_heavy_page_is_drawn_smaller(site, tmp_path, fps, light):
+    receiver = receive(tmp_path / "out.flv", 19350, 6)
+    spec = {"id": "one", "name": "Test", "format": "1080p25", "dest": {"kind": "rtmp", "url": "rtmp://127.0.0.1:19350/live"}}
+    b = site.broadcast = cloud.Broadcast(spec, site.url + "/page", "se-cret")
+    seen = site.asked
+
+    def asked(request):
+        seen(request)
+        b.fps = fps
+    site.asked = asked
+    b.start()
+    assert wait_for(lambda: b.state == "running", 60), (b.state, b.error)
+    assert b.light is light and b._size() == ((1280, 720) if light else (1920, 1080))
+    receiver.wait(30)
+    size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                                    str(tmp_path / "out.flv")], text=True)
+    assert size.strip() == "1920,1080"  # the viewers get the size that was chosen
+
+
 def test_a_browser_that_stops_comes_back(site):
     b = broadcast(site, kind="clara", url="")
     assert wait_for(lambda: b.state == "running", 50), (b.state, b.error)

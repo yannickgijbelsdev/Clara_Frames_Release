@@ -4984,11 +4984,11 @@ def _cloud_view(doc: dict) -> dict:
     running = BROADCASTS.get(doc["id"])
     out = {k: doc.get(k) for k in ("id", "workspace_id", "name", "source", "background", "sound_url", "format", "dest", "on", "notes")}
     out.update(volume=doc.get("volume", 1.0), muted=doc.get("muted", False))
-    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None)
+    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None, light=False)
     if doc.get("on"):
         out.update(state="starting", error="")
         if running:
-            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps)
+            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps, light=running.light)
     return out
 
 async def _my_broadcast(sid: str, user: dict) -> dict:
