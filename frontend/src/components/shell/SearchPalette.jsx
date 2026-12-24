@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CornerDownLeft, FileText, ListVideo, MonitorPlay, PanelTop, Search } from "lucide-react";
+import { CornerDownLeft, FileText, MonitorPlay, PanelTop, Search, Workflow } from "lucide-react";
 import api from "@/lib/api";
 import { useWorkspace } from "@/context/WorkspaceContext";
 
 const KINDS = [
   { id: "scenes", label: "Scenes", icon: MonitorPlay, api: "/scenes", route: "/scenes" },
   { id: "overlays", label: "Overlays", icon: PanelTop, api: "/pancartes", route: "/overlays" },
-  { id: "sequences", label: "Sequences", icon: ListVideo, api: "/flows", route: "/sequences" },
+  { id: "flows", label: "Flows", icon: Workflow, api: "/flows", route: "/flows" },
   { id: "forms", label: "Forms", icon: FileText, api: "/forms", route: "/forms" },
 ];
 
-/** Finds scenes, overlays, sequences and forms by name in this environment. */
+/** Finds scenes, overlays, flows and forms by name in this environment. */
 export default function SearchPalette({ onClose }) {
   const nav = useNavigate();
   const { current, currentWs } = useWorkspace();

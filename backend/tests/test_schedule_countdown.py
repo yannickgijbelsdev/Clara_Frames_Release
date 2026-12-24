@@ -111,7 +111,7 @@ class TestOverlayHTMLContainsScheduling:
         r = requests.get(f"{API}/public/scene/{token}/overlay", timeout=15)
         assert r.status_code == 200
         html = r.text
-        for needle in ("nextStartMs", "fmtCountdown", "enterWait"):
+        for needle in ("nextStartMs", "fmtCountdown", "flowTriggers"):
             assert needle in html, f"missing {needle} in overlay HTML"
 
     def test_overlay_embeds_schedule_fields(self, client):

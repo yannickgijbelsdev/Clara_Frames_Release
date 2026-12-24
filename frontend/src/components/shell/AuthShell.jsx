@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 // Lines that rotate on the brand panel next to the form.
 const HIGHLIGHTS = [
   { title: "Overlays, live.", text: "Design on a 16:9 canvas and see every change in vMix right away." },
-  { title: "Sequences on time.", text: "Let overlays follow each other, in a loop or on a schedule." },
+  { title: "Flows on time.", text: "Overlays that start on the clock, on a new song or after each other." },
   { title: "Your data on screen.", text: "Now playing, weather, a clock or your own API in any overlay." },
   { title: "The audience joins in.", text: "Requests and messages from your forms, straight into the show." },
 ];

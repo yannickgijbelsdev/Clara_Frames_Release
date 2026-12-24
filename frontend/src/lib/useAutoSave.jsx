@@ -8,18 +8,24 @@ export function useAutoSave(data, saveFn, delay = 1000) {
   const first = useRef(true);
   const saveRef = useRef(saveFn);
   saveRef.current = saveFn;
+  const dirty = useRef(false);
 
   useEffect(() => {
     if (data == null) return;
     if (first.current) { first.current = false; return; }
     setStatus("pending");
+    dirty.current = true;
     const t = setTimeout(async () => {
       setStatus("saving");
+      dirty.current = false;
       try { await saveRef.current(); setStatus("saved"); }
       catch (e) { setStatus("error"); }
     }, delay);
     return () => clearTimeout(t);
   }, [data, delay]);
+
+  // Leaving the page within the delay still saves the last edit.
+  useEffect(() => () => { if (dirty.current) Promise.resolve(saveRef.current()).catch(() => {}); }, []);
 
   return status;
 }

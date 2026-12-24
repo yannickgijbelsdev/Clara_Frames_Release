@@ -86,7 +86,7 @@ export default function Pancartes() {
   const copyLink = (p) => { try { navigator.clipboard.writeText(`${BACKEND}/api/public/overlay/${p.public_token}/overlay`); toast.success("vMix overlay link copied"); } catch (e) { toast.error("Could not copy"); } };
 
   return (
-    <AppLayout title="Overlays" subtitle={`${items.length} overlay design(s) · each with its own vMix link, reusable across sequences & scenes`}
+    <AppLayout title="Overlays" subtitle={`${items.length} overlay design(s) · each with its own vMix link, reusable across flows & scenes`}
       actions={<div className="flex items-center gap-2">
         <SecondaryButton icon={Music} data-testid="np-template-btn" onClick={createNowPlaying}>Now Playing overlay</SecondaryButton>
         <PrimaryButton icon={Plus} data-testid="new-pancarte-btn" onClick={() => setOpen(true)}>New overlay</PrimaryButton>

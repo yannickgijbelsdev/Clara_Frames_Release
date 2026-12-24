@@ -69,7 +69,7 @@ export default function SceneOverview() {
             <MonitorPlay className="h-5 w-5 text-brand-600" />
             <div className="flex-1 min-w-0">
               <div className="font-display font-semibold text-zinc-900">Full scene</div>
-              <div className="text-xs text-zinc-400">Base layer + {placements.length} sequence(s) · combined vMix link</div>
+              <div className="text-xs text-zinc-400">Base layer + {placements.length} flow(s) · combined vMix link</div>
             </div>
             <SecondaryButton icon={Radio} data-testid="overview-scene-live" onClick={() => setLive({ token: scene.public_token, name: scene.name, kind: "scene" })}>Live view</SecondaryButton>
           </div>
@@ -85,7 +85,7 @@ export default function SceneOverview() {
           </div>
         </div>
 
-        {/* Individual overlays per sequence */}
+        {/* Individual overlays per flow */}
         <div>
           <div className="flex items-center gap-2 mb-3">
             <Layers className="h-4 w-4 text-zinc-400" />
@@ -93,7 +93,7 @@ export default function SceneOverview() {
           </div>
 
           {placements.length === 0 ? (
-            <EmptyState title="No sequences in this scene yet" hint="Add an overlay sequence in the scene editor." />
+            <EmptyState title="No flows in this scene yet" hint="Add a flow in the scene editor." />
           ) : (
             <div className="space-y-5">
               {placements.map((pl, pi) => {
@@ -104,11 +104,11 @@ export default function SceneOverview() {
                   <div key={pl.id || pi} className="clara-card p-4" data-testid={`overview-reeks-${pl.id || pi}`}>
                     <div className="flex items-center gap-2 mb-3">
                       <Film className="h-4 w-4 text-brand-600" />
-                      <div className="font-semibold text-zinc-900">{flow ? flow.name : "Unknown sequence"}</div>
+                      <div className="font-semibold text-zinc-900">{flow ? flow.name : "Unknown flow"}</div>
                       <span className="text-xs text-zinc-400">· {ids.length} overlay(s){pl.enabled === false ? " · disabled" : ""}</span>
                     </div>
                     {ids.length === 0 ? (
-                      <p className="text-sm text-zinc-400">This sequence has no overlays yet.</p>
+                      <p className="text-sm text-zinc-400">This flow has no overlays yet.</p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                         {ids.map((pid, i) => {

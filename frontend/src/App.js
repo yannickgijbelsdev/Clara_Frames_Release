@@ -45,6 +45,12 @@ function Public({ children }) {
   return children;
 }
 
+// Flows used to be called sequences.
+function OldSequences() {
+  const { pathname } = useLocation();
+  return <Navigate to={pathname.replace("/sequences", "/flows")} replace />;
+}
+
 function App() {
   return (
     <div className="App">
@@ -62,8 +68,9 @@ function App() {
                 <Route path="/scenes/:id/export" element={<ExportPage />} />
                 <Route path="/overlays" element={<Pancartes />} />
                 <Route path="/overlays/:id" element={<PancarteEditor />} />
-                <Route path="/sequences" element={<Flows />} />
-                <Route path="/sequences/:id" element={<FlowEditor />} />
+                <Route path="/flows" element={<Flows />} />
+                <Route path="/flows/:id" element={<FlowEditor />} />
+                <Route path="/sequences/*" element={<OldSequences />} />
                 <Route path="/timeline" element={<Timeline />} />
                 <Route path="/forms" element={<Forms />} />
                 <Route path="/forms/:id" element={<FormEditor />} />

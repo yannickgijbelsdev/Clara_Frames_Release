@@ -15,6 +15,8 @@ import { toast } from "sonner";
 import { Save, Upload, Trash2, ArrowLeft, Copy, Film, Layers, Radio, Power, Eye, EyeOff } from "lucide-react";
 import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { Switch } from "@/components/ui/switch";
+import { TriggerChips } from "@/components/flow/TriggerChip";
+import { describeAfter } from "@/lib/flow";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
 
@@ -100,6 +102,8 @@ export default function SceneEditor() {
 
   const autoStatus = useAutoSave(scene, () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] }), 1000);
 
+  const flowCtx = { flows: Object.fromEntries(flows.map((f) => [f.id, f])), sources: Object.fromEntries(sources.map((s) => [s.id, s])) };
+
   if (!scene) return <AppLayout loading />;
 
   const selFlowDef = selFlow ? flowsData[selFlow.flow_id]?.flow : null;
@@ -128,7 +132,7 @@ export default function SceneEditor() {
             ))}
             <button data-testid="add-flow" onClick={addFlow}
               className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-brand-200 bg-brand-50/40 transition-colors">
-              <Film className="h-4 w-4 text-brand-600" />Overlay sequence
+              <Film className="h-4 w-4 text-brand-600" />Flow
             </button>
           </div>
           <div className="mt-5">
@@ -139,7 +143,7 @@ export default function SceneEditor() {
           </div>
           {(scene.flows || []).length > 0 && (
             <div className="mt-5" data-testid="scene-sequences-list">
-              <div className="text-[12px] font-medium text-zinc-500 mb-2">Sequences in scene</div>
+              <div className="text-[12px] font-medium text-zinc-500 mb-2">Flows in scene</div>
               <div className="space-y-1">
                 {(scene.flows || []).map((pl) => {
                   const def = flows.find((f) => f.id === pl.flow_id);
@@ -149,13 +153,13 @@ export default function SceneEditor() {
                       onClick={() => { setSelFlowId(pl.id); setSelId(null); }}
                       className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors ${active ? "bg-brand-50 border-brand-300 text-brand-700" : "text-zinc-700 border-zinc-100 hover:bg-zinc-50"}`}>
                       <Film className="h-3.5 w-3.5 text-brand-600 shrink-0" />
-                      <span className="truncate flex-1 text-left">{def?.name || "Pick a sequence…"}</span>
+                      <span className="truncate flex-1 text-left">{def?.name || "Pick a flow…"}</span>
                       {pl.enabled === false && <span className="text-[10px] text-zinc-400 shrink-0">off</span>}
                     </button>
                   );
                 })}
               </div>
-              <p className="text-[11px] text-zinc-400 mt-1.5">Click to select &amp; position a sequence — it stays hidden on the canvas while editing.</p>
+              <p className="text-[11px] text-zinc-400 mt-1.5">Click to select &amp; position a flow — it stays hidden on the canvas while editing.</p>
             </div>
           )}
           <div className="mt-5 space-y-2">
@@ -258,7 +262,7 @@ export default function SceneEditor() {
               selectedFlowId={selFlowId} onSelectFlow={(fid) => { setSelFlowId(fid); if (fid) setSelId(null); }} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />
           </div>
           <p className="text-xs text-zinc-400 mt-2 text-center">
-            {showFlows ? "Realistic preview — sequences render live but never block editing underneath." : "Sequences are hidden so you can edit freely. Select one under \u201CSequences in scene\u201D to position it, or toggle preview to see the realistic image."}
+            {showFlows ? "Realistic preview — flows render live but never block editing underneath." : "Flows are hidden so you can edit freely. Select one under \u201CFlows in scene\u201D to position it, or toggle preview to see the realistic image."}
           </p>
         </div>
 
@@ -267,24 +271,25 @@ export default function SceneEditor() {
           {selFlow ? (
             <div className="space-y-3" data-testid="flow-panel">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-zinc-500">Overlay sequence</span>
+                <span className="text-[12px] font-medium text-zinc-500">Flow</span>
                 <button data-testid="delete-flow-btn" onClick={delFlow} className="text-zinc-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
               </div>
-              <div className="space-y-1.5"><Label>Which sequence</Label>
+              <div className="space-y-1.5"><Label>Which flow</Label>
                 <Select value={selFlow.flow_id || ""} onValueChange={(v) => updateFlow(selFlow.id, { flow_id: v })}>
-                  <SelectTrigger data-testid="flow-select"><SelectValue placeholder="Choose a sequence" /></SelectTrigger>
+                  <SelectTrigger data-testid="flow-select"><SelectValue placeholder="Choose a flow" /></SelectTrigger>
                   <SelectContent>{flows.map((f) => <SelectItem key={f.id} value={f.id}>{f.name} ({(f.pancarte_ids || []).length})</SelectItem>)}</SelectContent>
                 </Select>
-                <button onClick={() => nav("/sequences")} className="text-xs text-brand-600 font-medium inline-flex items-center gap-1 mt-1"><Layers className="h-3 w-3" />Create / edit sequences</button>
+                <button onClick={() => nav("/flows")} className="text-xs text-brand-600 font-medium inline-flex items-center gap-1 mt-1"><Layers className="h-3 w-3" />Create / edit flows</button>
               </div>
               {selFlowDef && (
                 <div className="rounded-xl bg-zinc-50 border border-zinc-100 p-2.5 text-xs text-zinc-500">
-                  {(selFlowDef.pancarte_ids || []).length} overlay(s) · {selFlowDef.repeat === "once" ? "play once" : selFlowDef.repeat === "interval" ? `repeat every ${selFlowDef.repeatEvery ?? 5}m` : "loop"} · entrance: {selFlowDef.entrance || "none"}
+                  <TriggerChips flow={selFlowDef} ctx={flowCtx} />
+                  <span className="block mt-1.5">{(selFlowDef.pancarte_ids || []).length} overlay(s) · then: {describeAfter(selFlowDef).title.toLowerCase()}</span>
                 </div>
               )}
 
               <div className="flex items-center justify-between rounded-xl border border-zinc-200 px-3 py-2">
-                <span className="text-sm font-medium text-zinc-700 inline-flex items-center gap-2"><Power className="h-4 w-4 text-brand-600" />Sequence enabled in this scene</span>
+                <span className="text-sm font-medium text-zinc-700 inline-flex items-center gap-2"><Power className="h-4 w-4 text-brand-600" />Flow enabled in this scene</span>
                 <Switch data-testid="flow-enabled-toggle" checked={selFlow.enabled !== false} onCheckedChange={(v) => updateFlow(selFlow.id, { enabled: v })} />
               </div>
 
@@ -314,9 +319,9 @@ export default function SceneEditor() {
               )}
 
               <div className="rounded-xl bg-brand-50/60 border border-brand-100 p-2.5 text-xs text-zinc-600" data-testid="flow-timing-hint">
-                Timing, repeat and intro/transition/outro overlays are configured on the sequence itself.
-                <button onClick={() => selFlow.flow_id && nav(`/sequences/${selFlow.flow_id}`)} disabled={!selFlow.flow_id}
-                  className="ml-1 text-brand-600 font-medium disabled:opacity-40" data-testid="flow-edit-timing">Edit sequence timing →</button>
+                Timing, repeat and intro/transition/outro overlays are set in the flow itself.
+                <button onClick={() => selFlow.flow_id && nav(`/flows/${selFlow.flow_id}`)} disabled={!selFlow.flow_id}
+                  className="ml-1 text-brand-600 font-medium disabled:opacity-40" data-testid="flow-edit-timing">Edit flow →</button>
               </div>
               <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-zinc-100">
                 {["x", "y", "w", "h"].map((k) => (

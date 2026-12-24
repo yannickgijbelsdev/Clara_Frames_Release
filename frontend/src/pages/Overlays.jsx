@@ -68,7 +68,7 @@ export default function Overlays() {
   const fmtSize = (b) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
   return (
-    <AppLayout title="Assets" subtitle="Upload HTML, video or image files — usable as intro/outro in sequences & scenes"
+    <AppLayout title="Assets" subtitle="Upload HTML, video or image files — usable as intro/outro in flows & scenes"
       actions={
         <PrimaryButton icon={uploading ? Loader2 : UploadCloud} data-testid="upload-overlay-btn"
           onClick={() => !uploading && fileRef.current?.click()}>

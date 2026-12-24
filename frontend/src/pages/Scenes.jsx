@@ -88,7 +88,7 @@ export default function Scenes() {
                     <button onClick={() => startRename(s)} title="Click to rename" data-testid={`scene-title-${s.id}`}
                       className="font-semibold text-zinc-900 truncate hover:text-brand-600 text-left block w-full">{s.name}</button>
                   )}
-                  <div className="text-xs text-zinc-400">{(s.elements || []).length} element(s) · {(s.flows || []).length} sequence(s)</div>
+                  <div className="text-xs text-zinc-400">{(s.elements || []).length} element(s) · {(s.flows || []).length} flow(s)</div>
                 </div>
                 <button data-testid={`rename-scene-${s.id}`} onClick={() => (renamingId === s.id ? saveRename(s) : startRename(s))} title="Rename"
                   className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors">

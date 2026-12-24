@@ -1,9 +1,10 @@
-import { useRef, useState, useEffect, useLayoutEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { GripVertical } from "lucide-react";
 import { elBoxStyle, ElementContent, animStyle, entranceStyle, flowEntranceStyle, BackgroundLayer } from "@/lib/elementRender";
+import { flowSteps, stepsSeconds } from "@/lib/flow";
 import PancarteView from "@/components/PancarteView";
 
-function OverlaySurface({ ov }) {
+export function OverlaySurface({ ov }) {
   if (!ov?.url) return null;
   const fit = ov.fit || "contain";
   const common = { width: "100%", height: "100%", border: 0, pointerEvents: "none" };
@@ -27,7 +28,8 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
   const outroSec = timed && sc.outro?.url ? Math.max(0, sc.outro.seconds ?? 5) : 0;
   const showDur = timed ? Math.max(1, sc.showSeconds ?? 20) : 0;
 
-  const cycleLen = timed ? showDur + PREVIEW_GAP : (pancartes.length * per);
+  const steps = useMemo(() => (flow ? flowSteps(flow, placement.disabledPancartes || []).filter((s) => s.kind === "overlay") : []), [flow, placement.disabledPancartes]);
+  const cycleLen = timed ? showDur + PREVIEW_GAP : stepsSeconds(steps);
 
   const [clock, setClock] = useState(0);
   useEffect(() => {
@@ -48,13 +50,14 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
         label = `Pancarte ${idx + 1}/${pancartes.length}`;
       } else { closed = true; label = "Closed"; }
     } else {
-      const idx = Math.floor(clock / per) % pancartes.length;
-      pan = pancartes[idx];
+      let t = clock % (cycleLen || 1);
+      const step = steps.find((s) => (t -= s.sec) < 0) || steps[0];
+      pan = pancartes.find((p) => p.id === step?.id) || pancartes[0];
     }
   }
   const showingSomething = !flowOff && (pan || showIntro || showOutro);
-  const flowName = flow?.name || "Overlay sequence";
-  // When preview is OFF and the sequence isn't selected, render NOTHING in the edit field
+  const flowName = flow?.name || "Flow";
+  // When preview is OFF and the flow isn't selected, render NOTHING in the edit field
   // (fully transparent, non-interactive) so it never gets in the way of editing base elements.
   const showChrome = editable && (showFlowPreview || selected);
 
@@ -80,7 +83,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
         ) : (!pancartes.length ? (
           <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8",
             border: "2px dashed rgba(148,163,184,.5)", borderRadius: 12, fontSize: 14, textAlign: "center", padding: 8 }}>
-            {allPancartes.length ? "All pancartes turned off" : "Flow has no pancartes yet"}
+            {allPancartes.length ? "All overlays turned off" : "Flow has no overlays yet"}
           </div>
         ) : (
           <div style={{ position: "absolute", inset: 0 }}>
@@ -98,7 +101,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
       {showChrome && (
         <div data-testid={`flow-handle-${placement.id}`}
           onPointerDown={(e) => onPointerDownRegion(e, placement, "move")}
-          title="Drag to move sequence"
+          title="Drag to move flow"
           style={{ position: "absolute", top: 4, left: 4, pointerEvents: "auto", cursor: "move", maxWidth: "calc(100% - 8px)",
             display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, letterSpacing: ".02em",
             color: "#fff", background: selected ? "#5f6da6" : "rgba(15,23,42,.75)", padding: "3px 8px 3px 5px", borderRadius: 999 }}>

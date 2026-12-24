@@ -1,126 +1,173 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
+import { ArrowRight, MoreHorizontal, Play, Square } from "lucide-react";
+import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
-import { EmptyState } from "@/components/shell/Overview";
+import { EmptyState, Pill, RowButton } from "@/components/shell/Overview";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
+import { KINDS, TRIGGER_TYPES, newTrigger } from "@/components/flow/kinds";
+import { TriggerChips } from "@/components/flow/TriggerChip";
+import { useFlowControls } from "@/components/flow/useFlowControls";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { toast } from "sonner";
-import { Plus, Pencil, Trash2, Film, Clock, Copy, Check } from "lucide-react";
+import { describeAfter, flowSteps, flowTriggers, nextStartMs, stepsSeconds } from "@/lib/flow";
+import { fmtCountdown, fmtLength } from "@/lib/schedule";
+import { useFlowData, useNow } from "@/lib/useFlowData";
+
+/** The overlays of a flow side by side, as wide as the time they get. */
+function Film({ flow, panById, sourceValues }) {
+  const steps = flowSteps(flow).filter((s) => s.kind === "overlay");
+  if (!steps.length) return <span className="flex h-12 items-center justify-center rounded-xl border border-dashed border-zinc-300 text-xs text-zinc-500">No overlays yet</span>;
+  return (
+    <span className="flex gap-0.5 h-12 rounded-xl overflow-hidden">
+      {steps.slice(0, 8).map((s) => (
+        <span key={s.index} className="relative min-w-[28px] bg-zinc-900 overflow-hidden" style={{ flexGrow: s.sec, flexBasis: 0 }} title={`${panById[s.id]?.name || "Deleted overlay"}, ${fmtLength(s.sec)}`}>
+          <span className="absolute inset-y-0 left-1/2 -translate-x-1/2 aspect-video h-full">{panById[s.id] && <PancarteView pancarte={panById[s.id]} sourceValues={sourceValues} />}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function NewFlow({ open, onClose, workspaceId }) {
+  const nav = useNavigate();
+  const [name, setName] = useState("");
+  const [type, setType] = useState("every");
+  const create = async (e) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    try {
+      const { data } = await api.post("/flows", {
+        name: name.trim(), workspace_id: workspaceId, interval: 5, entrance: "fade", entranceDuration: 0.6,
+        triggers: type === "manual" ? [] : [newTrigger(type)], after: type === "always" ? "loop" : "stop",
+      });
+      nav(`/flows/${data.id}`);
+    } catch (err) { toast.error("Could not create the flow"); }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
+        <form onSubmit={create} className="space-y-4">
+          <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
+            <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example New song" autoFocus /></div>
+          <div>
+            <p className="text-sm font-medium text-zinc-900 mb-2">What starts it?</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {[...TRIGGER_TYPES, "manual"].map((t) => {
+                const k = KINDS[t];
+                return (
+                  <button key={t} type="button" aria-pressed={type === t} onClick={() => setType(t)} data-testid={`new-flow-${t}`}
+                    className={`flex items-start gap-2.5 p-2.5 rounded-2xl border text-left ${type === t ? "border-brand-500 bg-brand-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
+                    <span className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center ${k.tint}`}><k.icon className="w-4 h-4" /></span>
+                    <span><span className="block text-[13px] font-medium text-zinc-900">{k.label}</span><span className="block text-xs text-zinc-500">{k.hint}</span></span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-zinc-500 mt-2">You can add more triggers later.</p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
+            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={!name.trim()}>Create</PrimaryButton>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function Flows() {
   const nav = useNavigate();
   const { current } = useWorkspace();
-  const [flows, setFlows] = useState([]);
-  const [pancartes, setPancartes] = useState([]);
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [sourceValues, setSourceValues] = useState({});
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameVal, setRenameVal] = useState("");
+  const { flows, scenes, panById, ctx, sourceValues, loaded, reload, patchFlow } = useFlowData(current);
+  const now = useNow();
+  const controls = useFlowControls(patchFlow);
+  const [creating, setCreating] = useState(false);
+  const [removing, setRemoving] = useState(null);
 
-  const load = () => {
-    if (!current) return;
-    api.get(`/flows?workspace_id=${current}`).then(({ data }) => setFlows(data)).catch(() => {});
-    api.get(`/pancartes?workspace_id=${current}`).then(({ data }) => setPancartes(data)).catch(() => {});
-  };
-  useEffect(() => { load(); }, [current]);
-  useEffect(() => {
-    if (!current) return;
-    const fetchVals = () => api.get(`/sources/values?workspace_id=${current}`).then(({ data }) => setSourceValues(data)).catch(() => {});
-    fetchVals();
-    const t = setInterval(fetchVals, 5000);
-    return () => clearInterval(t);
-  }, [current]);
-  const panById = Object.fromEntries(pancartes.map((p) => [p.id, p]));
-
-  const create = async () => {
-    if (!name.trim()) return;
-    const { data } = await api.post("/flows", { name: name.trim(), interval: 5, entrance: "fade", entranceDuration: 0.6, pancarte_ids: [], durations: [], loop: true, workspace_id: current });
-    setOpen(false); setName("");
-    nav(`/sequences/${data.id}`);
-  };
-  const remove = async (id) => { await api.delete(`/flows/${id}`); toast.success("Sequence deleted"); load(); };
-  const duplicate = async (id) => {
-    try { await api.post(`/flows/${id}/duplicate`); toast.success("Sequence duplicated"); load(); }
+  const duplicate = async (f) => {
+    try { await api.post(`/flows/${f.id}/duplicate`); toast.success("Flow duplicated"); reload(); }
     catch (e) { toast.error("Duplicate failed"); }
   };
-  const startRename = (f) => { setRenamingId(f.id); setRenameVal(f.name || ""); };
-  const saveRename = async (f) => {
-    const nm = renameVal.trim();
-    setRenamingId(null);
-    if (!nm || nm === f.name) return;
-    setFlows((xs) => xs.map((x) => x.id === f.id ? { ...x, name: nm } : x));
-    try { await api.post(`/flows/${f.id}/rename`, { name: nm }); toast.success("Renamed"); }
-    catch (e) { toast.error("Rename failed"); load(); }
+  const remove = async () => {
+    try { await api.delete(`/flows/${removing.id}`); toast.success("Flow deleted"); reload(); }
+    catch (e) { toast.error("Delete failed"); }
+    setRemoving(null);
   };
+  const placedIn = (f) => scenes.filter((s) => (s.flows || []).some((p) => p.flow_id === f.id));
+  const dependents = removing ? flows.filter((f) => flowTriggers(f).some((t) => t.type === "flow" && t.flowId === removing.id)) : [];
 
+  if (!loaded) return <AppLayout loading />;
   return (
-    <AppLayout title="Sequences" subtitle={`${flows.length} sequence(s) · overlays that play one after another`}
-      actions={<PrimaryButton icon={Plus} data-testid="new-flow-btn" onClick={() => setOpen(true)}>New sequence</PrimaryButton>}>
-
+    <AppLayout title="Flows" subtitle="What starts, what plays and what happens after"
+      actions={<><SecondaryButton onClick={() => nav("/timeline")}>Timeline</SecondaryButton><PrimaryButton data-testid="new-flow-btn" onClick={() => setCreating(true)}>New flow</PrimaryButton></>}>
       {flows.length === 0 ? (
-        <EmptyState title="No sequences yet" hint="Create a sequence and drag overlays into it to play them one after another." />
+        <EmptyState title="No flows yet" hint="A flow puts overlays on screen by itself: on the clock, on a new song or after another flow." />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {flows.map((f, i) => {
-            const first = (f.pancarte_ids || []).map((id) => panById[id]).filter(Boolean)[0];
+        <div className="space-y-3 clara-stagger">
+          {flows.map((f) => {
+            const scenesOf = placedIn(f), next = f.paused ? null : nextStartMs(f, now), then = describeAfter(f);
+            const total = stepsSeconds(flowSteps(f));
             return (
-              <motion.div key={f.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
-                data-testid={`flow-card-${f.id}`}
-                className="clara-card clara-lift overflow-hidden">
-                <div className="p-3 bg-zinc-100">
-                  <div className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200 bg-zinc-900" style={{ aspectRatio: "16 / 9" }}>
-                    {first ? <PancarteView pancarte={first} sourceValues={sourceValues} /> : <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-sm">No overlays</div>}
-                  </div>
+              <div key={f.id} data-testid={`flow-card-${f.id}`} className="clara-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
+                <button type="button" onClick={() => nav(`/flows/${f.id}`)} className="min-w-0 flex-1 text-left grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_16px_minmax(0,1.4fr)_16px_minmax(0,.8fr)] items-center gap-3">
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-zinc-900 truncate">{f.name}</span>
+                    <span className={`block text-xs truncate ${scenesOf.length ? "text-zinc-500" : "text-amber-700"}`}>{scenesOf.length ? `In ${scenesOf.map((s) => s.name).join(", ")}` : "Not in a scene yet"}</span>
+                  </span>
+                  <TriggerChips flow={f} ctx={ctx} max={3} />
+                  <ArrowRight className="hidden lg:block w-4 h-4 text-zinc-400" />
+                  <Film flow={f} panById={panById} sourceValues={sourceValues} />
+                  <ArrowRight className="hidden lg:block w-4 h-4 text-zinc-400" />
+                  <span className="min-w-0">
+                    <span className="block text-[13px] text-zinc-900 truncate">{then.title}</span>
+                    <span className="block text-xs text-zinc-500 truncate">{total ? `after ${fmtLength(total)}` : ""}</span>
+                  </span>
+                </button>
+                <div className="flex items-center gap-1.5 lg:w-[210px] lg:justify-end shrink-0">
+                  <span className="mr-auto lg:mr-1">{f.paused ? <Pill tone="amber">Stopped</Pill> : next ? <Pill tone="blue"><span className="tabular-nums">in {fmtCountdown(next - now)}</span></Pill> : null}</span>
+                  {f.paused ? <RowButton onClick={() => controls.resume(f)} data-testid={`resume-${f.id}`}>Resume</RowButton> : (
+                    <>
+                      <RowButton icon={Play} disabled={!total || !scenesOf.length} aria-label={`Play ${f.name} now`} title="Play now" onClick={() => controls.play(f)} data-testid={`play-${f.id}`} />
+                      <RowButton icon={Square} aria-label={`Stop ${f.name}`} title="Stop" onClick={() => controls.stop(f)} data-testid={`stop-${f.id}`} />
+                    </>
+                  )}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild><RowButton icon={MoreHorizontal} aria-label={`More for ${f.name}`} data-testid={`more-${f.id}`} /></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => duplicate(f)} data-testid={`dup-flow-${f.id}`}>Duplicate</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setRemoving(f)} className="text-rose-600" data-testid={`del-flow-${f.id}`}>Delete</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
-                <div className="p-4 flex flex-wrap items-center gap-x-1.5 gap-y-2">
-                  <div className="basis-full min-w-0 px-1">
-                    {renamingId === f.id ? (
-                      <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)}
-                        onBlur={() => saveRename(f)}
-                        onKeyDown={(e) => { if (e.key === "Enter") saveRename(f); if (e.key === "Escape") setRenamingId(null); }}
-                        data-testid={`rename-flow-input-${f.id}`}
-                        className="w-full font-semibold text-zinc-900 border-b-2 border-brand-400 outline-none bg-transparent" />
-                    ) : (
-                      <button onClick={() => startRename(f)} title="Click to rename" data-testid={`flow-title-${f.id}`}
-                        className="font-semibold text-zinc-900 truncate hover:text-brand-600 text-left block w-full">{f.name}</button>
-                    )}
-                    <div className="text-xs text-zinc-400 flex items-center gap-1"><Clock className="h-3 w-3" />{(f.pancarte_ids || []).length} overlay(s) · {f.repeat === "once" ? "play once" : f.repeat === "interval" ? `repeat every ${f.repeatEvery ?? 5}m` : f.repeat === "schedule" ? (f.scheduleMode === "times" ? "scheduled times" : `every ${f.scheduleEveryMin ?? 15}m`) : "loop"}</div>
-                  </div>
-                  <button data-testid={`rename-flow-${f.id}`} onClick={() => (renamingId === f.id ? saveRename(f) : startRename(f))} title="Rename"
-                    className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors">
-                    {renamingId === f.id ? <Check className="h-4 w-4 text-brand-600" /> : <Pencil className="h-4 w-4" />}
-                  </button>
-                  <button data-testid={`dup-flow-${f.id}`} onClick={() => duplicate(f.id)} title="Duplicate sequence"
-                    className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-brand-50 hover:text-brand-600 transition-colors"><Copy className="h-4 w-4" /></button>
-                  <SecondaryButton className="ml-auto" icon={Film} data-testid={`edit-flow-${f.id}`} onClick={() => nav(`/sequences/${f.id}`)}>Open</SecondaryButton>
-                  <button data-testid={`del-flow-${f.id}`} onClick={() => remove(f.id)} className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"><Trash2 className="h-4 w-4" /></button>
-                </div>
-              </motion.div>
+              </div>
             );
           })}
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Create sequence</DialogTitle></DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5"><Label>Sequence name</Label>
-              <Input data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenters rotation" autoFocus onKeyDown={(e) => e.key === "Enter" && create()} /></div>
-            <div className="flex justify-end gap-2 pt-1">
-              <SecondaryButton onClick={() => setOpen(false)}>Cancel</SecondaryButton>
-              <PrimaryButton data-testid="create-flow-confirm" onClick={create}>Create</PrimaryButton>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <NewFlow open={creating} onClose={() => setCreating(false)} workspaceId={current} />
+      <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {removing?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The overlays in it stay.{dependents.length > 0 && ` ${dependents.map((f) => f.name).join(", ")} will no longer start after it.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={remove} data-testid="confirm-delete-flow">Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppLayout>
   );
 }

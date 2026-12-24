@@ -20,7 +20,7 @@ import logging
 from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 from datetime import datetime, timezone, timedelta
-from typing import List, Literal, Optional, Any, Dict
+from typing import Annotated, List, Literal, Optional, Any, Dict
 from urllib.parse import urlsplit
 
 import jwt
@@ -346,8 +346,38 @@ class PancarteInput(BaseModel):
     elements: List[Dict[str, Any]] = []
     workspace_id: Optional[str] = None
 
+_CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+ClockTime = Annotated[str, Field(pattern=_CLOCK)]
+Weekday = Annotated[int, Field(ge=0, le=6)]        # 0 = Sunday, like Date.getDay()
+
+class FlowTrigger(BaseModel):
+    """One reason for a flow to start. A flow without triggers only starts by hand."""
+    id: str = Field(min_length=1, max_length=64)
+    type: Literal["always", "every", "times", "data", "flow"]
+    # every: clock-aligned minutes, optionally only between two clock times
+    minutes: Optional[float] = Field(default=None, ge=1, le=1440)
+    start: Optional[ClockTime] = None
+    end: Optional[ClockTime] = None
+    # times: fixed clock times
+    times: Optional[List[ClockTime]] = Field(default=None, max_length=200)
+    # every + times: only on these weekdays (none = every day)
+    days: Optional[List[Weekday]] = Field(default=None, max_length=7)
+    # data: a field of an API source
+    sourceId: Optional[str] = Field(default=None, max_length=64)
+    fieldKey: Optional[str] = Field(default=None, max_length=200)
+    match: Optional[Literal["change", "equals", "contains"]] = None
+    value: Optional[str] = Field(default=None, max_length=500)
+    # flow: another flow in the same scene
+    flowId: Optional[str] = Field(default=None, max_length=64)
+    on: Optional[Literal["start", "end"]] = None
+    # data + flow: wait this many seconds before starting
+    delay: Optional[float] = Field(default=None, ge=0, le=86400)
+
 class FlowInput(BaseModel):
     name: str
+    triggers: Optional[List[FlowTrigger]] = Field(default=None, max_length=50)  # None = derived from the legacy repeat fields
+    after: Optional[Literal["loop", "stop", "wait"]] = None  # what happens after the last overlay (wait uses repeatEvery)
+    retrigger: Optional[Literal["ignore", "restart"]] = None  # triggered again while playing
     interval: int = 5
     entrance: str = "fade"
     entranceDuration: float = 0.6
@@ -1446,6 +1476,10 @@ async def delete_pancarte(pid: str, user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 # Flows (ordered sequences of pancartes) CRUD
 # ---------------------------------------------------------------------------
+def flow_trigger_fields(body: FlowInput) -> dict:
+    triggers = None if body.triggers is None else [t.model_dump(exclude_none=True) for t in body.triggers]
+    return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore"}
+
 @api_router.get("/flows")
 async def list_flows(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
     q = {"user_id": user["id"]}
@@ -1462,6 +1496,7 @@ async def create_flow(body: FlowInput, user: dict = Depends(get_current_user)):
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
         "name": body.name, "interval": body.interval, "entrance": body.entrance,
+        **flow_trigger_fields(body),
         "entranceDuration": body.entranceDuration, "pancarte_ids": body.pancarte_ids,
         "durations": body.durations, "playouts": body.playouts,
         "repeat": body.repeat or "loop", "repeatEvery": body.repeatEvery,
@@ -1513,6 +1548,7 @@ async def update_flow(fid: str, body: FlowInput, user: dict = Depends(get_curren
         raise HTTPException(status_code=404, detail="Flow not found")
     await db.flows.update_one({"id": fid}, {"$set": {
         "name": body.name, "interval": body.interval, "entrance": body.entrance,
+        **flow_trigger_fields(body),
         "entranceDuration": body.entranceDuration, "pancarte_ids": body.pancarte_ids,
         "durations": body.durations, "playouts": body.playouts,
         "repeat": body.repeat or "loop", "repeatEvery": body.repeatEvery,
@@ -1622,12 +1658,13 @@ async def expand_scene_flows(scene: dict) -> dict:
         pans = []
         disabled = set(pl.get("disabledPancartes") or [])
         if flow and pl.get("enabled", True) is not False:
-            for pid in flow.get("pancarte_ids", []):
+            for pos, pid in enumerate(flow.get("pancarte_ids", [])):
                 if pid in disabled:
                     continue
                 pan = await find_owned("pancartes", owner, pid)
                 if pan:
-                    pans.append(without_owner(pan))
+                    # _pos: the same overlay can be in a flow twice, each time with its own duration
+                    pans.append({**without_owner(pan), "_pos": pos})
         pl["_pancartes"] = pans
     return scene
 
@@ -2166,29 +2203,62 @@ function waitMediaEnd(root, cb, fallbackSec){
   return function(){ done=true; timers.forEach(clearTimeout); if(v){ try{ v.removeEventListener('ended', finish); }catch(e){} } };
 }
 
-// Next scheduled start (ms epoch) strictly after fromMs, for repeat='schedule'.
-function nextStartMs(flow, fromMs){
-  var from = new Date(fromMs);
-  if(flow && flow.scheduleMode==='times' && flow.scheduleTimes && flow.scheduleTimes.length){
-    var best=null;
-    for(var dday=0; dday<2; dday++){
-      for(var i=0;i<flow.scheduleTimes.length;i++){
-        var parts=String(flow.scheduleTimes[i]).split(':');
-        var hh=parseInt(parts[0],10)||0, mm=parseInt(parts[1],10)||0;
-        var d=new Date(from.getFullYear(),from.getMonth(),from.getDate()+dday,hh,mm,0,0);
-        if(d.getTime()>fromMs+500 && (best===null || d.getTime()<best)) best=d.getTime();
-      }
-      if(best!==null) break;
-    }
-    return best!==null ? best : fromMs+60000;
-  }
-  // everyMin: clock-aligned from midnight
-  var n=Math.max(1,(flow&&flow.scheduleEveryMin!=null?flow.scheduleEveryMin:15));
-  var midnight=new Date(from.getFullYear(),from.getMonth(),from.getDate(),0,0,0,0).getTime();
-  var minsSince=(fromMs-midnight)/60000;
-  var nextSlot=(Math.floor(minsSince/n)+1)*n;
-  return midnight + nextSlot*60000;
+// [flow-triggers] Same rules as frontend/src/lib/flow.js; flow.test.js compares the two.
+function flowTriggers(flow){
+  if(!flow) return [];
+  if(flow.triggers) return flow.triggers;
+  var r = flow.repeat || (flow.loop===false ? 'once' : 'loop');
+  if(r!=='schedule') return [{id:'legacy', type:'always'}];
+  if(flow.scheduleMode==='times') return [{id:'legacy', type:'times', times:flow.scheduleTimes||[]}];
+  return [{id:'legacy', type:'every', minutes:flow.scheduleEveryMin!=null?flow.scheduleEveryMin:15}];
 }
+function flowAfter(flow){
+  if(flow && flow.after) return flow.after;
+  var r = (flow && flow.repeat) || (flow && flow.loop===false ? 'once' : 'loop');
+  return r==='loop' ? 'loop' : (r==='interval' ? 'wait' : 'stop');
+}
+function clockMin(t){ var p=String(t).split(':'); return (parseInt(p[0],10)||0)*60 + (parseInt(p[1],10)||0); }
+// Next start (ms epoch) after fromMs of one time trigger, or null.
+function nextTriggerMs(t, fromMs){
+  var from=new Date(fromMs);
+  for(var day=0; day<8; day++){
+    var date=new Date(from.getFullYear(), from.getMonth(), from.getDate()+day);
+    if(t.days && t.days.length && t.days.indexOf(date.getDay())<0) continue;
+    var mins=[];
+    if(t.type==='times'){ mins=(t.times||[]).map(clockMin).sort(function(a,b){ return a-b; }); }
+    else if(t.type==='every'){
+      var n=Math.max(1, t.minutes||15), s=t.start?clockMin(t.start):0, e=t.end?clockMin(t.end):1439;
+      for(var m=0; m<1440; m+=n){ if(s<=e ? (m>=s && m<=e) : (m>=s || m<=e)) mins.push(m); }
+    }
+    for(var i=0;i<mins.length;i++){
+      var at=new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, Math.round(mins[i]*60)).getTime();
+      if(at>fromMs+500) return at;
+    }
+  }
+  return null;
+}
+function nextStartMs(flow, fromMs){
+  var best=null;
+  flowTriggers(flow).forEach(function(t){
+    if(t.type!=='every' && t.type!=='times') return;
+    var at=nextTriggerMs(t, fromMs);
+    if(at!==null && (best===null || at<best)) best=at;
+  });
+  return best;
+}
+// Whether a data trigger fires when its field goes from prev to next (prev undefined = first look).
+function dataFires(t, prev, next){
+  if(prev===undefined) return false;
+  var a=String(prev==null?'':prev).trim(), b=String(next==null?'':next).trim();
+  if(a===b) return false;
+  if(t.match==='equals' || t.match==='contains'){
+    var want=String(t.value||'').trim().toLowerCase(); if(!want) return false;
+    var hit=function(x){ x=x.toLowerCase(); return t.match==='equals' ? x===want : x.indexOf(want)>=0; };
+    return hit(b) && !hit(a);
+  }
+  return b!=='';
+}
+// [/flow-triggers]
 function fmtCountdown(ms){
   if(ms<0) ms=0;
   var s=Math.floor(ms/1000), h=Math.floor(s/3600), m=Math.floor((s%3600)/60), ss=s%60;
@@ -2222,7 +2292,8 @@ var placements = [];
   var fIntro = (flow && flow.intro) || sc.intro || null;
   var fTrans = (flow && flow.transition) || null;
   var fOutro = (flow && flow.outro) || sc.outro || null;
-  var repeat = (flow && flow.repeat) || (flow && flow.loop===false ? 'once' : 'loop');
+  var triggers = flowTriggers(flow);
+  var after = flowAfter(flow);
   var introNode = buildOverlayNode(fIntro);
   var transNode = buildOverlayNode(fTrans);
   var outroNode = buildOverlayNode(fOutro);
@@ -2232,7 +2303,7 @@ var placements = [];
 
   var cur={clocks:[],apis:[],images:[]};
   function partSec(o, def){ if(!o) return def; if(o.seconds!=null) return Math.max(0.2, o.seconds); if(o.leadSeconds!=null) return Math.max(0.2, o.leadSeconds); return def; }
-  function panPos(i){ var pan=pans[((i%pans.length)+pans.length)%pans.length]; return (flow&&flow.pancarte_ids?flow.pancarte_ids:[]).indexOf(pan.id); }
+  function panPos(i){ return pans[((i%pans.length)+pans.length)%pans.length]._pos; }
   function durFor(i){
     var d = (flow && flow.interval!=null) ? flow.interval : 5;
     var pos = panPos(i);
@@ -2301,48 +2372,90 @@ var placements = [];
     }
   }
   function hideEverything(){ hideParts(); seriesLayer.style.display='none'; }
-  var waitUntil=0, stopped=false;
-  function enterWait(untilMs){
-    clearTmr(); hideEverything(); waitUntil=untilMs;
-    if(flow && flow.showCountdown){ cdNode.style.display='flex'; cdLabel.textContent=(flow.countdownLabel||'Starts in'); }
+  // nextTimed: next clock trigger. waitUntil: end of the pause when the flow repeats by itself.
+  var waitUntil=0, nextTimed=null, stopped=false, playing=false, delays=[];
+  function clearDelays(){ delays.forEach(clearTimeout); delays=[]; }
+  function nextAt(){ return waitUntil && (nextTimed===null || waitUntil<nextTimed) ? waitUntil : nextTimed; }
+  function idle(){
+    clearTmr(); hideEverything(); playing=false;
+    var show=!!(flow && flow.showCountdown && nextAt());
+    cdNode.style.display=show?'flex':'none';
+    if(show) cdLabel.textContent=(flow.countdownLabel||'Starts in');
   }
   function onEnd(){
-    if(stopped){ clearTmr(); hideEverything(); cdNode.style.display='none'; return; }
-    if(repeat==='once'){ clearTmr(); hideEverything(); cdNode.style.display='none'; return; }
-    if(repeat==='interval'){ enterWait(Date.now()+Math.max(1,(flow&&flow.repeatEvery!=null?flow.repeatEvery:5))*60000); return; }
-    if(repeat==='schedule'){ enterWait(nextStartMs(flow, Date.now())); return; }
+    playing=false;
+    if(flow) flowEvent(flow.id, 'end');
+    if(after==='loop'){ start(); }
+    else {
+      waitUntil = after==='wait' ? Date.now()+Math.max(0.1,(flow&&flow.repeatEvery!=null?flow.repeatEvery:5))*60000 : 0;
+      idle();
+    }
+  }
+  function start(){
+    if(stopped) return;
+    waitUntil=0; preRendered=-1; preRenderedNode=null; cdNode.style.display='none'; playing=true;
+    stepArr=buildSteps(); play(0);
+    if(flow) flowEvent(flow.id, 'start');
+  }
+  // A trigger went off. While the flow is on screen it is ignored, unless it should start over.
+  function fire(delay){
+    if(stopped || !pans.length) return;
+    if(delay>0){ delays.push(setTimeout(function(){ fire(0); }, delay*1000)); return; }
+    if(playing && !(flow && flow.retrigger==='restart')) return;
     start();
   }
-  function start(){ if(stopped) return; waitUntil=0; cdNode.style.display='none'; stepArr=buildSteps(); play(0); }
   // Interrupt: break off whatever is on screen now, play the outro (if any), then stay hidden.
   function stopNow(){
-    stopped=true; clearTmr(); waitUntil=0; cdNode.style.display='none';
+    stopped=true; playing=false; clearTmr(); clearDelays(); waitUntil=0; cdNode.style.display='none';
     if(outroNode){ seriesLayer.style.display='none'; hideParts(); outroNode.style.display='block'; restartPart(outroNode);
       tmr=setTimeout(function(){ if(outroNode) outroNode.style.display='none'; hideEverything(); }, partSec(fOutro,3)*1000); }
     else { hideEverything(); }
   }
-  function resume(){ stopped=false; if(repeat==='schedule'){ enterWait(nextStartMs(flow, Date.now())); } else { start(); } }
-  if(pans.length){
-    if(flow && flow.paused){ stopped=true; hideEverything(); }
-    else if(repeat==='schedule'){ enterWait(nextStartMs(flow, Date.now())); }
-    else { start(); }
+  // Ready for the triggers again; an "always" flow starts right away.
+  function arm(){
+    stopped=false; nextTimed=nextStartMs(flow, Date.now());
+    if(triggers.some(function(t){ return t.type==='always'; })) start(); else idle();
   }
+  function startNow(){ if(!pans.length) return; stopped=false; me._paused=false; nextTimed=nextStartMs(flow, Date.now()); start(); }
 
   function tickPlacement(nowMs){
     if(stopped) return;
-    if(waitUntil){
-      if(flow && flow.showCountdown){ cdTime.textContent=fmtCountdown(waitUntil-nowMs); }
-      if(nowMs>=waitUntil){ start(); }
-    }
+    var due=false;
+    if(nextTimed && nowMs>=nextTimed){ nextTimed=nextStartMs(flow, nowMs); due=true; }
+    if(waitUntil && nowMs>=waitUntil){ waitUntil=0; due=true; }
+    if(due) fire(0);
+    if(!playing && nextAt()) cdTime.textContent=fmtCountdown(nextAt()-nowMs);
+  }
+  var seen={};
+  function onValues(values){
+    triggers.forEach(function(t){
+      if(t.type!=='data') return;
+      var key=t.sourceId+':'+t.fieldKey; if(!(key in values)) return;
+      var next=values[key];
+      if(dataFires(t, seen[t.id], next)) fire(t.delay||0);
+      // A blank value is a gap in the source, not something to compare the next value with.
+      if(seen[t.id]===undefined || t.match==='equals' || t.match==='contains' || String(next==null?'':next).trim()!=='') seen[t.id]=next;
+    });
+  }
+  function onFlowEvent(fid, what){
+    if(flow && fid===flow.id) return;
+    triggers.forEach(function(t){ if(t.type==='flow' && t.flowId===fid && (t.on||'end')===what) fire(t.delay||0); });
   }
 
-  placements.push({pl:pl, flow:flow, pans:pans, cont:cont, seriesLayer:seriesLayer,
-    getCur:function(){return cur;}, tickPlacement:tickPlacement, _state:null,
-    _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:function(){ if(pans.length){ stopped=false; start(); } },
+  var me={pl:pl, flow:flow, pans:pans, cont:cont, seriesLayer:seriesLayer,
+    getCur:function(){return cur;}, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
+    boot:function(){ if(!pans.length) return; if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
+    _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
     _lastStop:(flow && flow.manual_stop) || 0, stopNow:stopNow,
-    _paused:!!(flow && flow.paused), setPaused:function(p){ if(p){ if(!stopped) stopNow(); } else { resume(); } }});
+    _paused:!!(flow && flow.paused), setPaused:function(p){ if(!pans.length) return; if(p){ if(!stopped) stopNow(); } else { arm(); } }};
+  placements.push(me);
 });
-
+// Tells the other flows in this scene that a flow started or ended. Not in the same call
+// stack, so flows that start each other can never recurse.
+function flowEvent(fid, what){
+  setTimeout(function(){ placements.forEach(function(f){ f.onFlowEvent(fid, what); }); }, 0);
+}
+placements.forEach(function(f){ f.boot(); });
 function showTimedPart(node, on){
   if(!node) return;
   if(on){ if(node.style.display!=='block'){ node.style.display='block'; node.style.animation='clara-in-fade .4s ease-out both'; } }
@@ -2410,7 +2523,7 @@ async function poll(){
     lastValues = data;
     updateApis(apiEls, data);
     updateImages(imageApis, data);
-    placements.forEach(function(f){ updateApis(f.getCur().apis, data); updateImages(f.getCur().images, data); });
+    placements.forEach(function(f){ f.onValues(data); updateApis(f.getCur().apis, data); updateImages(f.getCur().images, data); });
   }catch(e){}
 }
 setInterval(poll, 5000); poll();
@@ -2425,8 +2538,14 @@ setInterval(poll, 5000); poll();
       .then(function(r){ return r.json(); })
       .then(function(d){
         if(!d) return;
-        if(d.triggers){ placements.forEach(function(f){ if(!f.flow) return; var t=d.triggers[f.flow.id]; if(t && t>(f._lastTrig||0)){ f._lastTrig=t; if(f.triggerNow) f.triggerNow(); } }); }
-        if(d.stops){ placements.forEach(function(f){ if(!f.flow) return; var t=d.stops[f.flow.id]; if(t && t>(f._lastStop||0)){ f._lastStop=t; if(f.stopNow) f.stopNow(); } }); }
+        placements.forEach(function(f){
+          if(!f.flow) return;
+          var t=(d.triggers||{})[f.flow.id]||0, st=(d.stops||{})[f.flow.id]||0;
+          var go=t>(f._lastTrig||0), halt=st>(f._lastStop||0);
+          f._lastTrig=Math.max(t, f._lastTrig||0); f._lastStop=Math.max(st, f._lastStop||0);
+          // Pressed both since the last look: only the last button counts.
+          if(go && (!halt || t>=st)) f.triggerNow(); else if(halt){ f.stopNow(); f._paused=true; }
+        });
         if(d.paused){ placements.forEach(function(f){ if(!f.flow) return; var p=!!d.paused[f.flow.id]; if(p!==f._paused){ f._paused=p; if(f.setPaused) f.setPaused(p); } }); }
         if(!d.v) return;
         if(!_ver){ _ver = d.v; return; }
@@ -2513,6 +2632,9 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         flow = await find_owned("flows", owner, pl.get("flow_id"))
         if not flow:
             continue
+        for trig in flow.get("triggers") or []:
+            if trig.get("type") == "data":
+                await add_key(trig.get("sourceId"), trig.get("fieldKey"))
         for pid in flow.get("pancarte_ids", []):
             pan = await find_owned("pancartes", owner, pid)
             if not pan:

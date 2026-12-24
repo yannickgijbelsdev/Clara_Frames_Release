@@ -1,6 +1,6 @@
 import {
-  Activity, CircleHelp, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, ListVideo, MonitorPlay,
-  Package, PanelTop, Type, Users,
+  Activity, CircleHelp, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, MonitorPlay,
+  Package, PanelTop, Type, Users, Workflow,
 } from "lucide-react";
 
 // Groups are split by a thin line in the side menu.
@@ -11,7 +11,7 @@ export const navGroups = (user) => [
   [
     { to: "/scenes", label: "Scenes", icon: MonitorPlay },
     { to: "/overlays", label: "Overlays", icon: PanelTop },
-    { to: "/sequences", label: "Sequences", icon: ListVideo },
+    { to: "/flows", label: "Flows", icon: Workflow },
     { to: "/timeline", label: "Timeline", icon: Activity },
   ],
   [

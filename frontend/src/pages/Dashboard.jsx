@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronRight, Database, Inbox, MonitorPlay, Pause } from "lucide-react";
 import api from "@/lib/api";
-import { fmtClock, fmtCountdown, nextStartMs } from "@/lib/schedule";
+import { nextStartMs } from "@/lib/flow";
+import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import AppLayout from "@/components/AppLayout";
 import SceneCanvas from "@/components/SceneCanvas";
 import LoadingSkeleton from "@/components/shell/LoadingSkeleton";
@@ -37,11 +38,11 @@ function Card({ title, action, onAction, children, i = 0, testId }) {
 const rowClass = "w-full flex items-center gap-3 py-2.5 border-b border-zinc-100 last:border-0 text-left hover:opacity-80";
 
 function NextUp({ flows, now, onOpen, onAll }) {
-  const next = flows.filter((f) => f.repeat === "schedule" && !f.paused)
-    .map((f) => ({ flow: f, at: nextStartMs(f, now) })).sort((a, b) => a.at - b.at).slice(0, 5);
+  const next = flows.filter((f) => !f.paused)
+    .map((f) => ({ flow: f, at: nextStartMs(f, now) })).filter((x) => x.at !== null).sort((a, b) => a.at - b.at).slice(0, 5);
   return (
     <Card title="Next up" action="Timeline" onAction={onAll} i={5} testId="dashboard-nextup">
-      {next.length === 0 ? <p className="text-sm text-zinc-500">No sequences on a schedule.</p> : next.map(({ flow, at }) => (
+      {next.length === 0 ? <p className="text-sm text-zinc-500">No flows on the clock.</p> : next.map(({ flow, at }) => (
         <button key={flow.id} type="button" onClick={() => onOpen(flow)} className={rowClass}>
           <span className="w-12 shrink-0 text-sm font-semibold text-zinc-900 tabular-nums">{fmtClock(at)}</span>
           <span className="min-w-0 flex-1 text-sm text-zinc-900 truncate">{flow.name}</span>
@@ -85,7 +86,7 @@ export default function Dashboard() {
     const paused = data.flows.filter((f) => f.paused).length;
     return [
       unread > 0 && { id: "messages", icon: Inbox, tint: "bg-sky-50 text-sky-600", value: unread, label: `unread ${plural(unread, "message")}`, to: "/messages" },
-      paused > 0 && { id: "paused", icon: Pause, tint: "bg-amber-50 text-amber-700", value: paused, label: `paused ${plural(paused, "sequence")}`, to: "/timeline" },
+      paused > 0 && { id: "paused", icon: Pause, tint: "bg-amber-50 text-amber-700", value: paused, label: `paused ${plural(paused, "flow")}`, to: "/timeline" },
       { id: "scenes", icon: MonitorPlay, tint: "bg-brand-50 text-brand-600", value: data.scenes.length, label: plural(data.scenes.length, "scene"), to: "/scenes" },
       { id: "sources", icon: Database, tint: "bg-emerald-50 text-emerald-600", value: data.sources.length, label: `API ${plural(data.sources.length, "source")}`, to: "/sources" },
     ].filter(Boolean);
@@ -134,7 +135,7 @@ export default function Dashboard() {
                   </button>
                 ))}
               </Card>
-              <NextUp flows={data.flows} now={now} onOpen={(f) => nav(`/sequences/${f.id}`)} onAll={() => nav("/timeline")} />
+              <NextUp flows={data.flows} now={now} onOpen={(f) => nav(`/flows/${f.id}`)} onAll={() => nav("/timeline")} />
             </div>
           </>
         )}
