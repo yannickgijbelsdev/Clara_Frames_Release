@@ -1,6 +1,7 @@
 """The mixer: which input is live, the fades, the overlays and the sound."""
 import logging
 import re
+import sys
 import threading
 import time
 import uuid
@@ -332,12 +333,15 @@ class Engine:
 
     def _mix_loop(self):
         """Moves pictures and sound to where they should be, 200 times a second at most."""
-        last = time.monotonic()
+        last, awake = time.monotonic(), False
         while not self._mixing.wait(0.005):
             now = time.monotonic()
             passed, last = now - last, now
             step = passed / self._fade if self._fade else 1
             sound_step = passed / max(self._fade, 0.03)  # a few hundredths, so a cut does not click
+            if awake != self.on_air:
+                awake = self.on_air
+                keep_awake(awake)
             covered = self._gains.get(self.live, [0, 0])[0] >= 1
             for source in list(self.sources.values()):
                 spec, slot = source.spec, source.slot
@@ -509,6 +513,13 @@ class Engine:
         out = {i: s.level for i, s in list(self.sources.items()) if s.level}
         out["program"] = self.program.level if self.program else []
         return out
+
+
+def keep_awake(on: bool):
+    """Windows must not go to sleep during a broadcast. This counts for the thread that asks it."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x3 if on else 0))
 
 
 def text(value, longest=120) -> str:
