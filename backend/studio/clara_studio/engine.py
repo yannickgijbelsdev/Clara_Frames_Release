@@ -7,6 +7,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from .clara import ClaraError, ClaraOutput, call
 from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
 from .gst import Gst
@@ -19,7 +20,7 @@ log = logging.getLogger("studio")
 MAX_INPUTS, MAX_OVERLAYS = 10, 4
 MIX_LATENCY = 80 * Gst.MSECOND
 KINDS = ("camera", "audio", "ndi", "sdi", "url", "test")
-OUTPUTS = ("rtmp", "srt", "record", "ndi", "sdi")
+OUTPUTS = ("rtmp", "srt", "clara", "record", "ndi", "sdi")
 OVERLAY_PATH = re.compile(r"/api/public/(scene|overlay)/[\w-]+/overlay")
 
 
@@ -397,7 +398,8 @@ class Engine:
     def on_air(self) -> bool:
         return bool(self.outputs)
 
-    def save_output(self, kind=None, name=None, id=None, url=None, key=None, device=None, interlaced=None, **_):
+    def save_output(self, kind=None, name=None, id=None, url=None, key=None, device=None, interlaced=None,
+                    site=None, endpoint=None, endpoint_name=None, **_):
         with self.lock:
             spec = dict(self._spec("outputs", id)) if id else {"id": uuid.uuid4().hex, "kind": kind}
             if spec["kind"] not in OUTPUTS:
@@ -413,6 +415,15 @@ class Engine:
                     (rtmp_location if spec["kind"] == "rtmp" else srt_location)(spec["url"], spec.get(SECRET, ""))
                 except ValueError as e:
                     raise Problem(str(e)) from None
+            if spec["kind"] == "clara":
+                spec["site"] = text(site) or spec.get("site", "")
+                spec["endpoint"] = text(endpoint) or spec.get("endpoint", "")
+                spec["endpoint_name"] = text(endpoint_name) or spec.get("endpoint_name", "")
+                self._clara_key(spec["site"])
+                if not spec["endpoint"]:
+                    raise Problem("Choose a video endpoint")
+                if any(s["kind"] == "clara" and s["endpoint"] == spec["endpoint"] and s["id"] != spec["id"] for s in self.conf["outputs"]):
+                    raise Problem("There is already an output to this video endpoint")
             if spec["kind"] == "sdi":
                 spec["device"] = int(device if device is not None else spec["device"])
                 spec["interlaced"] = bool(interlaced if interlaced is not None else spec.get("interlaced"))
@@ -438,7 +449,8 @@ class Engine:
             if spec["kind"] == "sdi" and any(
                     s["kind"] == "sdi" and s["device"] == spec["device"] for s in self.conf["inputs"]):
                 raise Problem("This SDI connection is already used as an input")
-            output = Output(self, spec)
+            output = (ClaraOutput(self, spec, self._clara_key(spec["site"])) if spec["kind"] == "clara"
+                      else Output(self, spec))
             if output.encoded and not self.encoder:
                 self.encoder = Encoder(self)
                 self.encoder.start()
@@ -467,6 +479,43 @@ class Engine:
         for output in self.outputs_running:
             if not output.encoded:
                 output.push(sample, is_video)
+
+    # -- the video endpoints of Clara
+    def _clara_key(self, site) -> str:
+        found = next((c for c in self.conf["clara"] if c["id"] == site), None)
+        if not found:
+            raise Problem("Connect this site of Clara first")
+        return found["key"]
+
+    def connect_clara(self, key):
+        """Connect the site that the key belongs to. A new key for a known site takes the place of the old one."""
+        key = text(key, 200)
+        site = self._ask_clara(key)["site"]
+        with self.lock:
+            self.conf["clara"] = [c for c in self.conf["clara"] if c["id"] != site["id"]] + [
+                {"id": site["id"], "name": site["name"], "key": key}]
+            self._save()
+        return site["id"]
+
+    def disconnect_clara(self, site):
+        with self.lock:
+            if any(s["kind"] == "clara" and s["site"] == site for s in self.conf["outputs"]):
+                raise Problem("Remove the outputs to this site first")
+            self.conf["clara"] = [c for c in self.conf["clara"] if c["id"] != site]
+            self._save()
+
+    def clara_endpoints(self, site):
+        return self._ask_clara(self._clara_key(site))["endpoints"]
+
+    def add_clara_endpoint(self, site, name):
+        return self._ask_clara(self._clara_key(site), "POST", "/endpoints", {"name": text(name) or "Live"})
+
+    @staticmethod
+    def _ask_clara(key, method="GET", path="", data=None):
+        try:
+            return call(key, method, path, data)
+        except ClaraError as e:
+            raise Problem(f"{e}. Make a new one in Clara" if e.code == 401 else str(e)) from None
 
     # -- settings
     def set_format(self, format=None, bitrate=None, record_dir=None, **_):
@@ -506,6 +555,7 @@ class Engine:
             "overlays": [{**view(s), "on": s["id"] in self.overlays_on} for s in list(conf["overlays"])],
             "outputs": [view_output(s) for s in list(conf["outputs"])],
             "encoder": {"name": self.encoder.used, "state": self.encoder.state, "error": self.encoder.error} if self.encoder else None,
+            "clara": [{"id": c["id"], "name": c["name"]} for c in conf["clara"]],
             "devices": self.device_list, "can": self.capabilities,
         }
 

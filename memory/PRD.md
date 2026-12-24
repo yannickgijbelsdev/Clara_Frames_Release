@@ -15,6 +15,7 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 - Timeline stream monitoring (HLS + Vimeo) met audio-meters.
 
 - Studio (`/studio`): mixen en uitzenden zonder vMix. Het programma in `backend/studio` draait op de studio-pc (camera's, NDI, SDI, overlays, RTMP, SRT, opname) en luistert op `ws://127.0.0.1:47800`; de pagina is de bediening. `GET /api/studio/download` geeft de installer. Verhoog `__version__` in `backend/studio/clara_studio/__init__.py` bij elke wijziging, dan meldt de pagina de nieuwe versie.
+- Studio naar Clara: de uitvoer "Clara Video Endpoint" (`clara_studio/clara.py`) stuurt stukken video van vier seconden via de API van Clara (`/api/video-link`, met een koppelsleutel per site uit Clara > Video endpoints > Connect Clara Frames). Clara toont ze met een eigen speler; YouTube is niet nodig.
 
 - Stream Deck (`/stream-deck`): plugin voor Elgato Stream Deck in `backend/streamdeck` (zie README daar). Bedient de Studio rechtstreeks op dezelfde pc en flows via `/api/streamdeck/*` met een eigen sleutel per toestel. Verhoog `Version` in `manifest.json` bij elke wijziging en commit de gebouwde bestanden mee.
 

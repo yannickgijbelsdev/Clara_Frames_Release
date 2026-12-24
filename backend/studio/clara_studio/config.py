@@ -1,4 +1,4 @@
-"""Settings on the studio computer. Stream keys stay in this file and never leave it."""
+"""Settings on the studio computer. Stream keys and connection keys stay in this file and never leave it."""
 import copy
 import json
 import os
@@ -16,6 +16,7 @@ FORMATS = {
 }
 
 DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], "outputs": [],
+            "clara": [],  # connected sites of Clara: id, name, key
             "transition_ms": 500, "record_dir": ""}
 
 

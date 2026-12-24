@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
 
 const KINDS = { camera: "Camera", audio: "Sound", ndi: "NDI", sdi: "SDI", url: "Stream", test: "Test picture" };
-const OUTPUTS = { rtmp: "RTMP stream", srt: "SRT stream", record: "Recording", ndi: "NDI", sdi: "SDI" };
+const OUTPUTS = { rtmp: "RTMP stream", srt: "SRT stream", clara: "Clara", record: "Recording", ndi: "NDI", sdi: "SDI" };
 const INPUT_STATE = {
   starting: ["neutral", "Starting"], running: ["green", "Ready"], no_signal: ["amber", "No signal"],
   retrying: ["red", "Not connected"], stopped: ["neutral", "Off"],
@@ -239,6 +239,83 @@ function OverlayPanel({ state, send, scenes }) {
   );
 }
 
+// Clara makes the connection key, one for each site.
+const CLARA = "https://clr.koodh.com";
+
+/** Which video endpoint of which Clara site gets the broadcast. */
+function ClaraTarget({ sites, send, value, onChange }) {
+  const { site, endpoint } = value;
+  const [connecting, setConnecting] = useState(sites.length === 0);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [endpoints, setEndpoints] = useState(null);
+  const [error, setError] = useState("");
+  const known = sites.some((s) => s.id === site);
+
+  useEffect(() => {
+    if (!known) return undefined;
+    let current = true;
+    setEndpoints(null);
+    setError("");
+    send("clara_endpoints", { site }).then((found) => current && setEndpoints(found), (e) => current && setError(e.message));
+    return () => { current = false; };
+  }, [site, known, send]);
+
+  const connect = async () => {
+    setBusy(true);
+    const id = await run(send("connect_clara", { key }));
+    setBusy(false);
+    if (id) { setKey(""); setConnecting(false); onChange({ site: id, endpoint: "" }); }
+  };
+  const disconnect = () => run(send("disconnect_clara", { site }).then(() => { onChange({ site: "", endpoint: "" }); setConnecting(sites.length < 2); }));
+
+  if (connecting) {
+    return (
+      <div className="space-y-1.5">
+        <Label htmlFor="clara-key">Connection key of Clara</Label>
+        <div className="flex gap-2">
+          <Input id="clara-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="clv_…" data-testid="clara-key"
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (key.trim()) connect(); } }} />
+          <SecondaryButton onClick={connect} disabled={busy || !key.trim()} data-testid="clara-connect">{busy ? "Connecting" : "Connect"}</SecondaryButton>
+        </div>
+        <p className="text-[12px] text-zinc-500">
+          Make one in <a className="underline" href={CLARA} target="_blank" rel="noreferrer">Clara</a> under Video endpoints, Connect Clara Frames. You do this once for each site.
+        </p>
+        {sites.length > 0 && <RowButton onClick={() => setConnecting(false)}>Back</RowButton>}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="space-y-1.5"><Label>Clara site</Label>
+        <div className="flex items-center gap-2">
+          <Select value={known ? site : ""} onValueChange={(id) => (id === "add" ? setConnecting(true) : onChange({ site: id, endpoint: "" }))}>
+            <SelectTrigger data-testid="clara-site"><SelectValue placeholder="Choose a site" /></SelectTrigger>
+            <SelectContent>
+              {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+              <SelectItem value="add">Connect another site</SelectItem>
+            </SelectContent>
+          </Select>
+          {known && <RowButton icon={Trash2} danger aria-label="Disconnect this site" title="Disconnect this site" onClick={disconnect} />}
+        </div></div>
+      {known && (
+        <div className="space-y-1.5"><Label>Video endpoint</Label>
+          {error ? <p className="text-[13px] text-rose-600">{error}</p> : (
+            <Select value={endpoints ? endpoint : ""} disabled={!endpoints} onValueChange={(id) => onChange({ site, endpoint: id, name: endpoints.find((x) => x.id === id)?.name })}>
+              <SelectTrigger data-testid="clara-endpoint"><SelectValue placeholder={endpoints ? "Choose a video endpoint" : "Loading"} /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="new">New video endpoint</SelectItem>
+                {(endpoints || []).map((x) => <SelectItem key={x.id} value={x.id}>{x.name}{x.is_live ? " (live now)" : ""}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          <p className="text-[12px] text-zinc-500">While you broadcast, this endpoint shows your live picture. Viewers are about 15 seconds behind.</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 function OutputDialog({ output, state, onClose, send }) {
   const isNew = !output.id;
   const [kind, setKind] = useState(output.kind || "rtmp");
@@ -248,22 +325,33 @@ function OutputDialog({ output, state, onClose, send }) {
   const [key, setKey] = useState("");
   const [device, setDevice] = useState(String(output.device ?? state.can.sdi_outputs?.[0]?.device ?? ""));
   const [interlaced, setInterlaced] = useState(!!output.interlaced);
+  const [clara, setClara] = useState({
+    site: output.site || state.clara?.[0]?.id || "", endpoint: output.endpoint || "", name: output.endpoint_name });
   const stream = kind === "rtmp" || kind === "srt";
-  const fallback = kind === "rtmp" ? SERVERS.find((s) => s.id === server).label : OUTPUTS[kind];
+  const fallback = kind === "rtmp" ? SERVERS.find((s) => s.id === server).label
+    : kind === "clara" ? clara.name || "Clara live" : OUTPUTS[kind];
   const pickKind = (k) => { setKind(k); setUrl(k === "rtmp" ? SERVERS[0].url : ""); setServer("youtube"); };
   const save = (e) => {
     e.preventDefault();
     const args = { name: name.trim() || fallback, ...(isNew ? { kind } : { id: output.id }) };
     if (stream) Object.assign(args, { url, key });
     if (kind === "sdi") Object.assign(args, { device: Number(device), interlaced });
-    run(send("save_output", args).then(onClose));
+    run((async () => {
+      if (kind === "clara") {
+        const made = clara.endpoint === "new" ? await send("add_clara_endpoint", { site: clara.site, name: args.name }) : null;
+        if (made) setClara({ site: clara.site, endpoint: made.id, name: made.name });
+        Object.assign(args, { site: clara.site, endpoint: made?.id || clara.endpoint, endpoint_name: made?.name || clara.name });
+      }
+      await send("save_output", args);
+      onClose();
+    })());
   };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isNew ? "Add output" : "Edit output"}</DialogTitle>
-          <DialogDescription>Stream keys are saved on the studio computer only.</DialogDescription>
+          <DialogDescription>Keys are saved on the studio computer only.</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
           {isNew && (
@@ -272,6 +360,7 @@ function OutputDialog({ output, state, onClose, send }) {
                 <SelectTrigger data-testid="output-kind"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="rtmp">Stream: YouTube, Facebook, Twitch, RTMP</SelectItem>
+                  {state.clara && <SelectItem value="clara">Clara Video Endpoint</SelectItem>}
                   <SelectItem value="srt">Stream: SRT</SelectItem>
                   <SelectItem value="record">Recording on this computer</SelectItem>
                   {state.can.ndi_out && <SelectItem value="ndi">NDI on the network</SelectItem>}
@@ -294,6 +383,7 @@ function OutputDialog({ output, state, onClose, send }) {
                 <Input id="out-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={output.has_key ? "Saved. Leave empty to keep it" : ""} /></div>
             </>
           )}
+          {kind === "clara" && <ClaraTarget sites={state.clara} send={send} value={clara} onChange={setClara} />}
           {kind === "sdi" && (
             <>
               <div className="space-y-1.5"><Label>Card</Label>
@@ -308,7 +398,7 @@ function OutputDialog({ output, state, onClose, send }) {
             <Input id="out-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={fallback} /></div>
           <div className="flex items-center gap-2 pt-1">
             {!isNew && <RowButton icon={Trash2} danger aria-label="Remove output" onClick={() => run(send("remove_output", { id: output.id }).then(onClose))} />}
-            <PrimaryButton type="submit" className="ml-auto" data-testid="output-save">Save</PrimaryButton>
+            <PrimaryButton type="submit" className="ml-auto" disabled={kind === "clara" && !clara.endpoint} data-testid="output-save">Save</PrimaryButton>
           </div>
         </form>
       </DialogContent>
