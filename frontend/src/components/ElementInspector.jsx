@@ -5,6 +5,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import api from "@/lib/api";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue } from "@/lib/fonts";
 
@@ -20,6 +24,29 @@ function RoundingControl({ sel, updateStyle }) {
         <button type="button" onClick={() => updateStyle({ borderRadius: 24 })} className="text-[11px] px-2 py-1 rounded-full border border-zinc-200 hover:bg-zinc-50" data-testid="radius-rounded">Rounded</button>
         <button type="button" onClick={() => updateStyle({ borderRadius: circle })} className="text-[11px] px-2 py-1 rounded-full border border-zinc-200 hover:bg-zinc-50" data-testid="radius-circle">Circle</button>
       </div>
+    </div>
+  );
+}
+
+function NowPlayingFields({ sel, updateProps, updateEl }) {
+  const { current } = useWorkspace();
+  const [designs, setDesigns] = useState(null);
+  useEffect(() => { if (current) api.get(`/now-playing?workspace_id=${current}`).then(({ data }) => setDesigns(data)).catch(() => {}); }, [current]);
+  const choose = (id) => {
+    const d = designs.find((x) => x.id === id);
+    updateProps({ designId: id });
+    // The first time, the element gets the size of the design.
+    if (!sel.props.designId) updateEl(sel.id, { w: d.width, h: d.height });
+  };
+  return (
+    <div className="space-y-1.5"><Label>Design</Label>
+      <Select value={sel.props.designId || ""} onValueChange={choose}>
+        <SelectTrigger data-testid="prop-now-playing"><SelectValue placeholder="Choose a design" /></SelectTrigger>
+        <SelectContent>{(designs || []).map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
+      </Select>
+      {sel.props.designId
+        ? <Link to={`/now-playing/${sel.props.designId}`} className="inline-block text-xs text-brand-600 font-medium">Style this design</Link>
+        : designs?.length === 0 && <p className="text-[11px] text-zinc-400">Make a design on the <Link to="/now-playing" className="text-brand-600 font-medium">Now playing</Link> page first.</p>}
     </div>
   );
 }
@@ -79,6 +106,8 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
           <RoundingControl sel={sel} updateStyle={updateStyle} />
         </>
       )}
+
+      {sel.type === "now_playing" && <NowPlayingFields sel={sel} updateProps={updateProps} updateEl={updateEl} />}
 
       {sel.type === "timed_text" && (
         <>
@@ -207,7 +236,7 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
         </>
       )}
 
-      {sel.type !== "image" && sel.type !== "overlay" && (
+      {!["image", "overlay", "now_playing"].includes(sel.type) && (
         <>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1.5"><Label>Font size</Label><Input type="number" value={sel.style.fontSize || 40} onChange={(e) => updateStyle({ fontSize: parseInt(e.target.value) || 40 })} className="text-sm" /></div>

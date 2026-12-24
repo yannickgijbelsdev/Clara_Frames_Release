@@ -12,7 +12,7 @@ export const MODES = {
   editor: {
     label: "Editor", hint: "Makes and changes scenes, overlays, flows, forms and assets.",
     home: "/dashboard", rights: ["messages", "view", "air", "edit"],
-    pages: ["/dashboard", "/scenes", "/overlays", "/flows", "/timeline", "/forms", "/messages", "/sources", "/media", "/assets", "/fonts", "/help"],
+    pages: ["/dashboard", "/scenes", "/overlays", "/now-playing", "/flows", "/timeline", "/forms", "/messages", "/sources", "/media", "/assets", "/fonts", "/help"],
   },
   presenter: {
     label: "Presenter", hint: "Only reads the messages and sees which camera is live.",

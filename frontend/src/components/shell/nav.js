@@ -1,5 +1,5 @@
 import {
-  Activity, CircleHelp, Clapperboard, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
+  Activity, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
   Package, PanelTop, RadioTower, Type, Users, Workflow,
 } from "lucide-react";
 
@@ -21,6 +21,7 @@ const allGroups = (user) => [
   [
     { to: "/scenes", label: "Scenes", icon: MonitorPlay },
     { to: "/overlays", label: "Overlays", icon: PanelTop },
+    { to: "/now-playing", label: "Now playing", icon: Disc3 },
     { to: "/flows", label: "Flows", icon: Workflow },
     { to: "/timeline", label: "Timeline", icon: Activity },
     { to: "/studio", label: "Studio", icon: RadioTower },

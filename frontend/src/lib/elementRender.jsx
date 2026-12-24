@@ -2,6 +2,7 @@ import { formatClock } from "@/lib/clock";
 import { useEffect, useState, useRef } from "react";
 import Hls from "hls.js";
 import api from "@/lib/api";
+import { NowPlayingElement } from "@/components/NowPlayingView";
 
 function vimeoId(url) {
   if (!url) return "";
@@ -140,6 +141,7 @@ export function ElementContent({ el, sourceValues }) {
       <span style={{ fontSize: 16, opacity: .6 }}>image</span>;
   }
   if (el.type === "clock") return <span>{formatClock(p.timezone, p.format)}</span>;
+  if (el.type === "now_playing") return <NowPlayingElement designId={p.designId} sourceValues={sourceValues} />;
   if (el.type === "ticker") return <Ticker el={el} />;
   if (el.type === "overlay") {
     const fit = el.style?.objectFit || "contain";

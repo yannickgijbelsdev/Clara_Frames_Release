@@ -17,6 +17,8 @@ import Presenter from "@/pages/Presenter";
 import StreamDeck from "@/pages/StreamDeck";
 import Pancartes from "@/pages/Pancartes";
 import PancarteEditor from "@/pages/PancarteEditor";
+import NowPlaying from "@/pages/NowPlaying";
+import NowPlayingEditor from "@/pages/NowPlayingEditor";
 import Flows from "@/pages/Flows";
 import FlowEditor from "@/pages/FlowEditor";
 import FlowLive from "@/pages/FlowLive";
@@ -84,6 +86,8 @@ function App() {
                 <Route path="/scenes/:id/export" element={<ExportPage />} />
                 <Route path="/overlays" element={<Pancartes />} />
                 <Route path="/overlays/:id" element={<PancarteEditor />} />
+                <Route path="/now-playing" element={<NowPlaying />} />
+                <Route path="/now-playing/:id" element={<NowPlayingEditor />} />
                 <Route path="/flows" element={<Flows />} />
                 <Route path="/flows/:id" element={<FlowEditor />} />
                 <Route path="/sequences/*" element={<OldSequences />} />

@@ -50,34 +50,6 @@ export default function Pancartes() {
     nav(`/overlays/${data.id}`);
   };
 
-  const createNowPlaying = async () => {
-    if (!current) return;
-    let sources = [];
-    try { const { data } = await api.get(`/sources?workspace_id=${current}`); sources = data; } catch (e) {}
-    const np = sources.find((s) => s.type === "builtin_nowplaying");
-    if (!np) {
-      toast.error("Create a 'Now Playing (radio)' source first under API Sources.");
-      return;
-    }
-    const { data } = await api.post("/pancartes", {
-      name: "Now Playing", width: 1920, height: 1080, background: { color: "#0b1020" }, workspace_id: current,
-      elements: [
-        { id: uid(), type: "image", x: 140, y: 280, w: 520, h: 520, rotation: 0, opacity: 1,
-          props: { name: "cover", src: "", sourceId: np.id, fieldKey: "artwork" }, style: { objectFit: "cover", borderRadius: 24 } },
-        { id: uid(), type: "text", x: 720, y: 300, w: 1060, h: 70, rotation: 0, opacity: 1,
-          props: { name: "label", text: "NOW PLAYING" }, style: { color: "#8ea2ff", fontSize: 40, fontWeight: 800, letterSpacing: 6, fontFamily: "'Outfit', sans-serif", textAlign: "left" } },
-        { id: uid(), type: "api_field", x: 720, y: 372, w: 1060, h: 170, rotation: 0, opacity: 1,
-          props: { name: "artist", sourceId: np.id, fieldKey: "artist", prefix: "", suffix: "" },
-          style: { color: "#ffffff", fontSize: 76, fontWeight: 800, lineHeight: 1.05, fontFamily: "'Outfit', sans-serif", textAlign: "left" } },
-        { id: uid(), type: "api_field", x: 720, y: 560, w: 1060, h: 110, rotation: 0, opacity: 1,
-          props: { name: "title", sourceId: np.id, fieldKey: "title", prefix: "", suffix: "" },
-          style: { color: "#c9d0ee", fontSize: 56, fontWeight: 500, fontFamily: "'Plus Jakarta Sans', sans-serif", textAlign: "left" } },
-      ],
-    });
-    toast.success(`Now Playing overlay created — bound to "${np.name}"`);
-    nav(`/overlays/${data.id}`);
-  };
-
   const duplicate = async (p) => {
     const { data } = await api.post("/pancartes", { name: `${p.name} copy`, width: p.width, height: p.height, background: p.background, elements: p.elements, workspace_id: current });
     toast.success("Overlay duplicated"); load();
@@ -88,7 +60,7 @@ export default function Pancartes() {
   return (
     <AppLayout title="Overlays" subtitle={`${items.length} overlay design(s) · each with its own vMix link, reusable across flows & scenes`}
       actions={<div className="flex items-center gap-2">
-        <SecondaryButton icon={Music} data-testid="np-template-btn" onClick={createNowPlaying}>Now Playing overlay</SecondaryButton>
+        <SecondaryButton icon={Music} data-testid="np-template-btn" onClick={() => nav("/now-playing")}>Now playing designs</SecondaryButton>
         <PrimaryButton icon={Plus} data-testid="new-pancarte-btn" onClick={() => setOpen(true)}>New overlay</PrimaryButton>
       </div>}>
 

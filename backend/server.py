@@ -371,6 +371,16 @@ class PancarteInput(BaseModel):
     elements: List[Dict[str, Any]] = []
     workspace_id: Optional[str] = None
 
+class NowPlayingInput(BaseModel):
+    """How the song on air looks. `style` is explained in frontend/public/engine/now-playing.js."""
+    name: str
+    width: int = Field(1920, ge=16, le=7680)
+    height: int = Field(1080, ge=16, le=7680)
+    source_id: str = ""
+    fields: Dict[Literal["title", "artist", "artwork"], str] = {}  # only for a source with other field names
+    style: Dict[str, Any] = {}
+    workspace_id: Optional[str] = None
+
 _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 ClockTime = Annotated[str, Field(pattern=_CLOCK)]
 Weekday = Annotated[int, Field(ge=0, le=6)]        # 0 = Sunday, like Date.getDay()
@@ -729,6 +739,7 @@ async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
     await db.workspaces.delete_one({"id": ws_id, "user_id": user["id"]})
     await db.scenes.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.sources.delete_many({"user_id": user["id"], "workspace_id": ws_id})
+    await db.now_playing.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     return {"ok": True}
 
 @api_router.post("/auth/logout")
@@ -1535,6 +1546,55 @@ async def delete_pancarte(pid: str, user: dict = Depends(allow("edit"))):
     return {"ok": True}
 
 # ---------------------------------------------------------------------------
+# Now playing: designs for the song on air, on their own or as an element in scenes and overlays
+# ---------------------------------------------------------------------------
+@api_router.get("/now-playing")
+async def list_now_playing(workspace_id: Optional[str] = None, user: dict = Depends(allow("view"))):
+    q = {"user_id": user["id"]}
+    if workspace_id:
+        q["workspace_id"] = workspace_id
+    return await db.now_playing.find(q, {"_id": 0}).to_list(500)
+
+@api_router.post("/now-playing")
+async def create_now_playing(body: NowPlayingInput, user: dict = Depends(allow("edit"))):
+    now = datetime.now(timezone.utc).isoformat()
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], **body.model_dump(),
+           "public_token": uuid.uuid4().hex, "created_at": now, "updated_at": now}
+    await db.now_playing.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/now-playing/{nid}")
+async def get_now_playing(nid: str, user: dict = Depends(allow("view"))):
+    doc = await find_owned("now_playing", user["id"], nid)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Now playing design not found")
+    return doc
+
+@api_router.put("/now-playing/{nid}")
+async def update_now_playing(nid: str, body: NowPlayingInput, user: dict = Depends(allow("edit"))):
+    r = await db.now_playing.update_one({"id": nid, "user_id": user["id"]}, {"$set": {
+        **body.model_dump(exclude={"workspace_id"}), "updated_at": datetime.now(timezone.utc).isoformat()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Now playing design not found")
+    return await find_owned("now_playing", user["id"], nid)
+
+@api_router.delete("/now-playing/{nid}")
+async def delete_now_playing(nid: str, user: dict = Depends(allow("edit"))):
+    await db.now_playing.delete_one({"id": nid, "user_id": user["id"]})
+    return {"ok": True}
+
+def now_playing_key(design: dict, part: str) -> tuple:
+    """The source and field that give the title, artist or artwork of a design."""
+    return design.get("source_id"), (design.get("fields") or {}).get(part) or part
+
+async def design_of(el: dict, owner: Optional[str]) -> Optional[dict]:
+    """The design that a "now_playing" element in a scene or overlay shows."""
+    if el.get("type") != "now_playing":
+        return None
+    return await find_owned("now_playing", owner, (el.get("props") or {}).get("designId"))
+
+# ---------------------------------------------------------------------------
 # Flows (ordered sequences of pancartes) CRUD
 # ---------------------------------------------------------------------------
 def flow_trigger_fields(body: FlowInput) -> dict:
@@ -1772,6 +1832,14 @@ async def expand_scene_flows(scene: dict) -> dict:
                 if pan:
                     pl["_flow"][part] = {**flow[part], "_pan": pan}
         pl["_pancartes"] = pans
+    overlays = [p for pl in scene.get("flows", []) for slot in pl["_pancartes"] for p in slot["_pool"]]
+    overlays += [pl["_flow"][part]["_pan"] for pl in scene.get("flows", []) for part in FLOW_PARTS
+                 if isinstance((pl["_flow"] or {}).get(part), dict) and pl["_flow"][part].get("_pan")]
+    for holder in [scene, *overlays]:
+        for el in holder.get("elements", []):
+            if el.get("type") == "now_playing":
+                design = await design_of(el, owner)
+                el["_design"] = {k: design.get(k) for k in ("width", "height", "source_id", "fields", "style")} if design else None
     return scene
 
 # ---------------------------------------------------------------------------
@@ -1806,6 +1874,10 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
             out[name] = datetime.now(timezone.utc).isoformat()
         elif etype == "api_field" or (etype == "image" and props.get("sourceId") and props.get("fieldKey")):
             out[name] = await source_value(props.get("sourceId"), props.get("fieldKey"))
+        elif etype == "now_playing":
+            design = await design_of(el, scene.get("user_id"))
+            for part in ("title", "artist", "artwork"):
+                out[f"{name}_{part}"] = await source_value(*now_playing_key(design, part)) if design else ""
     return out
 
 async def resolve_element_value(el: dict, owner: Optional[str]) -> str:
@@ -1837,6 +1909,11 @@ async def resolve_element_value(el: dict, owner: Optional[str]) -> str:
         vals = await resolve_source_values(src) if src else {}
         v = vals.get(p.get("fieldKey"))
         return (p.get("prefix", "") + (str(v) if v is not None else "") + p.get("suffix", ""))
+    if t == "now_playing":
+        design = await design_of(el, owner)
+        src = await find_owned("sources", owner, design.get("source_id")) if design else None
+        vals = await resolve_source_values(src) if src else {}
+        return " - ".join(str(vals[k]) for k in (now_playing_key(design, part)[1] for part in ("artist", "title")) if vals.get(k)) if src else ""
     return ""
 
 # ---------------------------------------------------------------------------
@@ -1900,6 +1977,15 @@ async def _get_public_overlay_scene(token: str) -> dict:
         raise HTTPException(status_code=404, detail="Overlay not found")
     return _pancarte_as_scene(pan)
 
+async def _get_public_now_playing(token: str) -> dict:
+    """A design on its own: a transparent scene that it fills completely."""
+    design = await db.now_playing.find_one({"public_token": token}, {"_id": 0})
+    if not design:
+        raise HTTPException(status_code=404, detail="Now playing design not found")
+    return _pancarte_as_scene({**design, "background": {"mode": "transparent"}, "elements": [
+        {"id": design["id"], "type": "now_playing", "x": 0, "y": 0, "w": design["width"], "h": design["height"],
+         "props": {"name": "now_playing", "designId": design["id"]}}]})
+
 async def _render_overlay_html(scene: dict, token: str, pubkind: str) -> str:
     owner = scene.get("user_id")
     scene = without_owner(await expand_scene_flows(scene))
@@ -1930,12 +2016,18 @@ async def public_overlay_single(token: str):
     html = await _render_overlay_html(scene, token, "overlay")
     return HTMLResponse(html, headers=OVERLAY_HEADERS)
 
+@api_router.get("/public/now-playing/{token}/overlay", response_class=HTMLResponse)
+async def public_now_playing(token: str):
+    html = await _render_overlay_html(await _get_public_now_playing(token), token, "now-playing")
+    return HTMLResponse(html, headers=OVERLAY_HEADERS)
+
 # ---------------------------------------------------------------------------
 # Overlay HTML/JS renderer (self-contained, loaded by vMix Web Browser input)
 # ---------------------------------------------------------------------------
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
+<script src="/engine/now-playing.js?v=1"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -2131,6 +2223,7 @@ const timeds = [];
 const timedEls = [];
 const apiEls = [];
 const imageApis = [];
+const songs = [];
 var lastValues = {};
 
 function buildElementNode(el){
@@ -2144,7 +2237,7 @@ function buildElementNode(el){
   inner.style.width='100%'; inner.style.height='100%'; inner.style.display='flex';
   inner.style.justifyContent='inherit'; inner.style.alignItems='inherit';
   applyAnim(inner, p);
-  var ref = {node:d, clock:null, api:null, timed:null, imgApi:null, timedEl:null};
+  var ref = {node:d, clock:null, api:null, timed:null, imgApi:null, timedEl:null, song:null};
   if(el.type==='image'){
     var img=document.createElement('img'); img.style.width='100%'; img.style.height='100%';
     img.style.objectFit=(el.style&&el.style.objectFit)||'contain';
@@ -2205,6 +2298,8 @@ function buildElementNode(el){
       function pullTicker(){ fetch(PUBBASE + '/ticker/' + p.formId + fq, {cache:'no-store'}).then(function(r){return r.json();}).then(function(d){ renderTicker(d.items||[]); }).catch(function(){}); }
       pullTicker(); setInterval(pullTicker, 3000);
     }
+  } else if(el.type==='now_playing'){
+    if(el._design && window.ClaraNowPlaying) ref.song = buildNowPlaying(el, inner);
   } else {
     inner.textContent = p.text || '';
   }
@@ -2213,10 +2308,28 @@ function buildElementNode(el){
     var tkey = null;
     if(el.timing.triggerSource && el.timing.triggerField){ tkey = el.timing.triggerSource+':'+el.timing.triggerField; }
     else if(p.sourceId && p.fieldKey){ tkey = p.sourceId+':'+p.fieldKey; }
+    else if(el._design){ tkey = el._design.source_id+':'+((el._design.fields||{}).title||'title'); }
     d.style.display='none';
     ref.timedEl = {d:d, ent:ent, p:p, timing:el.timing, key:tkey, _vis:null, _lastVal:undefined, _showUntil:0};
   }
   return ref;
+}
+
+// A Now playing design keeps its own size and is scaled to fit the element.
+function buildNowPlaying(el, host){
+  var g=el._design, k=Math.min(el.w/g.width, el.h/g.height), hold=document.createElement('div');
+  host.style.position='relative';
+  hold.style.position='absolute'; hold.style.width=g.width+'px'; hold.style.height=g.height+'px'; hold.style.transformOrigin='top left';
+  hold.style.left=((el.w-g.width*k)/2)+'px'; hold.style.top=((el.h-g.height*k)/2)+'px'; hold.style.transform='scale('+k+')';
+  host.appendChild(hold);
+  var view=ClaraNowPlaying.mount(hold, g);
+  var song={design:g, view:view, node:hold};
+  updateSongs([song], lastValues);
+  return song;
+}
+function updateSongs(list, values){
+  if(!Object.keys(values).length) return;
+  list.forEach(function(n){ n.view.update(ClaraNowPlaying.songOf(n.design, values)); });
 }
 
 function applyBackground(host, bg){
@@ -2242,6 +2355,7 @@ function applyBackground(host, bg){
   if(ref.clock) clocks.push(ref.clock);
   if(ref.api) apiEls.push(ref.api);
   if(ref.imgApi) imageApis.push(ref.imgApi);
+  if(ref.song) songs.push(ref.song);
   if(ref.timed) timeds.push(ref.timed);
   if(ref.timedEl) timedEls.push(ref.timedEl);
   stage.appendChild(ref.node);
@@ -2258,13 +2372,14 @@ function renderPancarte(pan, w, h){
   st.style.position='absolute'; st.style.left=((w-sw)/2)+'px'; st.style.top=((h-sh)/2)+'px';
   st.style.width=pw+'px'; st.style.height=ph+'px'; st.style.transformOrigin='top left'; st.style.transform='scale('+scale+')'; st.style.overflow='hidden';
   applyBackground(st, pan.background);
-  var res = {node:box, clocks:[], apis:[], images:[]};
+  var res = {node:box, clocks:[], apis:[], images:[], songs:[]};
   (pan.elements||[]).forEach(function(el){
     if(el.hidden) return;
     var ref = buildElementNode(el);
     if(ref.clock) res.clocks.push(ref.clock);
     if(ref.api) res.apis.push(ref.api);
     if(ref.imgApi) res.images.push(ref.imgApi);
+    if(ref.song) res.songs.push(ref.song);
     st.appendChild(ref.node);
   });
   box.appendChild(st);
@@ -2439,7 +2554,7 @@ var placements = [];
   if(transNode) cont.appendChild(transNode);
   if(outroNode) cont.appendChild(outroNode);
 
-  var cur={clocks:[],apis:[],images:[]};
+  var cur={clocks:[],apis:[],images:[],songs:[]};
   function partSec(o, def){ if(!o) return def; if(o.seconds!=null) return Math.max(0.2, o.seconds); if(o.leadSeconds!=null) return Math.max(0.2, o.leadSeconds); return def; }
   function panPos(i){ return pans[((i%pans.length)+pans.length)%pans.length]._pos; }
   function durFor(i){
@@ -2453,13 +2568,13 @@ var placements = [];
   function renderPan(i){
     shown=i;
     seriesLayer.innerHTML='';
-    if(!pans.length){ cur={clocks:[],apis:[],images:[]}; return null; }
+    if(!pans.length){ cur={clocks:[],apis:[],images:[],songs:[]}; return null; }
     var pan = pans[((i%pans.length)+pans.length)%pans.length];
     var r = renderPancarte(pan, pl.w, pl.h);
     var ea = entranceAnim({entrance: flow?flow.entrance:'none', entranceDuration: flow?flow.entranceDuration:0.6});
     if(ea) r.node.style.animation = ea;
     seriesLayer.appendChild(r.node);
-    cur = {clocks:r.clocks, apis:r.apis, images:r.images};
+    cur = {clocks:r.clocks, apis:r.apis, images:r.images, songs:r.songs};
     cur.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
     updateApis(cur.apis, lastValues);
     updateImages(cur.images, lastValues);
@@ -2473,7 +2588,7 @@ var placements = [];
       var r=renderPancarte(o._pan, pl.w, pl.h);
       node.innerHTML=''; node.appendChild(r.node);
       var ea=entranceAnim({entrance:flow.entrance, entranceDuration:flow.entranceDuration}); if(ea) r.node.style.animation=ea;
-      cur={clocks:r.clocks, apis:r.apis, images:r.images};
+      cur={clocks:r.clocks, apis:r.apis, images:r.images, songs:r.songs};
       cur.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
       updateApis(cur.apis, lastValues); updateImages(cur.images, lastValues);
     } else restartPart(node);
@@ -2789,7 +2904,8 @@ async function poll(){
     lastValues = data;
     updateApis(apiEls, data);
     updateImages(imageApis, data);
-    placements.forEach(function(f){ f.onValues(data); updateApis(f.getCur().apis, data); updateImages(f.getCur().images, data); });
+    updateSongs(songs, data);
+    placements.forEach(function(f){ f.onValues(data); updateSongs(f.getCur().songs, data); updateApis(f.getCur().apis, data); updateImages(f.getCur().images, data); });
   }catch(e){}
 }
 setInterval(poll, 5000); poll();
@@ -2871,6 +2987,10 @@ async def _scene_control(scene: dict):
         pan = await find_owned("pancartes", owner, pid)
         if pan and pan.get("updated_at"):
             stamps.append(pan["updated_at"])
+        for el in (pan or {}).get("elements", []):
+            stamps.append((await design_of(el, owner) or {}).get("updated_at") or "")
+    for el in scene.get("elements", []):
+        stamps.append((await design_of(el, owner) or {}).get("updated_at") or "")
     v = max(stamps) if stamps else ""
     return v, trig, stops, paused
 
@@ -2937,6 +3057,9 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         p = el.get("props", {})
         if el.get("type") in ("api_field", "image"):
             await add_key(p.get("sourceId"), p.get("fieldKey"))
+        design = await design_of(el, owner)
+        for part in ("title", "artist", "artwork") if design else ():
+            await add_key(*now_playing_key(design, part))
         tm = el.get("timing") or {}
         if tm.get("triggerSource") and tm.get("triggerField"):
             await add_key(tm["triggerSource"], tm["triggerField"])
@@ -2968,6 +3091,15 @@ async def public_values(token: str):
 async def public_overlay_values(token: str):
     scene = await _get_public_overlay_scene(token)
     return JSONResponse(await _scene_values(scene))
+
+@api_router.get("/public/now-playing/{token}/version")
+async def public_now_playing_version(token: str):
+    v, *_ = await _scene_control(await _get_public_now_playing(token))
+    return JSONResponse({"v": v}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+@api_router.get("/public/now-playing/{token}/values.json")
+async def public_now_playing_values(token: str):
+    return JSONResponse(await _scene_values(await _get_public_now_playing(token)))
 
 @api_router.get("/public/scene/{token}/element/{element_id}.txt", response_class=PlainTextResponse)
 async def public_element_txt(token: str, element_id: str):
@@ -3675,6 +3807,7 @@ async def startup():
     await db.users.create_index("email", unique=True)
     await db.sources.create_index("user_id")
     await db.scenes.create_index("public_token", unique=True)
+    await db.now_playing.create_index("public_token", unique=True)
     await db.workspaces.create_index("user_id")
     await db.forms.create_index("public_token")
     await db.submissions.create_index([("user_id", 1), ("workspace_id", 1), ("read", 1)])
