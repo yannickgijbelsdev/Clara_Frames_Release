@@ -205,7 +205,7 @@ def test_picture_and_sound_stay_together(engine, tmp_path):
     assert len(flashes) >= 3
     gaps = [min((b - f for b in beeps), key=abs) for f in flashes[1:-1]]
     print("sound after picture, in seconds:", gaps)
-    assert all(abs(g) <= 0.06 for g in gaps)
+    assert max(map(abs, gaps)) <= 0.06, (flashes, beeps)
 
 
 def test_overlay_is_see_through(engine, tmp_path):

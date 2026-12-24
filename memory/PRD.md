@@ -14,6 +14,8 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 - Live data rendering in previews.
 - Timeline stream monitoring (HLS + Vimeo) met audio-meters.
 
+- Studio (`/studio`): mixen en uitzenden zonder vMix. Het programma in `backend/studio` draait op de studio-pc (camera's, NDI, SDI, overlays, RTMP, SRT, opname) en luistert op `ws://127.0.0.1:47800`; de pagina is de bediening. `GET /api/studio/download` geeft de installer. Verhoog `__version__` in `backend/studio/clara_studio/__init__.py` bij elke wijziging, dan meldt de pagina de nieuwe versie.
+
 ## Terminology
 - "Overlays" = individuele designs (DB/model: `pancartes`).
 - "Sequences" = geordende lijsten (DB/model: `flows`).
