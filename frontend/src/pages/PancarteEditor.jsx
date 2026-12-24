@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
-import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import { SecondaryButton } from "@/components/PrimaryButton";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
 import { injectFontFaces } from "@/lib/fonts";
@@ -12,12 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Save, ArrowLeft, Link2, Radio } from "lucide-react";
+import { ArrowLeft, Link2, Radio } from "lucide-react";
 import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { BACKEND } from "@/lib/api";
 import UndoRedo from "@/components/UndoRedo";
 import LiveViewDialog from "@/components/LiveViewDialog";
-import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
 export default function PancarteEditor() {
@@ -31,7 +31,6 @@ export default function PancarteEditor() {
   const [sourceValues, setSourceValues] = useState({});
   const [formsList, setFormsList] = useState([]);
   const [selId, setSelId] = useState(null);
-  const [saving, setSaving] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
 
   useEffect(() => {
@@ -62,28 +61,18 @@ export default function PancarteEditor() {
   const reorderEls = (arr) => setPan((s) => ({ ...s, elements: arr }));
   const toggleVisible = (elId) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, hidden: !e.hidden } : e) }));
 
-  const save = async (silent) => {
-    setSaving(true);
-    try {
-      await api.put(`/pancartes/${id}`, { name: pan.name, width: pan.width, height: pan.height, background: pan.background, elements: pan.elements });
-      if (!silent) toast.success("Overlay saved");
-    } catch (e) { toast.error("Save failed"); }
-    setSaving(false);
-  };
-
-  const autoStatus = useAutoSave(pan, () => api.put(`/pancartes/${id}`, { name: pan.name, width: pan.width, height: pan.height, background: pan.background, elements: pan.elements }), 1000);
+  const auto = useAutoSave(pan, () => api.put(`/pancartes/${id}`, { name: pan.name, width: pan.width, height: pan.height, background: pan.background, elements: pan.elements }), 1000, history);
 
   if (!pan) return <AppLayout loading />;
 
   return (
     <AppLayout title={pan.name} subtitle="Design this overlay — its own background and freely-placed elements."
       actions={<>
-        <AutoSaveBadge status={autoStatus} />
+        <SaveState auto={auto} />
         <UndoRedo history={history} />
         <SecondaryButton icon={ArrowLeft} onClick={() => nav("/overlays")}>Back</SecondaryButton>
         <SecondaryButton icon={Link2} data-testid="copy-overlay-link" onClick={() => { try { navigator.clipboard.writeText(`${BACKEND}/api/public/overlay/${pan.public_token}/overlay`); toast.success("vMix overlay link copied"); } catch (e) { toast.error("Could not copy"); } }}>vMix link</SecondaryButton>
-        <SecondaryButton icon={Radio} data-testid="live-overlay-btn" onClick={async () => { await save(true); setLiveOpen(true); }}>Live view</SecondaryButton>
-        <PrimaryButton icon={Save} data-testid="save-pancarte-btn" onClick={() => save(false)}>{saving ? "Saving…" : "Save"}</PrimaryButton>
+        <SecondaryButton icon={Radio} data-testid="live-overlay-btn" disabled={auto.held} title={auto.held ? "Save first" : undefined} onClick={async () => { if (await auto.save()) setLiveOpen(true); else toast.error("Save failed"); }}>Live view</SecondaryButton>
       </>}>
 
       <div className="grid grid-cols-1 xl:grid-cols-[220px_1fr_300px] gap-4">

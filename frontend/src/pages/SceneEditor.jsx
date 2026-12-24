@@ -17,7 +17,7 @@ import VmixButton, { copyText } from "@/components/scene/VmixButton";
 import { injectFontFaces } from "@/lib/fonts";
 import { templates, uid } from "@/lib/elementDefs";
 import { flowOverlayIds } from "@/lib/flow";
-import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -32,7 +32,7 @@ export default function SceneEditor() {
   const { id } = useParams();
   const nav = useNavigate();
   const history = useHistory();
-  const { value: scene, set: setScene, reset, replace } = history;
+  const { value: scene, set: setScene, reset } = history;
   const [sources, setSources] = useState([]);
   const [overlays, setOverlays] = useState([]);
   const [customFonts, setCustomFonts] = useState([]);
@@ -92,10 +92,10 @@ export default function SceneEditor() {
   };
 
   const save = () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] });
-  const saveStatus = useAutoSave(scene, save, 1000);
+  const auto = useAutoSave(scene, save, 1000, history);
   const preview = async () => {
-    if (saveStatus !== "saved") { try { await save(); } catch (e) { toast.error("Save failed"); return; } }
-    setLiveOpen(true);
+    if (await auto.save()) setLiveOpen(true);
+    else toast.error("Save failed");
   };
 
   const onKey = useRef(null);
@@ -127,10 +127,9 @@ export default function SceneEditor() {
   return (
     <AppLayout title={scene.name}
       actions={<>
-        <AutoSaveBadge status={saveStatus} />
-        {saveStatus === "error" && <SecondaryButton data-testid="retry-save-btn" onClick={() => replace({ ...scene })}>Try again</SecondaryButton>}
+        <SaveState auto={auto} />
         <UndoRedo history={history} />
-        <SecondaryButton data-testid="live-view-btn" onClick={preview}>Preview</SecondaryButton>
+        <SecondaryButton data-testid="live-view-btn" disabled={auto.held} title={auto.held ? "Save first" : undefined} onClick={preview}>Preview</SecondaryButton>
         <VmixButton scene={scene} />
       </>}>
 

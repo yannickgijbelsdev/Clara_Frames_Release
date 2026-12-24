@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { injectFontFaces } from "@/lib/fonts";
 import { SONG_SOURCES } from "@/lib/nowPlaying";
 import { ARRANGEMENTS, SIZES, arrange, newItem, newScreen, screenLink, useScreensEngine, useScreensLibrary } from "@/lib/screens";
-import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
 const tvAddress = `${(BACKEND || window.location.origin).replace(/^https?:\/\//, "")}/tv`;
@@ -93,7 +93,7 @@ export default function ScreensEditor() {
   useEffect(() => { loadTvs(); const t = setInterval(loadTvs, 5000); return () => clearInterval(t); }, [loadTvs]);
 
   const save = () => api.put(`/screens/${id}`, { name: wall.name.trim() || "Screens", screens: wall.screens, items: wall.items, source_id: wall.source_id, fields: wall.fields || {} });
-  const status = useAutoSave(wall, save, 600);
+  const auto = useAutoSave(wall, save, 600, history);
 
   if (!wall || !engine) return <AppLayout loading />;
 
@@ -128,7 +128,7 @@ export default function ScreensEditor() {
   return (
     <AppLayout title={wall.name} subtitle="Drag the screens to where they hang. Changes are on the TVs within a few seconds."
       actions={<>
-        <AutoSaveBadge status={status} where="on the TVs" />
+        <SaveState auto={auto} where="on the TVs" />
         <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/screens")}>Back</SecondaryButton>
         <SecondaryButton onClick={identify} data-testid="screens-identify">Show numbers</SecondaryButton>

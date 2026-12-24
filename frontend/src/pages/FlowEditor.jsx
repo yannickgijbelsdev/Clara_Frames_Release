@@ -14,7 +14,7 @@ import { newTrigger } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { flowAfter, flowSeconds, flowSteps, flowTriggers, itemSeconds, nextStartMs, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
-import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
@@ -102,7 +102,7 @@ function Editor({ id }) {
   const set = (patch) => setFlow((f) => ({ ...f, ...patch }));
   const saved = useMemo(() => (flow ? JSON.stringify(payload(flow)) : null), [flow]);
   const save = () => api.put(`/flows/${flow.id}`, payload(flow));
-  const status = useAutoSave(saved, save, 1000);
+  const auto = useAutoSave(saved, save, 1000, history);
   // On air or stopped is not an edit, so undo leaves it alone.
   const controls = useFlowControls((_, patch) => sync((f) => ({ ...f, ...Object.fromEntries(CONTROL.filter((k) => k in patch).map((k) => [k, patch[k]])) })));
 
@@ -135,14 +135,14 @@ function Editor({ id }) {
   return (
     <AppLayout title={flow.name} subtitle={placed.length ? `In ${placed.map((s) => s.name).join(", ")}` : data.loaded ? "Not in a scene yet, so it cannot come on screen" : " "}
       actions={<>
-        <AutoSaveBadge status={status} />
+        <SaveState auto={auto} />
         <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/flows")}>All flows</SecondaryButton>
         {flow.paused
           ? <SecondaryButton data-testid="flow-resume" onClick={() => controls.resume(flow)}>Resume</SecondaryButton>
           : <SecondaryButton data-testid="flow-stop" onClick={() => controls.stop(flow)}>Stop</SecondaryButton>}
-        <SecondaryButton data-testid="flow-live" disabled={!steps.length || !placed.length} onClick={async () => { await save().catch(() => {}); nav(`/flows/${flow.id}/live`); }}>Play live</SecondaryButton>
-        <PrimaryButton data-testid="flow-play" disabled={!steps.length || !placed.length} onClick={async () => { await save().catch(() => {}); controls.play(flow); }}>Play on time</PrimaryButton>
+        <SecondaryButton data-testid="flow-live" title={auto.held ? "Save first" : undefined} disabled={auto.held || !steps.length || !placed.length} onClick={async () => { await auto.save(); nav(`/flows/${flow.id}/live`); }}>Play live</SecondaryButton>
+        <PrimaryButton data-testid="flow-play" title={auto.held ? "Save first" : undefined} disabled={auto.held || !steps.length || !placed.length} onClick={async () => { await auto.save(); controls.play(flow); }}>Play on time</PrimaryButton>
       </>}>
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">
         <div className="space-y-5 min-w-0">

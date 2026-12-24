@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { PRESETS, SONG_SOURCES, sampleSong, useEngine } from "@/lib/nowPlaying";
-import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
 const TABS = ["Cover", "Movement", "Effects", "Text", "Song"];
@@ -48,7 +48,7 @@ export default function NowPlayingEditor() {
   }, [ws]);
 
   const save = () => api.put(`/now-playing/${id}`, { name: design.name.trim() || "Now playing", width: design.width, height: design.height, source_id: design.source_id, fields: design.fields || {}, style: design.style });
-  const status = useAutoSave(design, save, 800);
+  const auto = useAutoSave(design, save, 800, history);
 
   if (!design || !engine) return <AppLayout loading />;
 
@@ -95,10 +95,10 @@ export default function NowPlayingEditor() {
   return (
     <AppLayout title={design.name} subtitle="Style the song on air. Changes go live in vMix by themselves."
       actions={<>
-        <AutoSaveBadge status={status} />
+        <SaveState auto={auto} />
         <UndoRedo history={history} />
         <SecondaryButton onClick={() => nav("/now-playing")}>Back</SecondaryButton>
-        <SecondaryButton data-testid="np-live" onClick={async () => { try { await save(); setLive(true); } catch (e) { toast.error("Save failed"); } }}>Live view</SecondaryButton>
+        <SecondaryButton data-testid="np-live" disabled={auto.held} title={auto.held ? "Save first" : undefined} onClick={async () => { if (await auto.save()) setLive(true); else toast.error("Save failed"); }}>Live view</SecondaryButton>
         <PrimaryButton data-testid="np-link" onClick={() => navigator.clipboard.writeText(link).then(() => toast.success("vMix link copied")).catch(() => toast.error("Could not copy"))}>Copy vMix link</PrimaryButton>
       </>}>
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start">

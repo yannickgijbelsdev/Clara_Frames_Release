@@ -16,7 +16,7 @@ import { injectFontFaces } from "@/lib/fonts";
 import { useMode } from "@/lib/modes";
 import { newItem } from "@/lib/screens";
 import { BLOCKS, newBlock, placeAfter } from "@/lib/show";
-import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
+import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 import { useShowControls, useShowLibrary, useShowRun } from "@/lib/useShow";
 
@@ -55,7 +55,7 @@ function Editor({ id }) {
     setShow(data);
     refresh();
   };
-  const status = useAutoSave(drawing, save, 700);
+  const auto = useAutoSave(drawing, save, 700, history);
 
   const ctx = useMemo(() => ({ scenes: byId(lib.scenes), overlays: byId(lib.overlays), designs: byId(lib.designs), walls: byId(lib.walls), flows: byId(lib.flows), sources: byId(lib.sources) }), [lib.scenes, lib.overlays, lib.designs, lib.walls, lib.flows, lib.sources]);
   const doneIds = useMemo(() => (run ? run.log.filter((x) => !x.error).map((x) => x.block) : NONE), [run]);
@@ -105,7 +105,8 @@ function Editor({ id }) {
     setDrawing((d) => ({ ...d, blocks: [...d.blocks, b] }));
     setSelected(b.id);
   };
-  const saved = async (then) => { if (canEdit) await save().catch(() => {}); return then(show); };
+  // An undo that waits for Save stays out of it; then only turning the show off is possible.
+  const saved = async (then) => { if (canEdit && !auto.held) await auto.save(); return then(show); };
 
   const problems = show.problems;
   const count = drawing.blocks.filter((b) => problems[b.id]).length;
@@ -114,16 +115,16 @@ function Editor({ id }) {
   return (
     <AppLayout title={drawing.name || "Show"} subtitle="Draw what happens, from left to right. Then it runs by itself."
       actions={<>
-        {canEdit && <AutoSaveBadge status={status} saved={run && !run.rehearsal ? "Saved · from the next run" : "Saved"} />}
+        {canEdit && <SaveState auto={auto} saved={run && !run.rehearsal ? "Saved · from the next run" : "Saved"} />}
         {canEdit && <UndoRedo history={history} />}
         <SecondaryButton onClick={() => nav(mode === "operator" ? "/operator" : "/flows")}>Back</SecondaryButton>
         {canRun && <>
           {(automatic || on) && <label className="flex items-center gap-2 h-10 px-4 rounded-full bg-white border border-black/[0.08] text-sm font-medium text-zinc-700">
-            Starts by itself<Switch checked={on} onCheckedChange={(v) => saved((s) => controls.turn(s, v))} data-testid="show-on" />
+            Starts by itself<Switch checked={on} disabled={auto.held && !on} onCheckedChange={(v) => saved((s) => controls.turn(s, v))} data-testid="show-on" />
           </label>}
-          {!run && <SecondaryButton data-testid="show-rehearse" title="Walks through the show without touching anything" onClick={() => saved(controls.rehearse)}>Try it out</SecondaryButton>}
+          {!run && <SecondaryButton data-testid="show-rehearse" title={auto.held ? "Save first" : "Walks through the show without touching anything"} disabled={auto.held} onClick={() => saved(controls.rehearse)}>Try it out</SecondaryButton>}
           <SecondaryButton data-testid="show-stop" onClick={() => controls.stop(show)}>Stop</SecondaryButton>
-          <PrimaryButton data-testid="show-start" disabled={!!run && !run.rehearsal} onClick={() => saved(controls.start)}>Start</PrimaryButton>
+          <PrimaryButton data-testid="show-start" title={auto.held ? "Save first" : undefined} disabled={auto.held || (!!run && !run.rehearsal)} onClick={() => saved(controls.start)}>Start</PrimaryButton>
         </>}
       </>}>
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_330px] gap-5 items-start">
@@ -146,7 +147,7 @@ function Editor({ id }) {
         <div ref={panel} className="space-y-5 xl:sticky xl:top-[88px]">
           <RunPanel run={run} last={last} blocks={drawing.blocks} ctx={ctx} skew={skew} onNext={canRun ? (path) => controls.next(show, path) : null} />
           {canEdit && (block ? (
-            <BlockForm key={block.id} block={block} set={(p) => patch(block.id, p)} lib={lib} problem={status === "saved" ? problems[block.id] : null} onCopy={copy} onRemove={() => remove([block.id], [])} />
+            <BlockForm key={block.id} block={block} set={(p) => patch(block.id, p)} lib={lib} problem={auto.status === "saved" ? problems[block.id] : null} onCopy={copy} onRemove={() => remove([block.id], [])} />
           ) : (
             <div className="clara-card p-5 space-y-4" data-testid="show-settings">
               <div className="space-y-1.5"><Label htmlFor="show-name" className="text-[13px]">Name</Label>
