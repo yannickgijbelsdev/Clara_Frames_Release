@@ -4,7 +4,7 @@ import { uid } from "@/lib/elementDefs";
 import { loadEngine } from "@/lib/nowPlaying";
 
 // The same number as VERSION in public/engine/screens.js and SCREENS_VERSION in server.py.
-export const SCREENS_VERSION = "1";
+export const SCREENS_VERSION = "2";
 
 let engine = null;
 /** The code that draws a screen. The TVs load the same file. */
@@ -105,7 +105,7 @@ export function useScreensLibrary(workspace) {
 export function resolveItem(item, lib) {
   const doc = lib[item.kind]?.find((d) => d.id === item.ref);
   if (!doc) return item;
-  if (item.kind === "now_playing") return { ...item, _sample: true, _design: { width: doc.width, height: doc.height, source_id: doc.source_id, fields: doc.fields, style: doc.style } };
+  if (item.kind === "now_playing") return { ...item, _sample: true, _design: { width: doc.width, height: doc.height, source_id: doc.source_id, fields: doc.fields, show_source_id: doc.show_source_id, style: doc.style } };
   return { ...item, _frame: { url: `${BACKEND}/api/public/${item.kind}/${doc.public_token}/overlay`, width: doc.width || 1920, height: doc.height || 1080 } };
 }
 

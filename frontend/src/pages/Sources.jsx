@@ -10,12 +10,14 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Plus, Trash2, Radio, Cloud, Clock, Globe, FlaskConical, Pencil, Music } from "lucide-react";
+import { Plus, Trash2, Radio, Cloud, Clock, Globe, FlaskConical, Pencil, Music, Mic } from "lucide-react";
 import { ImageUpload } from "@/components/ImageUpload";
+import { CLARA_SCHEDULE } from "@/lib/nowPlaying";
 
 const TYPE_META = {
   custom: { label: "Custom API", icon: Globe },
   builtin_nowplaying: { label: "Now Playing (radio)", icon: Music },
+  builtin_onair: { label: "Live show and presenter (Clara)", icon: Mic },
   builtin_weather: { label: "Weather (Open-Meteo)", icon: Cloud },
   builtin_time: { label: "World Clock", icon: Clock },
   builtin_live: { label: "Nu Speelt (live)", icon: Radio },
@@ -135,6 +137,11 @@ export default function Sources() {
                 <div className="space-y-1.5"><Label>Latitude</Label><Input type="number" step="0.01" value={form.latitude} onChange={(e) => setForm({ ...form, latitude: parseFloat(e.target.value) })} /></div>
                 <div className="space-y-1.5"><Label>Longitude</Label><Input type="number" step="0.01" value={form.longitude} onChange={(e) => setForm({ ...form, longitude: parseFloat(e.target.value) })} /></div>
               </div>
+            )}
+            {form.type === "builtin_onair" && (
+              <div className="space-y-1.5"><Label>Schedule in Clara</Label>
+                <Input data-testid="onair-url" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder={CLARA_SCHEDULE} />
+                <p className="text-[11px] text-zinc-400">The same public schedule as on the website. Leave it empty for GRK. Gives the presenter, the show, the photo, and when the show starts and ends.</p></div>
             )}
             {form.type === "builtin_time" && (
               <div className="space-y-1.5"><Label>Timezone (IANA)</Label><Input value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value })} placeholder="Europe/Brussels" /></div>

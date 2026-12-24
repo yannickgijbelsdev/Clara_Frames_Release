@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 from datetime import datetime, timezone, timedelta
 from typing import Annotated, List, Literal, Optional, Any, Dict
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import jwt
 import bcrypt
@@ -389,6 +389,7 @@ class NowPlayingInput(BaseModel):
     height: int = Field(1080, ge=16, le=7680)
     source_id: str = ""
     fields: Dict[Literal["title", "artist", "artwork"], str] = {}  # only for a source with other field names
+    show_source_id: str = ""  # who is live, for a design that also shows the presenter
     style: Dict[str, Any] = {}
     workspace_id: Optional[str] = None
 
@@ -1260,6 +1261,61 @@ def _split_now_playing(song: str, sep: str, reverse: bool):
         title = song
     return artist, title
 
+# Who is live, from the public schedule of Clara: the same address as the website of the radio uses.
+CLARA_SCHEDULE = "https://clr.koodh.com/api/public/schedule/grk/grk"
+CLARA_ZONE = ZoneInfo("Europe/Brussels")
+MAX_PRESENTERS = 3  # Clara has a photo for the first three
+
+def on_air_url(base: str, now: datetime) -> str:
+    """Yesterday to tomorrow, so shows around midnight are complete."""
+    day = now.astimezone(CLARA_ZONE).date()
+    return f"{base.rstrip('/')}/range?from={day - timedelta(days=1)}&to={day + timedelta(days=1)}"
+
+def _show_times(show: dict) -> Optional[tuple]:
+    try:
+        day = datetime.strptime(show["date"], "%Y-%m-%d")
+        start, end = (datetime.combine(day, datetime.strptime(show[k], "%H:%M").time(), CLARA_ZONE) for k in ("start_time", "end_time"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return start, end if end > start else end + timedelta(days=1)
+
+def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
+    """The show of this moment. A show past midnight is two shows in Clara; here it is one again."""
+    days = raw.get("days") if isinstance(raw, dict) else None
+    found = []
+    for show in (s for d in (days if isinstance(days, list) else []) if isinstance(d, dict) for s in d.get("shows") or [] if isinstance(s, dict)):
+        times = _show_times(show)
+        if times:
+            found.append({"show": show, "start": times[0], "end": times[1]})
+    found.sort(key=lambda s: s["start"])
+    joined = []
+    for s in found:
+        same = next((j for j in joined if j["show"].get("title") == s["show"].get("title") and j["show"].get("presenter_ids") == s["show"].get("presenter_ids")
+                     and j["end"].date() == s["start"].date() and s["start"].hour == 0
+                     and timedelta(0) <= s["start"].astimezone(timezone.utc) - j["end"].astimezone(timezone.utc) <= timedelta(minutes=1)), None)
+        if same:
+            same["end"] = s["end"]
+        else:
+            joined.append(s)
+    # When two overlap, the one that ends first is the special inside the longer one.
+    live = min((s for s in joined if s["start"] <= now < s["end"]), key=lambda s: s["end"], default=None)
+    out = {f["key"]: "" for f in ONAIR_FIELDS}
+    if not live:
+        return out
+    show = live["show"]
+    text = lambda v: v.strip() if isinstance(v, str) else ""
+    names = [text(n) for n in show.get("presenter_names") or [] if text(n)]
+    out.update({"presenter": " & ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names), "show": text(show.get("title")),
+                "start": live["start"].strftime("%H:%M"), "end": live["end"].strftime("%H:%M"),
+                "start_at": live["start"].isoformat(), "end_at": live["end"].isoformat()})
+    parts, avatars = urlsplit(base), show.get("presenter_avatars") or []
+    for i in range(min(len(show.get("presenter_ids") or []), MAX_PRESENTERS)):
+        # The address of the avatar changes with the photo; the address of the cutout doesn't.
+        avatar = text(avatars[i].get("avatar_url")) if i < len(avatars) and isinstance(avatars[i], dict) else ""
+        out[f"photo{i + 1 if i else ''}"] = (f"{parts.scheme}://{parts.netloc}/api/rds/show/{quote(str(show.get('id')), safe='')}"
+                                            f"/presenter-image/{i + 1}.png?v={hashlib.sha256(avatar.encode()).hexdigest()[:10]}")
+    return out
+
 async def resolve_source_values(source: dict) -> Dict[str, Any]:
     """Fetch (respecting cache) and resolve configured field values."""
     if source.get("type") == "builtin_time":
@@ -1270,6 +1326,7 @@ async def resolve_source_values(source: dict) -> Dict[str, Any]:
         return {"title": live.get("title", ""), "artist": live.get("artist", ""),
                 "text": live.get("text", ""), "artwork": live.get("artwork", "")}
     now = datetime.now(timezone.utc)
+    url = on_air_url(source["url"], now) if source.get("type") == "builtin_onair" else source.get("url")
     interval = max(2, int(source.get("refresh_interval") or 30))
     last = source.get("last_fetched")
     raw = source.get("last_raw")
@@ -1281,12 +1338,14 @@ async def resolve_source_values(source: dict) -> Dict[str, Any]:
             stale = True
     if stale or raw is None:
         try:
-            raw = await asyncio.to_thread(_fetch_source_sync, source["url"], source.get("method", "GET"), source.get("headers", {}))
+            raw = await asyncio.to_thread(_fetch_source_sync, url, source.get("method", "GET"), source.get("headers", {}))
             await db.sources.update_one({"id": source["id"]}, {"$set": {
                 "last_raw": raw, "last_fetched": now.isoformat(), "last_error": None}})
         except Exception as e:
             await db.sources.update_one({"id": source["id"]}, {"$set": {"last_error": str(e)}})
             raw = source.get("last_raw")
+    if source.get("type") == "builtin_onair":
+        return on_air_values(source["url"], raw, now)
     if source.get("type") == "builtin_nowplaying":
         song = ""
         if isinstance(raw, dict):
@@ -1338,7 +1397,23 @@ NOWPLAYING_FIELDS = [
     {"key": "artwork", "label": "Album cover", "path": "artwork"},
 ]
 
+ONAIR_FIELDS = [
+    {"key": "presenter", "label": "Presenter", "path": "presenter"},
+    {"key": "show", "label": "Show", "path": "show"},
+    {"key": "photo", "label": "Photo of the presenter", "path": "photo"},
+    {"key": "photo2", "label": "Photo of the second presenter", "path": "photo2"},
+    {"key": "photo3", "label": "Photo of the third presenter", "path": "photo3"},
+    {"key": "start", "label": "Starts at", "path": "start"},
+    {"key": "end", "label": "Ends at", "path": "end"},
+    {"key": "start_at", "label": "Start (date and time)", "path": "start_at"},
+    {"key": "end_at", "label": "End (date and time)", "path": "end_at"},
+]
+
 def _prep_builtin(body: SourceInput) -> dict:
+    if body.type == "builtin_onair":
+        # Also when somebody pastes one of the addresses that end in a day.
+        url = re.sub(r"(/schedule/[^/?#]+/[^/?#]+).*$", r"\1", body.url.strip()) or CLARA_SCHEDULE
+        return {"url": url, "fields": [dict(f) for f in ONAIR_FIELDS]}
     if body.type == "builtin_nowplaying":
         return {"url": body.url, "fields": [dict(f) for f in NOWPLAYING_FIELDS],
                 "song_path": body.song_path or "", "separator": body.separator or " - ",
@@ -1695,6 +1770,19 @@ def now_playing_key(design: dict, part: str) -> tuple:
     """The source and field that give the title, artist or artwork of a design."""
     return design.get("source_id"), (design.get("fields") or {}).get(part) or part
 
+DESIGN_PARTS = ("width", "height", "source_id", "fields", "show_source_id", "style")  # what the engine gets
+SHOW_PARTS = ("presenter", "show", "photo", "photo2", "photo3", "start", "end", "start_at", "end_at")
+
+def design_keys(design: dict) -> list:
+    """Every (source, field) that a design needs to draw itself."""
+    keys = [now_playing_key(design, part) for part in ("title", "artist", "artwork")]
+    if shows_presenter(design):
+        keys += [(design.get("show_source_id"), part) for part in SHOW_PARTS]
+    return keys
+
+def shows_presenter(design: dict) -> bool:
+    return bool(design.get("show_source_id")) and (design.get("style") or {}).get("content") in ("both", "presenter")
+
 async def design_of(el: dict, owner: Optional[str]) -> Optional[dict]:
     """The design that a "now_playing" element in a scene or overlay shows."""
     if el.get("type") != "now_playing":
@@ -1946,7 +2034,7 @@ async def expand_scene_flows(scene: dict) -> dict:
         for el in holder.get("elements", []):
             if el.get("type") == "now_playing":
                 design = await design_of(el, owner)
-                el["_design"] = {k: design.get(k) for k in ("width", "height", "source_id", "fields", "style")} if design else None
+                el["_design"] = {k: design.get(k) for k in DESIGN_PARTS} if design else None
     return scene
 
 # ---------------------------------------------------------------------------
@@ -1985,6 +2073,8 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
             design = await design_of(el, scene.get("user_id"))
             for part in ("title", "artist", "artwork"):
                 out[f"{name}_{part}"] = await source_value(*now_playing_key(design, part)) if design else ""
+            for part in ("presenter", "show", "photo", "start", "end") if design and shows_presenter(design) else ():
+                out[f"{name}_{part}"] = await source_value(design["show_source_id"], part)
     return out
 
 async def resolve_element_value(el: dict, owner: Optional[str]) -> str:
@@ -2134,7 +2224,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=3"></script>
+<script src="/engine/now-playing.js?v=4"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -3216,8 +3306,8 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         if el.get("type") in ("api_field", "image"):
             await add_key(p.get("sourceId"), p.get("fieldKey"))
         design = await design_of(el, owner)
-        for part in ("title", "artist", "artwork") if design else ():
-            await add_key(*now_playing_key(design, part))
+        for key in design_keys(design) if design else ():
+            await add_key(*key)
         tm = el.get("timing") or {}
         if tm.get("triggerSource") and tm.get("triggerField"):
             await add_key(tm["triggerSource"], tm["triggerField"])
@@ -4047,7 +4137,7 @@ async def root():
 # ---------------------------------------------------------------------------
 # A TV opens /tv, gets a key of its own and shows a code. Who types that code on the Screens page
 # connects the TV to a screen. A display on a computer can also open the address of its screen.
-SCREENS_VERSION = "1"  # the same as VERSION in frontend/public/engine/screens.js
+SCREENS_VERSION = "2"  # the same as VERSION in frontend/public/engine/screens.js
 TV_SILENT = 20  # seconds without a question before a TV counts as off
 TV_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
 IDENTIFY_SECONDS = 10
@@ -4163,7 +4253,7 @@ async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
             return item
         if kind == "now_playing":
             songs.append(doc)
-            return {**item, "_design": {k: doc.get(k) for k in ("width", "height", "source_id", "fields", "style")}}
+            return {**item, "_design": {k: doc.get(k) for k in DESIGN_PARTS}}
         return {**item, "_frame": {"url": f"{backend}/api/public/{kind}/{doc['public_token']}/overlay",
                                    "width": doc.get("width") or 1920, "height": doc.get("height") or 1080}}
 
@@ -4181,8 +4271,7 @@ async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
 
     values, sources = {}, {}
     for design in songs:
-        for part in ("title", "artist", "artwork"):
-            sid, field = now_playing_key(design, part)
+        for sid, field in design_keys(design):
             if sid not in sources:
                 source = await find_owned("sources", owner, sid)
                 sources[sid] = await resolve_source_values(source) if source else {}
@@ -4242,7 +4331,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=3"></script>
+<script src="/engine/now-playing.js?v=4"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

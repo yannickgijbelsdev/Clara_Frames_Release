@@ -11,7 +11,7 @@ import NowPlayingView from "@/components/NowPlayingView";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
-import { PRESETS, firstSongSource, sampleSong, useEngine } from "@/lib/nowPlaying";
+import { PRESETS, ensureShowSource, firstSongSource, sampleShow, sampleSong, useEngine } from "@/lib/nowPlaying";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
 const stage = { background: "#0f172a" };
@@ -21,7 +21,7 @@ export default function NowPlaying() {
   const engine = useEngine();
   const { current } = useWorkspace();
   const [items, setItems] = useState(null);
-  const [values, setValues] = useState({});
+  const [values, setValues] = useState(null); // null: not known yet who is live
   const [choosing, setChoosing] = useState(false);
   const [live, setLive] = useState(null);
 
@@ -39,19 +39,21 @@ export default function NowPlaying() {
 
   const songFor = (design) => {
     const song = engine?.songOf(design, values);
-    return song?.title || song?.artist ? song : sampleSong(0);
+    const show = design.style?.content === "presenter" && values && !song?.onAir?.presenter ? sampleShow() : song?.onAir;
+    return { ...(song?.title || song?.artist ? song : sampleSong(0)), onAir: show };
   };
 
   const create = async (preset) => {
     try {
       const { data: sources } = await api.get(`/sources?workspace_id=${current}`);
-      const { data } = await api.post("/now-playing", { name: preset.name, width: preset.width, height: preset.height, style: preset.style, source_id: firstSongSource(sources)?.id || "", workspace_id: current });
+      const show_source_id = preset.style.content ? (await ensureShowSource(current)).id : "";
+      const { data } = await api.post("/now-playing", { show_source_id, name: preset.name, width: preset.width, height: preset.height, style: preset.style, source_id: firstSongSource(sources)?.id || "", workspace_id: current });
       nav(`/now-playing/${data.id}`);
     } catch (e) { toast.error("Could not create the design"); }
   };
   const duplicate = async (d) => {
     try {
-      await api.post("/now-playing", { name: `${d.name} copy`, width: d.width, height: d.height, style: d.style, fields: d.fields, source_id: d.source_id, workspace_id: current });
+      await api.post("/now-playing", { name: `${d.name} copy`, width: d.width, height: d.height, style: d.style, fields: d.fields, source_id: d.source_id, show_source_id: d.show_source_id || "", workspace_id: current });
       toast.success("Design duplicated"); load();
     } catch (e) { toast.error("Could not duplicate the design"); }
   };
@@ -65,7 +67,7 @@ export default function NowPlaying() {
   if (!items) return <AppLayout loading />;
 
   return (
-    <AppLayout title="Now playing" subtitle="Designs for the song on air. Use them on their own in vMix, or as an element in overlays and scenes."
+    <AppLayout title="Now playing" subtitle="Designs for the song on air and the presenter who is live. Use them on their own in vMix, or as an element in overlays and scenes."
       actions={<PrimaryButton data-testid="new-now-playing" onClick={() => setChoosing(true)}>New design</PrimaryButton>}>
       {items.length === 0 ? (
         <EmptyState title="No designs yet" hint="Start from the GRK rings, a record or a lower third, and style it your way." />

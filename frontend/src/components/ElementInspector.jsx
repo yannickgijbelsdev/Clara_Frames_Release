@@ -85,7 +85,10 @@ function NowPlayingFields({ sel, updateProps, updateEl }) {
         <SelectContent>{(designs || []).map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
       </Select>
       {sel.props.designId
-        ? <Link to={`/now-playing/${sel.props.designId}`} className="inline-block text-xs text-brand-600 font-medium">Style this design</Link>
+        ? <>
+          <Link to={`/now-playing/${sel.props.designId}`} className="inline-block text-xs text-brand-600 font-medium">Style this design</Link>
+          {designs?.find((d) => d.id === sel.props.designId)?.style?.content === "both" && <p className="text-[11px] text-zinc-400">This design changes from the song to the presenter by itself. Leave “When to show” on always, or the presenter disappears with the song.</p>}
+        </>
         : designs?.length === 0 && <p className="text-[11px] text-zinc-400">Make a design on the <Link to="/now-playing" className="text-brand-600 font-medium">Now playing</Link> page first.</p>}
     </div>
   );

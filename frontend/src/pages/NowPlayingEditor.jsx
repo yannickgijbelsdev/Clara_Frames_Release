@@ -12,11 +12,91 @@ import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
 import { Input } from "@/components/ui/input";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
-import { PRESETS, SONG_SOURCES, sampleSong, useEngine } from "@/lib/nowPlaying";
+import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, sampleShow, sampleSong, useEngine } from "@/lib/nowPlaying";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
-const TABS = ["Cover", "Movement", "Effects", "Text", "Song"];
+const TABS = ["Cover", "Movement", "Effects", "Text", "Song", "Presenter"];
+
+/** One line of text: on or off, and how it looks. */
+function LineFields({ k, name, s, setLine, fontOptions, withText = false, fixed = false }) {
+  return (
+    <div className="pt-4 border-t border-zinc-100 space-y-3">
+      {fixed ? <div className="text-[13px] font-medium text-zinc-700">{name}</div> : <Toggle label={name} checked={s[k].show} onChange={(v) => setLine(k, { show: v })} testId={`np-${k}-show`} />}
+      {(fixed || s[k].show) && <>
+        {withText && <Input value={s[k].text} onChange={(e) => setLine(k, { text: e.target.value })} aria-label="Text of the line above" />}
+        <Range label="Size" unit=" px" min={10} max={300} value={s[k].size} onChange={(v) => setLine(k, { size: v })} />
+        <Range label="Weight" min={300} max={800} step={100} value={s[k].weight} onChange={(v) => setLine(k, { weight: v })} />
+        <Pick label="Font" value={s[k].font || "default"} onChange={(v) => setLine(k, { font: v === "default" ? "" : v })} options={fontOptions} />
+        {!fixed && <Toggle label="Capitals" checked={s[k].upper} onChange={(v) => setLine(k, { upper: v })} />}
+        <Toggle label="In the accent colour" checked={s[k].accent} onChange={(v) => setLine(k, { accent: v })} />
+        {!s[k].accent && <Color label="Colour" value={s[k].color} onChange={(v) => setLine(k, { color: v })} />}
+      </>}
+    </div>
+  );
+}
+
+const Heading = ({ children }) => <h3 className="pt-4 border-t border-zinc-100 text-sm font-semibold text-zinc-900">{children}</h3>;
+
+function PresenterFields({ s, set, setLine, range, fontOptions, design, sources, patch, textStyle }) {
+  const shows = sources.filter((x) => x.type === "builtin_onair");
+  return (
+    <div className="space-y-4">
+      {s.content === "both" && range("songSec", "The song stays", " s", 1, 180)}
+      <Pick label="When the show has no presenter" value={s.noPresenter} onChange={(v) => set({ noPresenter: v })} testId="np-noPresenter"
+        options={[["song", s.content === "both" ? "Keep the song on screen" : "Hide everything"], ["show", "Show the name of the show"]]} />
+      <Pick label="Schedule" value={design.show_source_id || undefined} onChange={(v) => patch({ show_source_id: v })} testId="np-show-source" options={shows.map((x) => [x.id, x.name])} />
+
+      <Heading>Photo</Heading>
+      <Toggle label="Show the photo" checked={s.showPhoto} onChange={(v) => set({ showPhoto: v })} testId="np-showPhoto" />
+      {s.showPhoto && <>
+        <Pick label="Shape" value={s.photoShape} onChange={(v) => set({ photoShape: v })} testId="np-photoShape" options={[["rings", "In the GRK ring"], ["circle", "Circle"], ["square", "Square"], ["free", "Cut out, without a shape"]]} />
+        {range("photoSize", "Size", "%", 1)}
+        {range("photoZoom", "Size of the person", "×", 0.05)}
+        {s.photoShape !== "free" && <>
+          <Toggle label="Head comes out of the shape" checked={s.photoPop} onChange={(v) => set({ photoPop: v })} testId="np-photoPop" />
+          <Color label="Colour behind the person" value={s.photoBg} onChange={(v) => set({ photoBg: v })} />
+        </>}
+        {s.content === "presenter" && <>
+          {range("ringCount", "Number of rings", "", 1)}
+          {s.ringCount > 1 && range("ringSpread", "Space between the rings", "×", 0.05)}
+          {range("ringLine", "Strength of the lines", "", 0.01)}
+          {range("ringWidth", "Thickness of the lines", " px", 0.5)}
+          <Color label="Colour of the lines" value={s.ringColor} onChange={(v) => set({ ringColor: v })} />
+        </>}
+        <Row label="Image when there is no photo"><ImageUpload value={s.fallbackPhoto} onChange={(v) => set({ fallbackPhoto: v })} testid="np-fallbackPhoto" /></Row>
+      </>}
+
+      <Heading>Bar</Heading>
+      <Toggle label="Show how far the show is" checked={s.showBar} onChange={(v) => set({ showBar: v })} testId="np-showBar" />
+      {s.showBar && <>
+        <Pick label="Times" value={s.barTimes} onChange={(v) => set({ barTimes: v })} testId="np-barTimes"
+          options={[["ends", "Start and end"], ["now", "Start, end and the time now"], ["left", "Time left"], ["none", "No times"]]} />
+        {s.barTimes !== "none" && <Pick label="Place of the times" value={s.barPlace} onChange={(v) => set({ barPlace: v })} options={[["side", "Beside the bar"], ["below", "Below the bar"]]} />}
+        <Pick label="Marker at this moment" value={s.barMarker} onChange={(v) => set({ barMarker: v })} testId="np-barMarker" options={[["dot", "Dot"], ["line", "Line"], ["none", "None"]]} />
+        {range("barW", "Length", "%", 1, 100)}
+        {range("barH", "Thickness", " px", 1)}
+        <Toggle label="Rounded" checked={s.barRound} onChange={(v) => set({ barRound: v })} />
+        <Toggle label="Light runs through the bar" checked={s.barShine} onChange={(v) => set({ barShine: v })} />
+        <Toggle label="In the accent colour" checked={s.barAccent} onChange={(v) => set({ barAccent: v })} />
+        {!s.barAccent && <Color label="Colour of the bar" value={s.barColor} onChange={(v) => set({ barColor: v })} />}
+        <Color label="Colour of the part to come" value={s.barTrack} onChange={(v) => set({ barTrack: v })} />
+        {range("barTrackOpacity", "Strength of the part to come", "", 0.01)}
+        {s.barTimes !== "none" && <LineFields fixed k="barTime" name="Times" s={s} setLine={setLine} fontOptions={fontOptions} />}
+      </>}
+
+      <Heading>Text</Heading>
+      {range("pTextW", "Width", "%", 1)}
+      <div className="grid grid-cols-2 gap-2">
+        <Pick label="Align" value={s.pAlign} onChange={(v) => set({ pAlign: v })} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} />
+        <Pick label="First" value={s.pOrder} onChange={(v) => set({ pOrder: v })} options={[["name", "Presenter"], ["show", "Show"]]} />
+      </div>
+      {[["pName", "Presenter"], ["pShow", "Show"], ["pLabel", "Line above"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "pLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
+      {s.content === "presenter" && <div className="pt-4 border-t border-zinc-100 space-y-4">{textStyle}</div>}
+      <p className="text-xs text-zinc-500">Name, show, photo and times come from the schedule in Clara.{s.content === "both" && " Rings, movement, effects and background are the same as for the song."}</p>
+    </div>
+  );
+}
 
 export default function NowPlayingEditor() {
   const { id } = useParams();
@@ -26,10 +106,11 @@ export default function NowPlayingEditor() {
   const { value: design, set: setDesign, reset } = history;
   const [sources, setSources] = useState([]);
   const [fonts, setFonts] = useState([]);
-  const [values, setValues] = useState({});
+  const [values, setValues] = useState(null); // null: not known yet who is live
   const [sample, setSample] = useState(null);
   const [tab, setTab] = useState("Cover");
   const [live, setLive] = useState(false);
+  const [playing, setPlaying] = useState(false); // the preview changes by itself, as on air
   const preview = useRef(null);
   const drag = useRef(null);
 
@@ -47,7 +128,10 @@ export default function NowPlayingEditor() {
     return () => clearInterval(t);
   }, [ws]);
 
-  const save = () => api.put(`/now-playing/${id}`, { name: design.name.trim() || "Now playing", width: design.width, height: design.height, source_id: design.source_id, fields: design.fields || {}, style: design.style });
+  const save = () => api.put(`/now-playing/${id}`, { name: design.name.trim() || "Now playing", width: design.width, height: design.height, source_id: design.source_id, show_source_id: design.show_source_id || "", fields: design.fields || {}, style: design.style });
+  // A design with only the presenter has no tabs for the song.
+  const alone = design?.style?.content === "presenter";
+  useEffect(() => { if (alone) setTab((t) => (["Cover", "Text", "Song"].includes(t) ? "Presenter" : t)); }, [alone]);
   const auto = useAutoSave(design, save, 800, history);
 
   if (!design || !engine) return <AppLayout loading />;
@@ -63,10 +147,44 @@ export default function NowPlayingEditor() {
 
   const onAir = engine.songOf(design, values);
   const hasLive = !!(onAir.title || onAir.artist);
-  const song = sample === null && hasLive ? onAir : sampleSong(sample || 0);
+  const presenterLive = !!onAir.onAir?.presenter;
+  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : presenterLive ? onAir.onAir : sampleShow() };
+  // The preview shows what is being styled.
+  const showing = s.content === "presenter" || (s.content === "both" && tab === "Presenter") ? "presenter" : "song";
+  const choose = async (content) => {
+    let show_source_id = design.show_source_id || "";
+    if (content !== "song" && !sources.some((x) => x.id === show_source_id)) {
+      try {
+        const made = await ensureShowSource(ws);
+        show_source_id = made.id;
+        setSources((l) => (l.some((x) => x.id === made.id) ? l : [...l, made]));
+      } catch (e) { toast.error("The schedule of Clara could not be added"); return; }
+    }
+    const fresh = content !== "song" && design.style?.photoSize === undefined;
+    setDesign((d) => ({ ...d, show_source_id, style: { ...d.style, ...(fresh && presenterStart(s, d.height)), content } }));
+    if (content !== "song") setTab("Presenter");
+  };
   const source = sources.find((x) => x.id === design.source_id);
   const ownFields = source && !SONG_SOURCES.includes(source.type);
   const link = `${BACKEND}/api/public/now-playing/${design.public_token}/overlay`;
+
+  // Shared by the song and the presenter.
+  const textStyle = <>
+    {range("gap", "Space between the lines", " px", 1, 80)}
+    <Pick label="Long titles" value={s.longText} onChange={(v) => set({ longText: v })} testId="np-longText" options={[["shrink", "Become smaller"], ["scroll", "Scroll"], ["wrap", "Go to the next line"]]} />
+    <Pick label="How new text appears" value={s.textAnim} onChange={(v) => set({ textAnim: v })} options={[["slide-up", "Slide up"], ["slide-left", "Slide in"], ["zoom", "Zoom"], ["wipe", "Wipe"], ["fade", "Fade"], ["none", "Cut"]]} />
+    <Toggle label="Text shadow" checked={s.textShadow} onChange={(v) => set({ textShadow: v })} />
+  </>;
+
+  const startFrom = async (p) => {
+    let show_source_id = design.show_source_id || "";
+    if (p.style.content && !show_source_id) {
+      try { show_source_id = (await ensureShowSource(ws)).id; } catch (e) { toast.error("The schedule of Clara could not be added"); return; }
+      api.get(`/sources?workspace_id=${ws}`).then(({ data }) => setSources(data)).catch(() => {});
+    }
+    patch({ width: p.width, height: p.height, style: p.style, show_source_id });
+    if (p.style.content === "presenter") setTab("Presenter");
+  };
 
   // Drag the cover or the text to its place in the preview.
   const at = (e) => {
@@ -75,6 +193,14 @@ export default function NowPlayingEditor() {
   };
   const grab = (e) => {
     const p = at(e);
+    if (showing === "presenter" && !playing) {
+      const far = Math.hypot((p.x - s.photoX) / 100 * design.width, (p.y - s.photoY) / 100 * design.height);
+      const onBar = s.showBar && p.x > s.barX - 2 && p.x < s.barX + s.barW + 2 && Math.abs(p.y - s.barY) / 100 * design.height < Math.max(s.barH, s.barTime.size);
+      const keys = onBar ? ["barX", "barY"] : s.showPhoto && far < design.height * s.photoSize / 200 ? ["photoX", "photoY"] : ["pTextX", "pTextY"];
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { p, keys, from: keys.map((k) => s[k]) };
+      return;
+    }
     const dx = (p.x - s.coverX) / 100 * design.width, dy = (p.y - s.coverY) / 100 * design.height;
     const onCover = s.showCover && (!s.showText || Math.hypot(dx, dy) < design.height * s.coverSize / 200);
     if (!onCover && !s.showText) return;
@@ -93,7 +219,7 @@ export default function NowPlayingEditor() {
   const fontOptions = [["default", "Standard"], ...FONTS.map((f) => [f, f.split(",")[0].replace(/'/g, "")]), ...fonts.map((f) => [fontValue(f.family), f.family])];
 
   return (
-    <AppLayout title={design.name} subtitle="Style the song on air. Changes go live in vMix by themselves."
+    <AppLayout title={design.name} subtitle="Style what is on air. Changes go live in vMix by themselves."
       actions={<>
         <SaveState auto={auto} />
         <UndoRedo history={history} />
@@ -107,19 +233,22 @@ export default function NowPlayingEditor() {
             <div ref={preview} onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} data-testid="np-preview"
               className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200 cursor-move touch-none"
               style={{ aspectRatio: `${design.width} / ${design.height}`, backgroundColor: "#0f172a", backgroundImage: "conic-gradient(#1e293b 25%,transparent 0 50%,#1e293b 0 75%,transparent 0)", backgroundSize: "24px 24px" }}>
-              <NowPlayingView design={design} song={song} />
+              <NowPlayingView design={design} song={song} hold={playing ? null : showing} />
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>
-              {sample !== null && hasLive && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
-              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Drag the cover or the text to move it.</p>
+              {(playing || showing === "song") && <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>}
+              {s.content === "both" && <SecondaryButton data-testid="np-as-live" aria-pressed={playing} onClick={() => setPlaying((v) => !v)}>{playing ? "Stop playing" : "Play as on air"}</SecondaryButton>}
+              {sample !== null && hasLive && (playing || showing === "song") && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
+              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
+                ? `${presenterLive ? "This is the presenter who is live now." : "Nobody is live now, so this is a sample presenter."} Drag the photo, the text or the bar to move it.`
+                : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Drag the cover or the text to move it.`}</p>
             </div>
           </div>
           <div className="clara-card p-4">
             <div className="text-[13px] font-medium text-zinc-700 mb-2">Start again from</div>
             <div className="flex flex-wrap gap-2">
               {PRESETS.map((p) => (
-                <button key={p.id} type="button" title={p.hint} data-testid={`np-preset-${p.id}`} onClick={() => patch({ width: p.width, height: p.height, style: p.style })}
+                <button key={p.id} type="button" title={p.hint} data-testid={`np-preset-${p.id}`} onClick={() => startFrom(p)}
                   className="h-8 px-3 rounded-full text-xs font-medium bg-zinc-100 text-zinc-600 hover:bg-zinc-200 transition-colors">{p.name}</button>
               ))}
             </div>
@@ -128,9 +257,11 @@ export default function NowPlayingEditor() {
 
         <div className="clara-card p-4 space-y-4">
           <Row label="Name"><Input value={design.name} onChange={(e) => patch({ name: e.target.value })} data-testid="np-name" /></Row>
+          <Pick label="What this design shows" value={s.content} onChange={choose} testId="np-content"
+            options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter"]]} />
           <div className="flex flex-wrap gap-1" role="tablist">
-            {TABS.map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => setTab(t)}
+            {TABS.filter((t) => s.content !== "presenter" || !["Cover", "Text", "Song"].includes(t)).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => { setTab(t); setPlaying(false); }}
                 className={`h-8 px-2.5 rounded-full text-xs font-medium transition-colors ${tab === t ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}>{t}</button>
             ))}
           </div>
@@ -201,27 +332,20 @@ export default function NowPlayingEditor() {
                   <Pick label="Align" value={s.align} onChange={(v) => set({ align: v })} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} />
                   <Pick label="First" value={s.order} onChange={(v) => set({ order: v })} options={[["title", "Title"], ["artist", "Artist"]]} />
                 </div>
-                {range("gap", "Space between the lines", " px", 1, 80)}
-                <Pick label="Long titles" value={s.longText} onChange={(v) => set({ longText: v })} testId="np-longText" options={[["shrink", "Become smaller"], ["scroll", "Scroll"], ["wrap", "Go to the next line"]]} />
-                <Pick label="How new text appears" value={s.textAnim} onChange={(v) => set({ textAnim: v })} options={[["slide-up", "Slide up"], ["slide-left", "Slide in"], ["zoom", "Zoom"], ["wipe", "Wipe"], ["fade", "Fade"], ["none", "Cut"]]} />
-                <Toggle label="Text shadow" checked={s.textShadow} onChange={(v) => set({ textShadow: v })} />
-                {[["title", "Title"], ["artist", "Artist"], ["label", "Line above"]].map(([k, name]) => (
-                  <div key={k} className="pt-4 border-t border-zinc-100 space-y-3">
-                    <Toggle label={name} checked={s[k].show} onChange={(v) => setLine(k, { show: v })} testId={`np-${k}-show`} />
-                    {s[k].show && <>
-                      {k === "label" && <Input value={s.label.text} onChange={(e) => setLine("label", { text: e.target.value })} aria-label="Text of the line above" />}
-                      <Range label="Size" unit=" px" min={10} max={300} value={s[k].size} onChange={(v) => setLine(k, { size: v })} />
-                      <Range label="Weight" min={300} max={800} step={100} value={s[k].weight} onChange={(v) => setLine(k, { weight: v })} />
-                      <Pick label="Font" value={s[k].font || "default"} onChange={(v) => setLine(k, { font: v === "default" ? "" : v })} options={fontOptions} />
-                      <Toggle label="Capitals" checked={s[k].upper} onChange={(v) => setLine(k, { upper: v })} />
-                      <Toggle label="In the accent colour" checked={s[k].accent} onChange={(v) => setLine(k, { accent: v })} />
-                      {!s[k].accent && <Color label="Colour" value={s[k].color} onChange={(v) => setLine(k, { color: v })} />}
-                    </>}
-                  </div>
-                ))}
+                {textStyle}
+                {[["title", "Title"], ["artist", "Artist"], ["label", "Line above"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "label"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
               </>}
             </div>
           )}
+
+          {tab === "Presenter" && (s.content === "song" ? (
+            <div className="space-y-3">
+              <p className="text-[13px] text-zinc-600">Let the presenter who is live appear when the song leaves the screen: photo, name, show, and a bar that shows how far the show is.</p>
+              <PrimaryButton data-testid="np-add-presenter" onClick={() => choose("both")}>Show the presenter after the song</PrimaryButton>
+            </div>
+          ) : (
+            <PresenterFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} textStyle={textStyle} />
+          ))}
 
           {tab === "Song" && (
             <div className="space-y-4">

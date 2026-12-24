@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { ENGINE_VERSION, PRESETS } from "@/lib/nowPlaying";
+import { ENGINE_VERSION, PRESETS, presenterStart } from "@/lib/nowPlaying";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
 // eslint-disable-next-line no-new-func
@@ -46,4 +46,45 @@ test("the ball shrinks to nothing and shoots out past its size when the cover ch
   expect(Math.max(...at.slice(100))).toBeGreaterThan(1.08);
   at.slice(1).forEach((v, i) => expect(Math.abs(v - at[i])).toBeLessThan(0.12)); // no jump, also not at the end
   expect(engine.settings({}).transition).toBe("bounce");
+});
+
+test("the presenter comes on when the song has had its time, and leaves with the show", () => {
+  const onAir = { presenter: "P", show: "S", startAt: 0, endAt: 7200000 };
+  const phase = (style, state) => engine.phaseOf(engine.settings(style), { hasSong: true, songFor: 5, onAir, now: 3600, ...state });
+  expect(phase({}, { songFor: 999 })).toBe("song");
+  const both = { content: "both", songSec: 20 };
+  expect(phase(both)).toBe("song");
+  expect(phase(both, { songFor: 20 })).toBe("presenter");
+  expect(phase(both, { hasSong: false })).toBe("presenter");
+  expect(phase(both, { songFor: 99, onAir: null })).toBe("song");
+  expect(phase(both, { songFor: 99, now: 7300 })).toBe("song"); // the show is over
+  const nobody = { ...onAir, presenter: "" };
+  expect(phase(both, { songFor: 99, onAir: nobody })).toBe("song");
+  expect(phase({ ...both, noPresenter: "show" }, { songFor: 99, onAir: nobody })).toBe("presenter");
+  expect(phase({ content: "presenter" })).toBe("presenter");
+  expect(phase({ content: "presenter" }, { onAir: nobody })).toBe("none");
+});
+
+test("the bar and its times follow the show", () => {
+  const show = { start: "23:30", end: "01:00", startAt: 0, endAt: 5400000 };
+  expect([-5, 0, 2700, 5400, 9999].map((t) => engine.progressAt(t, show))).toEqual([0, 0, 0.5, 1, 1]);
+  expect(engine.progressAt(5, { startAt: 0, endAt: 0 })).toBe(0);
+  expect([engine.clockAt(60, show), engine.clockAt(1860, show)]).toEqual(["23:31", "00:01"]);
+  expect([engine.span(3909), engine.span(309), engine.span(-4)]).toEqual(["1:05:09", "5:09", "0:00"]);
+});
+
+test("who is live comes from the second source, only when the design shows it", () => {
+  const values = { "a:title": "T", "s:presenter": "P", "s:show": "S", "s:photo": "https://x.test/1.png", "s:start": "16:00", "s:end": "18:00", "s:start_at": "2026-12-24T16:00:00+01:00", "s:end_at": "2026-12-24T18:00:00+01:00" };
+  expect(engine.songOf({ source_id: "a", show_source_id: "s", style: {} }, values).onAir).toBeUndefined();
+  const { onAir } = engine.songOf({ source_id: "a", show_source_id: "s", style: { content: "both" } }, values);
+  expect(onAir).toMatchObject({ presenter: "P", show: "S", photos: ["https://x.test/1.png"], start: "16:00" });
+  expect(onAir.endAt - onAir.startAt).toBe(7200000);
+});
+
+test("a design that gets a presenter keeps its places and stays within the limits", () => {
+  PRESETS.forEach(({ style, height }) => {
+    const start = presenterStart(engine.settings(style), height), s = engine.settings({ ...style, ...start });
+    Object.entries(start).forEach(([k, v]) => { if (typeof v !== "object") expect([k, s[k]]).toEqual([k, v]); });
+    expect(s.barY).toBeLessThanOrEqual(97);
+  });
 });

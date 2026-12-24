@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '1';
+  var VERSION = '2';
   var RATIOS = { '16:9': [16, 9], '21:9': [21, 9], '32:9': [32, 9], '16:10': [16, 10], '4:3': [4, 3], '1:1': [1, 1] };
   var FADE = 0.7;
   var TEXT_KINDS = ['title', 'artist', 'song', 'text', 'clock'];
@@ -110,7 +110,7 @@
         else if (key !== last) view.setDesign(d, part);
         last = key;
       },
-      song: function (s, values) { song = item._design ? root.ClaraNowPlaying.songOf(item._design, values) : s; if (item._design && !song.title && !song.artist && item._sample) song = s; if (view) view.update(song); },
+      song: function (s, values) { song = item._design ? root.ClaraNowPlaying.songOf(item._design, values) : s; if (item._design && !song.title && !song.artist && item._sample) song = { title: s.title, artist: s.artist, artwork: s.artwork, onAir: song.onAir }; if (view) view.update(song); },
       destroy: function () { if (view) view.destroy(); }
     };
   }

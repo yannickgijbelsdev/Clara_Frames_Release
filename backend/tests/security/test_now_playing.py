@@ -1,8 +1,10 @@
 """Now playing designs: private to their account, and complete on the vMix page wherever they are used."""
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
+import server
 
 
 @pytest.fixture
@@ -75,3 +77,55 @@ def test_other_accounts_stay_out(api, victim, attacker, song):
         assert "Song" not in anyone.get(f"{base}/data.json").text
         assert anyone.get(f"{base}/element/e1.txt").text == ""
         assert anyone.get(f"{base}/overlay").status_code == 200
+
+
+def clara(*shows):
+    """An answer of the public schedule of Clara: (date, start, end, title, presenters)."""
+    days = {}
+    for n, (date, start, end, title, names) in enumerate(shows):
+        days.setdefault(date, []).append({
+            "id": f"id{n}", "title": title, "date": date, "start_time": start, "end_time": end, "presenter_names": names, "presenter_ids": names,
+            "presenter_avatars": [{"name": p, "avatar_url": f"https://s3.test/{p}.png"} for p in names]})
+    return {"days": [{"date": d, "shows": s} for d, s in days.items()]}
+
+
+BASE = "https://clr.test/api/public/schedule/grk/grk"
+
+
+def test_who_is_live():
+    raw = clara(("2026-12-24", "16:00", "18:00", "Onderweg", ["Ann"]), ("2026-12-24", "18:00", "00:00", "Kerst", []), ("2026-12-25", "00:00", "01:00", "Kerst", []),
+                ("2026-12-25", "00:01", "06:00", "Nacht", []), ("2026-12-26", "14:00", "17:00", "Party", ["Ann", "Bo", "Cas", "Dee"]), ("2026-12-26", "kapot", "17:00", "X", []))
+    at = lambda day, clock: server.on_air_values(BASE, raw, datetime.fromisoformat(f"2026-12-{day}T{clock}:00+01:00"))
+    live = at(24, "17:00")
+    assert (live["presenter"], live["show"], live["start"], live["end"], live["start_at"]) == ("Ann", "Onderweg", "16:00", "18:00", "2026-12-24T16:00:00+01:00")
+    assert live["photo"].startswith("https://clr.test/api/rds/show/id0/presenter-image/1.png?v=") and live["photo2"] == ""
+    # A show past midnight is one show, and goes before the long one that already started
+    for when in ((24, "20:00"), (25, "00:30")):
+        assert (at(*when)["show"], at(*when)["start"], at(*when)["end"], at(*when)["presenter"]) == ("Kerst", "18:00", "01:00", "")
+    assert at(25, "03:00")["show"] == "Nacht"
+    party = at(26, "15:00")
+    assert party["presenter"] == "Ann, Bo, Cas & Dee" and party["photo3"].split("?")[0].endswith("/3.png")
+    assert set(at(26, "18:00").values()) == {""}
+    for odd in (None, [], {"days": None}, {"days": ["x", {"shows": None}]}, {"_text": "down"}):
+        assert server.on_air_values(BASE, odd, datetime.now(timezone.utc))["show"] == ""
+
+
+def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
+    today = datetime.now(server.CLARA_ZONE).date()
+    asked = []
+    monkeypatch.setattr(server, "_fetch_source_sync", lambda url, *a: asked.append(url) or clara((str(today), "00:00", "00:00", "Show", ["Ann"])))
+    src = victim.post("/api/sources", json={"name": "Clara", "type": "builtin_onair", "url": f"{BASE}/today", "workspace_id": "w"}).json()
+    assert src["url"] == BASE and {f["key"] for f in src["fields"]} == set(server.SHOW_PARTS)
+    d = make(victim, source_id=song, show_source_id=src["id"], style={"content": "both"})
+    base, anyone = f"/api/public/now-playing/{d['public_token']}", api.session()
+    assert scene_in(anyone.get(f"{base}/overlay").text)["elements"][0]["_design"]["show_source_id"] == src["id"]
+    values = anyone.get(f"{base}/values.json").json()
+    assert values[f"{src['id']}:presenter"] == "Ann" and values[f"{src['id']}:end"] == "00:00" and values[f"{song}:title"] == "Song"
+    assert asked == [f"{BASE}/range?from={today - timedelta(days=1)}&to={today + timedelta(days=1)}"]  # one question for all fields
+    s = victim.post("/api/scenes", json={"name": "s", "elements": [element(d)]}).json()
+    assert anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]["np_show"] == "Show"
+    # Only the song: nothing about the presenter goes out
+    victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "song"}})
+    assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork"}
+    theirs = make(attacker, show_source_id=src["id"], style={"content": "both"})
+    assert "Ann" not in anyone.get(f"/api/public/now-playing/{theirs['public_token']}/values.json").text

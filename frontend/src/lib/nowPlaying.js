@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "3";
+export const ENGINE_VERSION = "4";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -54,9 +54,29 @@ export function useDesign(id) {
 export const SONG_SOURCES = ["builtin_nowplaying", "builtin_live"];
 export const firstSongSource = (sources) => SONG_SOURCES.map((t) => sources.find((s) => s.type === t)).find(Boolean);
 
+// Who is live, from the schedule in Clara. The website of GRK reads the same address.
+export const CLARA_SCHEDULE = "https://clr.koodh.com/api/public/schedule/grk/grk";
+export const showSource = (sources) => sources.find((s) => s.type === "builtin_onair");
+/** The source that tells who is live. Made the first time a design needs it. */
+export async function ensureShowSource(workspace) {
+  const { data } = await api.get(`/sources?workspace_id=${workspace}`);
+  if (showSource(data)) return showSource(data);
+  return (await api.post("/sources", { name: "Live show (Clara)", type: "builtin_onair", url: CLARA_SCHEDULE, refresh_interval: 60, workspace_id: workspace })).data;
+}
+
 const line = (size, extra) => ({ show: true, size, ...extra });
 
+const GRK_BLUE = { shape: "rings", fill: "inside", ringLine: 0.22, glow: 0.35, snow: 55, background: "color", bgColor: "#0a3a6b" };
+const GRK_PRESENTER = { photoShape: "rings", photoSize: 54, photoX: 28, photoY: 52, photoBg: "#1d5fa8", pTextX: 51, pTextY: 45, pTextW: 43,
+  pLabel: line(34, { show: true, text: "Nu live" }), pName: line(100), pShow: line(58), barX: 51, barY: 65, barW: 41, barH: 16, barTime: line(36) };
+
 export const PRESETS = [
+  { id: "song-presenter", name: "Song, then the presenter", hint: "The cover first, then the presenter who is live, with a bar that shows how far the show is", width: 1920, height: 1080,
+    style: { ...GRK_BLUE, content: "both", coverSize: 54, coverX: 28, coverY: 50, textX: 51, textY: 50, textW: 43, label: line(34, { show: true, text: "Nu speelt" }), title: line(100), artist: line(58), ...GRK_PRESENTER } },
+  { id: "presenter", name: "Presenter", hint: "Only the presenter, the show and the bar", width: 1920, height: 1080, style: { ...GRK_BLUE, content: "presenter", ...GRK_PRESENTER } },
+  { id: "presenter-bar", name: "Presenter lower third", hint: "A bar with the presenter standing in it", width: 1300, height: 300,
+    style: { content: "presenter", ringCount: 1, ringLine: 0, pulse: 0, photoShape: "free", photoSize: 96, photoX: 12, photoY: 52, background: "color", bgColor: "#0a3a6b", bgOpacity: 0.92, radius: 28, gap: 2, transition: "fade",
+      textAnim: "slide-left", pTextX: 25, pTextY: 35, pTextW: 70, pName: line(72), pShow: line(42), barX: 25, barY: 78, barW: 70, barH: 12, barTime: line(30) } },
   { id: "rings", name: "GRK rings", hint: "The cover in the heart of the rings of grk.fm", width: 1920, height: 1080,
     style: { shape: "rings", fill: "inside", coverSize: 46, coverX: 50, coverY: 50, showText: false } },
   { id: "rings-text", name: "GRK rings with title", hint: "Cover left, title and artist right, on GRK blue with snow", width: 1920, height: 1080,
@@ -87,3 +107,26 @@ export function sampleSong(i) {
   covers[n] = covers[n] || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="600" fill="url(#g)"/><circle cx="410" cy="200" r="120" fill="${c}"/><path d="M0 430 150 300 290 420 430 330 600 470V600H0Z" fill="${b}"/><path d="M0 520 210 420 380 530 600 440V600H0Z" fill="${a}" opacity=".7"/></svg>`)}`;
   return { title, artist, artwork: covers[n] };
 }
+
+/** The settings for the presenter when a design that only had a song gets one: in the places and colours of the song. */
+export function presenterStart(s, height) {
+  const lines = s.showText
+    ? { pTextX: s.textX, pTextY: s.textY, pTextW: s.textW, pAlign: s.align, pLabel: { ...s.label, text: "Nu live" }, pName: { ...s.title }, pShow: { ...s.artist } }
+    : { pTextX: 10, pTextY: 84, pTextW: 80, pAlign: "center", pName: line(Math.round(height * 0.06)), pShow: line(Math.round(height * 0.035)) };
+  const px = (l) => (l.show ? l.size * 1.22 + s.gap : 0);
+  const tall = ((s.showText ? px(lines.pLabel) : 0) + px(lines.pName) + px(lines.pShow)) / height * 100;
+  const size = Math.max(12, Math.round((s.showText ? s.artist.size : height * 0.035) * 0.62));
+  const barH = Math.max(6, Math.round(size * 0.45));
+  // Text and bar together around the middle of the text of the song.
+  const under = s.showText ? 100 * size * 1.6 / height : 0;
+  const pTextY = lines.pTextY - under / 2;
+  return {
+    photoShape: s.shape === "vinyl" ? "circle" : s.shape, photoSize: s.showText ? s.coverSize : Math.min(s.coverSize, 58), photoX: s.coverX, photoY: s.showText ? s.coverY : Math.min(s.coverY, 42),
+    ...lines, pTextY, barX: s.showText ? s.textX : 25, barW: s.showText ? Math.min(s.textW, 97 - s.textX) : 50, barY: Math.min(97, pTextY + tall / 2 + under * 0.6), barH, barTime: line(size),
+  };
+}
+
+// A presenter to try a design with, for when nobody is live.
+const PERSON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="700" height="940" viewBox="0 0 700 940"><path d="M20 940C10 640 60 520 210 480L350 450 490 480C640 520 690 640 680 940Z" fill="#27364f"/><path d="M270 400H430V500Q350 580 270 500Z" fill="#d99f7c"/><ellipse cx="350" cy="250" rx="138" ry="176" fill="#efb995"/><path d="M200 260C170 60 290 10 370 20 500 20 540 130 500 260 480 170 430 150 350 150 260 150 220 180 200 260Z" fill="#4a2f22"/><path d="M285 320Q350 380 415 320" fill="none" stroke="#a35f43" stroke-width="10" stroke-linecap="round"/><circle cx="298" cy="245" r="12" fill="#33241d"/><circle cx="402" cy="245" r="12" fill="#33241d"/></svg>')}`;
+const opened = Date.now();
+export const sampleShow = () => ({ presenter: "Sam Peeters", show: "De Namiddagshow", photos: [PERSON], start: "16:00", end: "18:00", startAt: opened - 70 * 60000, endAt: opened + 50 * 60000 });

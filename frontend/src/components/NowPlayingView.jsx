@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDesign, useEngine } from "@/lib/nowPlaying";
 
-/** A Now playing design with a song, scaled to fit its container. The vMix page draws it with the same engine. */
-export default function NowPlayingView({ design, song }) {
+/** A Now playing design with a song, scaled to fit its container. The vMix page draws it with the same engine.
+ * `hold` keeps the "song" or the "presenter" on screen, to style it. */
+export default function NowPlayingView({ design, song, hold: held = null }) {
   const engine = useEngine();
   const box = useRef(null);
   const hold = useRef(null);
@@ -26,8 +27,10 @@ export default function NowPlayingView({ design, song }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine]);
   useEffect(() => { view.current?.setDesign(design); }, [design, engine]);
-  const { title, artist, artwork } = song || {};
-  useEffect(() => { view.current?.update({ title, artist, artwork }); }, [title, artist, artwork, engine]);
+  const { title, artist, artwork, onAir } = song || {};
+  const live = onAir ? JSON.stringify(onAir) : "";
+  useEffect(() => { view.current?.update({ title, artist, artwork, onAir: live ? JSON.parse(live) : null }); }, [title, artist, artwork, live, engine]);
+  useEffect(() => { view.current?.hold(held); }, [held, engine]);
 
   const k = Math.min(room.w / design.width, room.h / design.height) || 0;
   return (
