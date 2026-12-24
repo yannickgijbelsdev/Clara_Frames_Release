@@ -1,0 +1,144 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.koodh.clara-frames",
+  "Name": "Clara Frames",
+  "Version": "1.0.0.0",
+  "Author": "Koodh",
+  "Description": "Control Clara Frames from your Stream Deck: switch cameras, show overlays, start streams and recordings, and play flows live.",
+  "Category": "Clara Frames",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "URL": "https://frames.koodh.com",
+  "PropertyInspectorPath": "ui/settings.html",
+  "CodePath": "bin/plugin.js",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24"
+  },
+  "Actions": [
+    {
+      "UUID": "com.koodh.clara-frames.input",
+      "Name": "Input",
+      "Tooltip": "Put a camera or another input live or in preview, with a live picture on the key.",
+      "Icon": "imgs/input",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/input-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true
+    },
+    {
+      "UUID": "com.koodh.clara-frames.mix",
+      "Name": "Cut, fade or black",
+      "Tooltip": "Put the preview live with a cut or a fade, or fade to black.",
+      "Icon": "imgs/mix",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/mix-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true
+    },
+    {
+      "UUID": "com.koodh.clara-frames.overlay",
+      "Name": "Overlay",
+      "Tooltip": "Show or hide a scene on top of the broadcast.",
+      "Icon": "imgs/overlay",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/overlay-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true
+    },
+    {
+      "UUID": "com.koodh.clara-frames.output",
+      "Name": "Stream or recording",
+      "Tooltip": "Start and stop a stream, a recording, NDI or SDI. Hold the key to stop.",
+      "Icon": "imgs/output",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/output-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true
+    },
+    {
+      "UUID": "com.koodh.clara-frames.sound",
+      "Name": "Sound",
+      "Tooltip": "Mute an input. On a dial: turn for the volume, press to mute.",
+      "Icon": "imgs/sound",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "States": [
+        {
+          "Image": "imgs/sound-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true,
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Volume",
+          "Push": "Mute",
+          "Touch": "Mute"
+        }
+      }
+    },
+    {
+      "UUID": "com.koodh.clara-frames.flow",
+      "Name": "Flow",
+      "Tooltip": "Play a flow live: next, previous, one overlay, on time or stop.",
+      "Icon": "imgs/flow",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/flow-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true
+    }
+  ]
+}

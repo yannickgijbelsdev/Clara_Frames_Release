@@ -1,5 +1,5 @@
 import {
-  Activity, CircleHelp, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, MonitorPlay,
+  Activity, CircleHelp, Database, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
   Package, PanelTop, RadioTower, Type, Users, Workflow,
 } from "lucide-react";
 
@@ -14,6 +14,7 @@ export const navGroups = (user) => [
     { to: "/flows", label: "Flows", icon: Workflow },
     { to: "/timeline", label: "Timeline", icon: Activity },
     { to: "/studio", label: "Studio", icon: RadioTower },
+    { to: "/stream-deck", label: "Stream Deck", icon: LayoutGrid },
   ],
   [
     { to: "/forms", label: "Forms", icon: FileText },

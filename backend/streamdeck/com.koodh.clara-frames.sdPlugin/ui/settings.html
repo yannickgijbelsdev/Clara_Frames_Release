@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div id="note" class="note" hidden><p id="note-text"></p><button id="connect" type="button" hidden>Connect with Clara Frames</button></div>
+  <label id="row-id" hidden><span id="label-id"></span><select id="id"></select></label>
+  <label id="row-do" hidden><span>When pressed</span><select id="do"></select></label>
+  <label id="row-pos" hidden><span>Overlay</span><select id="pos"></select></label>
+  <p id="hint" class="hint" hidden></p>
+  <details id="by-hand" hidden>
+    <summary>Use a key</summary>
+    <label><span>Key</span><input id="key" type="password" autocomplete="off" placeholder="cfsd_..." /></label>
+    <p class="hint">Copy it from the Stream Deck page in Clara Frames.</p>
+  </details>
+  <script src="settings.js"></script>
+</body>
+</html>

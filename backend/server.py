@@ -3189,6 +3189,131 @@ async def studio_download(user: dict = Depends(get_current_user)):
     return Response(_studio_zip(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="Clara Frames Studio.zip"'})
 
+# ---------------------------------------------------------------------------
+# Stream Deck: the plugin and what its keys may do here
+# ---------------------------------------------------------------------------
+# The plugin controls the Studio directly on the studio computer. Only flows go through this server,
+# with a key of its own that can do nothing but look at the flows of one account and play them.
+DECK_DIR = ROOT_DIR / "streamdeck" / "com.koodh.clara-frames.sdPlugin"
+DECK_KEY_PREFIX = "cfsd_"
+MAX_DECK_KEYS = 20
+
+class DeckFlowInput(BaseModel):
+    action: Literal["next", "previous", "go", "trigger", "auto", "end", "stop", "resume"]
+    pos: int = Field(default=0, ge=0)
+
+def _deck_version() -> str:
+    return json.loads((DECK_DIR / "manifest.json").read_text("utf-8"))["Version"]
+
+def _deck_plugin() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(p for p in DECK_DIR.rglob("*") if p.is_file()):
+            name = path.relative_to(DECK_DIR)
+            if name.parts[0] in ("manifest.json", "bin", "imgs", "ui"):  # no logs of a test run
+                z.write(path, f"{DECK_DIR.name}/{name.as_posix()}")
+    return out.getvalue()
+
+@api_router.get("/streamdeck/version")
+async def deck_version(user: dict = Depends(get_current_user)):
+    return {"version": _deck_version()}
+
+@api_router.get("/streamdeck/download")
+async def deck_download(user: dict = Depends(get_current_user)):
+    return Response(_deck_plugin(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": 'attachment; filename="Clara Frames.streamDeckPlugin"'})
+
+async def _token_version(user_id: str) -> int:
+    return (await db.users.find_one({"_id": ObjectId(user_id)}) or {}).get("token_version", 0)
+
+@api_router.get("/streamdeck/keys")
+async def list_deck_keys(user: dict = Depends(get_current_user)):
+    q = {"user_id": user["id"], "tv": await _token_version(user["id"])}
+    return await db.streamdeck_keys.find(q, {"_id": 0, "user_id": 0, "hash": 0, "tv": 0}).sort("created_at", -1).to_list(MAX_DECK_KEYS)
+
+@api_router.post("/streamdeck/keys")
+async def create_deck_key(user: dict = Depends(get_current_user)):
+    """Like the sessions, keys end when the password or the two-step check is renewed."""
+    tv = await _token_version(user["id"])
+    # Keys that never reached a Stream Deck go too: nobody can see them.
+    await db.streamdeck_keys.delete_many({"user_id": user["id"], "$or": [{"tv": {"$ne": tv}}, {"last_used_at": None}]})
+    if await db.streamdeck_keys.count_documents({"user_id": user["id"]}) >= MAX_DECK_KEYS:
+        raise HTTPException(status_code=400, detail="Disconnect a Stream Deck that you no longer use first")
+    key = DECK_KEY_PREFIX + secrets.token_urlsafe(32)
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "tv": tv, "hash": sha256_hex(key),
+           "created_at": datetime.now(timezone.utc).isoformat(), "last_used_at": None, "version": None}
+    await db.streamdeck_keys.insert_one(doc)
+    return {"id": doc["id"], "key": key}
+
+@api_router.delete("/streamdeck/keys/{key_id}")
+async def delete_deck_key(key_id: str, user: dict = Depends(get_current_user)):
+    await db.streamdeck_keys.delete_one({"id": key_id, "user_id": user["id"]})
+    return {"ok": True}
+
+async def get_deck_user(request: Request) -> dict:
+    refused = HTTPException(status_code=401, detail="This Stream Deck is not connected with Clara Frames")
+    key = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if not key.startswith(DECK_KEY_PREFIX):
+        raise refused
+    doc = await db.streamdeck_keys.find_one({"hash": sha256_hex(key)})
+    user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
+    if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
+        raise refused
+    now = datetime.now(timezone.utc)
+    version = request.headers.get("X-Plugin-Version", "")
+    version = version if re.fullmatch(r"[0-9.]{1,20}", version) else None
+    if (doc.get("last_used_at") or "") < (now - timedelta(minutes=1)).isoformat() or version != doc.get("version"):
+        await db.streamdeck_keys.update_one({"id": doc["id"]}, {"$set": {"last_used_at": now.isoformat(), "version": version}})
+    return await get_current_user(account_out(user))
+
+def flow_loops(flow: dict) -> bool:
+    """The same as flowAfter(flow) === "loop" in frontend/src/lib/flow.js."""
+    return (flow.get("after") or flow.get("repeat") or ("once" if flow.get("loop") is False else "loop")) == "loop"
+
+@api_router.get("/streamdeck/flows")
+async def deck_flows(user: dict = Depends(get_deck_user)):
+    mine = {"user_id": user["id"]}
+    names = {p["id"]: p.get("name") or "Overlay" for p in await db.pancartes.find(mine, {"id": 1, "name": 1}).to_list(2000)}
+    projects = {w["id"]: w["name"] for w in await db.workspaces.find(mine, {"id": 1, "name": 1}).to_list(200)}
+    placed = {pl.get("flow_id") for s in await db.scenes.find(mine, {"flows": 1}).to_list(500)
+              for pl in s.get("flows") or [] if pl.get("enabled", True) is not False}
+    out = []
+    for f in await db.flows.find(mine).sort("name", 1).to_list(500):
+        count = len(f.get("pancarte_ids") or [])
+        live = f.get("live") or {}
+        out.append({
+            "id": f["id"], "name": f.get("name") or "Flow", "project": projects.get(f.get("workspace_id"), ""),
+            "items": ["Random" if len(slot_ids(f, pos)) > 1 else names.get(f["pancarte_ids"][pos], "Deleted overlay")
+                      for pos in range(count)],
+            "live": live["pos"] if live.get("state") == "live" else None,
+            "paused": bool(f.get("paused")), "placed": f["id"] in placed})
+    return out
+
+@api_router.post("/streamdeck/flows/{fid}")
+async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck_user)):
+    """One press of a key. "next" also starts the flow, so one key is enough to play it."""
+    action, pos = body.action, body.pos
+    if action in ("trigger", "stop", "resume"):
+        done = await {"trigger": trigger_flow, "stop": stop_flow, "resume": resume_flow}[action](fid, user)
+        return {"live": None, "paused": bool(done.get("paused"))}
+    flow = await get_flow(fid, user)
+    count, live = len(flow.get("pancarte_ids") or []), flow.get("live") or {}
+    now = live["pos"] if live.get("state") == "live" else None
+    if action == "next":
+        pos = 0 if now is None else now + 1
+        if now is not None and pos >= count:
+            if not flow_loops(flow) or count < 2:
+                raise HTTPException(status_code=409, detail="This is the last overlay")
+            pos = 0
+    elif action == "previous":
+        if not now:
+            raise HTTPException(status_code=409, detail="There is no overlay before this one")
+        pos = now - 1
+    if action in ("next", "previous", "go"):
+        action = "start" if now is None else "go"
+    done = await live_flow(fid, FlowLiveInput(action=action, pos=pos), user)
+    return {"live": done["live"]["pos"] if done["live"]["state"] == "live" else None, "paused": False}
+
 @api_router.get("/")
 async def root():
     return {"message": "Clara Frames API"}
@@ -3227,6 +3352,7 @@ async def startup():
     await db.submissions.create_index([("user_id", 1), ("workspace_id", 1), ("read", 1)])
     await db.rate_limits.create_index("key")
     await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
+    await db.streamdeck_keys.create_index("hash")
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()

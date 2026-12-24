@@ -12,6 +12,7 @@ import SceneEditor from "@/pages/SceneEditor";
 import SceneOverview from "@/pages/SceneOverview";
 import Timeline from "@/pages/Timeline";
 import Studio from "@/pages/Studio";
+import StreamDeck from "@/pages/StreamDeck";
 import Pancartes from "@/pages/Pancartes";
 import PancarteEditor from "@/pages/PancarteEditor";
 import Flows from "@/pages/Flows";
@@ -76,6 +77,7 @@ function App() {
                 <Route path="/flows/:id/live" element={<FlowLive />} />
                 <Route path="/timeline" element={<Timeline />} />
                 <Route path="/studio" element={<Studio />} />
+                <Route path="/stream-deck" element={<StreamDeck />} />
                 <Route path="/forms" element={<Forms />} />
                 <Route path="/forms/:id" element={<FormEditor />} />
                 <Route path="/messages" element={<Messages />} />

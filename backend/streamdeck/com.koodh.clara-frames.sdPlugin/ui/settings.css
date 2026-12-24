@@ -1,0 +1,14 @@
+/* The look of the Stream Deck app itself. */
+body { margin: 0; padding: 10px 12px 16px 0; background: #2d2d2d; color: #d8d8d8; font: 9pt "Segoe UI", -apple-system, Arial, sans-serif; }
+[hidden] { display: none !important; }
+label { display: flex; align-items: center; margin-bottom: 10px; }
+label > span { width: 95px; flex: none; padding-right: 11px; text-align: right; color: #969696; }
+select, input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 0; background: #3d3d3d; color: #d8d8d8; font: inherit; }
+select:focus-visible, input:focus-visible, button:focus-visible, summary:focus-visible { outline: 1px solid #8b97cc; }
+button { height: 28px; padding: 0 14px; border: 1px solid #969696; border-radius: 3px; background: none; color: #d8d8d8; font: inherit; }
+button:hover { background: #3d3d3d; }
+.note { margin: 0 0 14px 106px; }
+.note p { margin: 0 0 8px; line-height: 1.45; }
+.hint { margin: 0 0 10px 106px; color: #969696; line-height: 1.45; }
+details { margin-top: 14px; }
+summary { margin: 0 0 10px 106px; color: #969696; cursor: pointer; }
