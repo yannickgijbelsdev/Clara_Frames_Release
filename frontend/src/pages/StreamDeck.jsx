@@ -4,6 +4,7 @@ import api, { apiErr, BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { ListCard, ListRow, Pill, RowButton, Section } from "@/components/shell/Overview";
+import DeckLayout from "@/components/streamdeck/DeckLayout";
 import { Input } from "@/components/ui/input";
 
 const download = `${BACKEND || ""}/api/streamdeck/download`;
@@ -13,7 +14,7 @@ const WAIT_MS = 15000;
 
 const KEYS = [
   ["Input", "Live, with a fade or in preview, with the live picture on the key. Red is live, green is preview."],
-  ["Cut, fade or black", "Puts the preview live, or fades to black."],
+  ["Cut, fade or black", "Puts the preview live, or fades to black. Or lets the Studio cut to who is speaking."],
   ["Overlay", "Shows or hides a scene in the broadcast."],
   ["Stream or recording", "Starts at once and shows the time. Hold the key for a second to stop."],
   ["Sound", "Mutes an input. On a dial you also turn the volume."],
@@ -89,22 +90,24 @@ export default function StreamDeck() {
             Open the file on the computer with your Stream Deck. It needs the Stream Deck app 7.1 or newer, on Windows or a Mac.
           </Step>
           <Step n={2} title="Connect this computer" action={<SecondaryButton onClick={connect} disabled={busy} data-testid="deck-connect">{busy ? "Waiting for Stream Deck..." : "Connect this computer"}</SecondaryButton>}>
-            Only flows need this. Keys for the Studio work by themselves, on the computer where Clara Frames Studio runs.
+            Do this on the computer with your Stream Deck. Clara Frames then sees which Stream Deck you have.
           </Step>
           <Step n={3} title="Choose your keys">
-            In the Stream Deck app, drag an action from the group Clara Frames to a key and choose what it is for.
+            Your Stream Deck appears below. Click a key, choose what it does and put the layout on your Stream Deck.
           </Step>
         </div>
 
         {made?.late && (
           <div className="clara-card space-y-3 p-5" data-testid="deck-by-hand">
-            <p className="text-sm text-zinc-600">Stream Deck did not answer. Is the plugin installed? You can also select a flow key in the Stream Deck app, open “Use a key” and paste this. It is shown only now.</p>
+            <p className="text-sm text-zinc-600">Stream Deck did not answer. Is the plugin installed? You can also put “Key from Clara Frames” on a key in the Stream Deck app, open “Use a key” and paste this. It is shown only now.</p>
             <div className="flex gap-2">
               <Input readOnly value={made.key} aria-label="Key for Stream Deck" className="font-mono text-xs" onFocus={(e) => e.target.select()} />
               <SecondaryButton onClick={copy}>Copy</SecondaryButton>
             </div>
           </div>
         )}
+
+        <DeckLayout connected={connected.length > 0} />
 
         {connected.length > 0 && (
           <Section title="Connected" count={connected.length} hint="A new password disconnects them all.">
@@ -122,7 +125,7 @@ export default function StreamDeck() {
           </Section>
         )}
 
-        <Section title="What the keys do">
+        <Section title="What the keys do" hint="You can also drag these actions to a key in the Stream Deck app, next to your other plugins.">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {KEYS.map(([title, body]) => (
               <div key={title} className="clara-card p-5">

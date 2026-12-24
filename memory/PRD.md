@@ -18,7 +18,7 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 - Automatisch wisselen in de Studio (`clara_studio/autocut.py`): per microfoon kies je een camera, de Studio schakelt naar wie praat. Totaalbeeld als meerdere mensen tegelijk praten of het vijf seconden stil is. Wie zelf schakelt, zet het uit.
 - Studio naar Clara: de uitvoer "Clara Video Endpoint" (`clara_studio/clara.py`) stuurt stukken video van vier seconden via de API van Clara (`/api/video-link`, met een koppelsleutel per site uit Clara > Video endpoints > Connect Clara Frames). Clara toont ze met een eigen speler; YouTube is niet nodig.
 
-- Stream Deck (`/stream-deck`): plugin voor Elgato Stream Deck in `backend/streamdeck` (zie README daar). Bedient de Studio rechtstreeks op dezelfde pc en flows via `/api/streamdeck/*` met een eigen sleutel per toestel. Verhoog `Version` in `manifest.json` bij elke wijziging en commit de gebouwde bestanden mee.
+- Stream Deck (`/stream-deck`): plugin voor Elgato Stream Deck in `backend/streamdeck` (zie README daar). Bedient de Studio rechtstreeks op dezelfde pc en flows via `/api/streamdeck/*` met een eigen sleutel per toestel. Verhoog `Version` in `manifest.json` bij elke wijziging en commit de gebouwde bestanden mee. De pagina toont het gedetecteerde toestel; de gekozen toetsen staan per toestel in `streamdeck_devices` en de plugin haalt ze op via `/api/streamdeck/sync`.
 
 ## Terminology
 - "Overlays" = individuele designs (DB/model: `pancartes`).

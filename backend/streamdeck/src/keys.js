@@ -1,5 +1,6 @@
 // What every key shows and does. A key has:
 //   view({ settings, studio, flows, now }): { icon, title, tone, filled, dim, picture }
+//   A key from the Stream Deck page can have its own words in `settings.title`.
 //   press({ settings, studio, flows, multi }): a promise, or nothing. `hold` is the same after a long press.
 
 export const HOLD_MS = 1000;
@@ -31,7 +32,7 @@ const inStudio = (group, icon, choose, view) => (ctx) => {
   if (!settings.id) return { icon, dim: true, title: choose };
   const item = studio.find(group, settings.id);
   if (!studio.state) return { icon, dim: true, title: "Studio\nis off" };
-  return item ? view(item, ctx) : { icon, dim: true, title: "Removed" };
+  return item ? view({ ...item, name: settings.title || item.name }, ctx) : { icon, dim: true, title: "Removed" };
 };
 
 const chosen = (settings, what) => {
@@ -50,16 +51,22 @@ const input = {
   },
 };
 
-const MIX = { cut: "Cut", fade: "Fade", black: "To black" };
+const MIX = { cut: "Cut", fade: "Fade", black: "To black", auto: "Auto cut" };
 const mix = {
   view({ settings, studio }) {
-    const icon = MIX[settings.do] ? settings.do : "cut";
+    const what = MIX[settings.do] ? settings.do : "cut", title = fit(settings.title || MIX[what]);
+    const icon = what === "auto" ? "follow" : what;
     if (!studio.state) return { icon, dim: true, title: "Studio\nis off" };
-    if (icon === "black") return { icon, title: MIX.black, tone: studio.state.live ? null : "red" };
-    return { icon, title: MIX[icon], dim: !studio.state.preview };
+    if (what === "black") return { icon, title, tone: studio.state.live ? null : "red" };
+    if (what === "auto") {
+      const auto = studio.state.auto_cut;
+      return { icon, title, dim: !auto?.on && !Object.keys(auto?.links || {}).length, tone: auto?.on ? "red" : null, filled: !!auto?.on };
+    }
+    return { icon, title, dim: !studio.state.preview };
   },
   press({ settings, studio }) {
     if (settings.do === "black") return studio.send("fade_to_black");
+    if (settings.do === "auto") return studio.send("set_auto_cut", { on: !studio.state?.auto_cut?.on });
     return studio.send("take", { fade: settings.do === "fade" });
   },
 };
@@ -118,15 +125,16 @@ const flow = {
     if (flows.status !== "online") return { icon, dim: true, title: NOT_ONLINE[flows.status] };
     if (!item) return { icon, dim: true, title: "Removed" };
     const live = item.live !== null, count = item.items.length;
-    const name = fit(item.name).split("\n")[0];
+    const name = fit(settings.title || item.name).split("\n")[0];
+    const words = (state) => (settings.title ? fit(settings.title) : `${name}\n${state}`);
     if (icon === "go") {
       const pos = Number(settings.pos) || 0;
-      return { icon, title: pos < count ? fit(item.items[pos]) : "Removed", dim: !item.placed || pos >= count, tone: item.live === pos ? "red" : null };
+      return { icon, title: pos < count ? fit(settings.title || item.items[pos]) : "Removed", dim: !item.placed || pos >= count, tone: item.live === pos ? "red" : null };
     }
-    if (icon === "next") return { icon, dim: !item.placed || !count, tone: live ? "red" : null, title: `${name}\n${live ? `${item.live + 1} / ${count}` : "Start"}` };
-    if (icon === "stop") return { icon: item.paused ? "trigger" : "stop", tone: item.paused ? "amber" : null, title: `${name}\n${item.paused ? "Resume" : "Stop"}` };
+    if (icon === "next") return { icon, dim: !item.placed || !count, tone: live ? "red" : null, title: live ? `${name}\n${item.live + 1} / ${count}` : words("Start") };
+    if (icon === "stop") return { icon: item.paused ? "trigger" : "stop", tone: item.paused ? "amber" : null, title: item.paused ? `${name}\nResume` : words("Stop") };
     const useless = { previous: !item.live, auto: !live, end: !live, trigger: !item.placed || !count }[icon];
-    return { icon, dim: useless, title: `${name}\n${FLOW[icon]}` };
+    return { icon, dim: useless, title: words(FLOW[icon]) };
   },
   press({ settings, flows }) {
     const id = chosen(settings, "a flow");
@@ -137,3 +145,6 @@ const flow = {
 };
 
 export const KEYS = { input, mix, overlay, output, sound, flow };
+
+/** A key without a choice on the Stream Deck page. */
+export const EMPTY = { view: ({ connected }) => (connected ? { title: "" } : { icon: "flow", dim: true, title: "Connect\nfirst" }), press() {} };

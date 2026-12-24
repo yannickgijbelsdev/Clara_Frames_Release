@@ -3202,6 +3202,48 @@ class DeckFlowInput(BaseModel):
     action: Literal["next", "previous", "go", "trigger", "auto", "end", "stop", "resume"]
     pos: int = Field(default=0, ge=0)
 
+DECK_KINDS = {
+    "input": {"cut", "fade", "preview"}, "mix": {"cut", "fade", "black", "auto"}, "overlay": {"toggle", "show", "hide"},
+    "output": {"toggle", "start", "stop"}, "sound": {"toggle", "mute", "unmute"},
+    "flow": {"next", "previous", "go", "trigger", "auto", "end", "stop"},
+}
+ShortText = Annotated[str, Field(max_length=200)]
+DeckPlace = Annotated[str, Field(pattern=r"^(\d{1,2},\d{1,2}|dial:\d{1,2})$")]  # column,row or the number of a dial
+
+class DeckKey(BaseModel):
+    """What one key does. `id` is an input, overlay or output of the Studio, or a flow."""
+    kind: Literal["input", "mix", "overlay", "output", "sound", "flow"]
+    do: str = Field(max_length=20)
+    id: str = Field(default="", max_length=64)
+    pos: int = Field(default=0, ge=0, le=999)
+    title: str = Field(default="", max_length=40)
+
+class DeckKeysInput(BaseModel):
+    keys: Dict[DeckPlace, DeckKey] = Field(max_length=100)
+
+class DeckDevice(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    name: ShortText = ""
+    type: int = Field(ge=0, le=99)
+    columns: int = Field(ge=0, le=20)
+    rows: int = Field(ge=0, le=20)
+    dials: int = Field(default=0, ge=0, le=20)
+    shown: List[DeckPlace] = Field(default=[], max_length=100)  # the keys that show the layout right now
+
+class DeckChoice(BaseModel):
+    id: str = Field(max_length=64)
+    name: ShortText
+    kind: str = Field(default="", max_length=20)
+
+class DeckStudio(BaseModel):
+    inputs: List[DeckChoice] = Field(max_length=50)
+    overlays: List[DeckChoice] = Field(max_length=50)
+    outputs: List[DeckChoice] = Field(max_length=50)
+
+class DeckSyncInput(BaseModel):
+    devices: List[DeckDevice] = Field(max_length=10)
+    studio: Optional[DeckStudio] = None  # None: the Studio is not running
+
 def _deck_version() -> str:
     return json.loads((DECK_DIR / "manifest.json").read_text("utf-8"))["Version"]
 
@@ -3210,7 +3252,7 @@ def _deck_plugin() -> bytes:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for path in sorted(p for p in DECK_DIR.rglob("*") if p.is_file()):
             name = path.relative_to(DECK_DIR)
-            if name.parts[0] in ("manifest.json", "bin", "imgs", "ui"):  # no logs of a test run
+            if name.parts[0] in ("manifest.json", "bin", "imgs", "profiles", "ui"):  # no logs of a test run
                 z.write(path, f"{DECK_DIR.name}/{name.as_posix()}")
     return out.getvalue()
 
@@ -3289,6 +3331,79 @@ async def deck_flows(user: dict = Depends(get_deck_user)):
             "paused": bool(f.get("paused")), "placed": f["id"] in placed})
     return out
 
+MAX_DECK_DEVICES = 20
+
+@api_router.post("/streamdeck/sync")
+async def deck_sync(body: DeckSyncInput, user: dict = Depends(get_deck_user)):
+    """The plugin tells which Stream Decks it sees and gets what is on their keys."""
+    now = datetime.now(timezone.utc)
+    mine = {"user_id": user["id"]}
+    layouts, show = {}, []
+    for d in body.devices:
+        seen = {**d.model_dump(exclude={"id"}), "seen_at": now.isoformat(), "studio_on": body.studio is not None}
+        if body.studio:
+            seen["studio"] = body.studio.model_dump()
+        q = {**mine, "device_id": d.id}
+        # In one step, so a "show" that arrives at the same moment is not lost.
+        old = await db.streamdeck_devices.find_one_and_update(q, {"$set": {**seen, "show": False}})
+        if not old:
+            if await db.streamdeck_devices.count_documents(mine) >= MAX_DECK_DEVICES:
+                continue
+            await db.streamdeck_devices.update_one(q, {"$set": {**seen, "show": False}, "$setOnInsert": {
+                "id": str(uuid.uuid4()), "keys": {}, "created_at": now.isoformat()}}, upsert=True)
+        layouts[d.id] = (old or {}).get("keys", {})
+        if (old or {}).get("show"):
+            show.append(d.id)
+    watched = await db.users.find_one({"_id": ObjectId(user["id"])}, {"deck_page_at": 1})
+    return {"layouts": layouts, "show": show,
+            "watched": (watched.get("deck_page_at") or "") > (now - timedelta(seconds=20)).isoformat()}
+
+@api_router.get("/streamdeck/devices")
+async def list_deck_devices(user: dict = Depends(get_current_user)):
+    """For the Stream Deck page. While someone looks at it, the plugin looks for changes more often."""
+    now = datetime.now(timezone.utc)
+    await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"deck_page_at": now.isoformat()}})
+    docs = await db.streamdeck_devices.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("created_at", 1).to_list(MAX_DECK_DEVICES)
+    for d in docs:
+        d["online"] = d["seen_at"] > (now - timedelta(seconds=20)).isoformat()
+    return {"devices": docs, "flows": await deck_flows(user)}
+
+def check_deck_keys(device: dict, keys: Dict[str, DeckKey]):
+    for place, key in keys.items():
+        if place.startswith("dial:"):
+            ok = int(place[5:]) < device["dials"] and key.kind == "sound"
+        else:
+            column, row = map(int, place.split(","))
+            ok = column < device["columns"] and row < device["rows"]
+        if not ok or key.do not in DECK_KINDS[key.kind]:
+            raise HTTPException(status_code=400, detail="This key does not fit on this Stream Deck")
+
+async def _own_device(device_id: str, user: dict) -> dict:
+    device = await db.streamdeck_devices.find_one({"user_id": user["id"], "id": device_id})
+    if not device:
+        raise HTTPException(status_code=404, detail="Stream Deck not found")
+    return device
+
+@api_router.put("/streamdeck/devices/{device_id}/keys")
+async def save_deck_keys(device_id: str, body: DeckKeysInput, user: dict = Depends(get_current_user)):
+    device = await _own_device(device_id, user)
+    check_deck_keys(device, body.keys)
+    keys = {place: key.model_dump() for place, key in body.keys.items()}
+    await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"keys": keys}})
+    return {"keys": keys}
+
+@api_router.post("/streamdeck/devices/{device_id}/show")
+async def show_deck_keys(device_id: str, user: dict = Depends(get_current_user)):
+    """Ask the plugin to put the layout on this Stream Deck. It hears this at its next sync."""
+    device = await _own_device(device_id, user)
+    await db.streamdeck_devices.update_one({"_id": device["_id"]}, {"$set": {"show": True}})
+    return {"ok": True}
+
+@api_router.delete("/streamdeck/devices/{device_id}")
+async def delete_deck_device(device_id: str, user: dict = Depends(get_current_user)):
+    await db.streamdeck_devices.delete_one({"user_id": user["id"], "id": device_id})
+    return {"ok": True}
+
 @api_router.post("/streamdeck/flows/{fid}")
 async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck_user)):
     """One press of a key. "next" also starts the flow, so one key is enough to play it."""
@@ -3353,6 +3468,7 @@ async def startup():
     await db.rate_limits.create_index("key")
     await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.streamdeck_keys.create_index("hash")
+    await db.streamdeck_devices.create_index([("user_id", 1), ("device_id", 1)], unique=True)
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()

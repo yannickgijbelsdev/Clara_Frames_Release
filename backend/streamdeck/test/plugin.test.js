@@ -6,7 +6,7 @@ import { listen, startDeck, until } from "./harness.js";
 
 const KEY = "cfsd_0123456789012345678901234567890123456789012";
 const RED = 'stroke="#e11d48"', GREEN = 'stroke="#10b981"', FULL_RED = 'height="144" fill="#e11d48"';
-let studio, web, deck, state, commands, flow, pressed, asked, refuse, origin;
+let studio, web, deck, state, commands, flow, pressed, asked, refuse, origin, layouts, show, synced;
 
 const fresh = () => ({
   live: "cam1", preview: "cam2",
@@ -42,6 +42,12 @@ before(async () => {
     let raw = "";
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
+    if (req.url.endsWith("/sync")) {
+      synced = body;
+      const answer = { layouts, show, watched: true };
+      show = [];
+      return reply(200, answer);
+    }
     pressed.push(body);
     if (body.action === "next") {
       if (flow.live === 2) return reply(409, { detail: "This is the last overlay" });
@@ -51,7 +57,7 @@ before(async () => {
     return reply(200, { live: flow.live, paused: flow.paused });
   });
   await new Promise((r) => web.listen(0, "127.0.0.1", r));
-  state = fresh();
+  state = fresh(); layouts = {}; show = [];
   deck = await startDeck({ CLARA_STUDIO_URL: `ws://127.0.0.1:${studio.address().port}`, CLARA_FRAMES_URL: `http://127.0.0.1:${web.address().port}` });
 });
 after(async () => {
@@ -181,7 +187,7 @@ test("connecting, and playing a flow", async () => {
   assert.deepEqual(deck.global, {});
   deck.link(`/connect#${KEY}`);
   await until(() => n.title === "Sponsors\nStart" && g.title === "Garage");
-  assert.deepEqual(deck.global, { key: KEY });
+  assert.deepEqual(deck.global, { key: KEY, layouts: {} });
   assert.equal(deck.ui.at(-1).flows.list[0].items.length, 3);
 
   deck.press("n"); deck.press("n");
@@ -209,6 +215,37 @@ test("connecting, and playing a flow", async () => {
   asked = 0;
   await new Promise((r) => setTimeout(r, 2000));
   assert.equal(asked, 0, "no requests when no key shows a flow");
+});
+
+test("keys that follow the layout of the Stream Deck page", async () => {
+  layouts = { dev: { "0,0": { kind: "input", do: "fade", id: "cam2" }, "4,2": { kind: "mix", do: "black", title: "Pause" }, "dial:1": { kind: "sound", do: "toggle", id: "cam2" } } };
+  const first = deck.add("k1", "key", {}), last = deck.add("k2", "key", {}, "Keypad", { at: [4, 2] }), none = deck.add("k3", "key", {}, "Keypad", { at: [1, 0] });
+  const dial = deck.add("k4", "key", {}, "Encoder", { at: [1, 0] });
+  await until(() => first.title === "Guest\ntable left" && last.title === "Pause" && none.title === "" && dial.dial?.value === "50%", "the layout");
+  await until(() => synced.devices[0].shown.length === 4 && synced.studio, "the news about the Stream Deck");
+  assert.deepEqual(synced.devices, [{ id: "dev", name: "Deck", type: 0, columns: 5, rows: 3, dials: 0, shown: ["0,0", "4,2", "1,0", "dial:1"] }]);
+  assert.deepEqual(synced.studio.overlays, [{ id: "ov", name: "Lower third" }]);
+  deck.press("k1"); deck.press("k3"); deck.press("k2");
+  await until(() => commands.length === 2);
+  assert.deepEqual(commands, [["take", { id: "cam2", fade: true }], ["fade_to_black", {}]]);
+
+  layouts = { dev: { "1,0": { kind: "flow", do: "next", id: "f1" }, "0,0": { kind: "mix", do: "auto" } } };
+  show = ["dev"];
+  await until(() => none.title === "Sponsors\nStart" && last.title === "" && first.title === "Auto cut", "the new layout");
+  await until(() => deck.profiles.length === 1);
+  assert.deepEqual(deck.profiles, [["dev", "profiles/sd"]]);
+  change((s) => { s.auto_cut = { on: true, links: { mic: "cam1" } }; });
+  await until(() => first.image.includes(FULL_RED));
+  deck.press("k1");
+  await until(() => commands.length === 3);
+  assert.deepEqual(commands[2], ["set_auto_cut", { on: false }]);
+
+  // Without internet the last layout is still there after a restart.
+  await until(() => deck.global.layouts.dev?.["1,0"]);
+  const again = await startDeck({ CLARA_STUDIO_URL: `ws://127.0.0.1:${studio.address().port}`, CLARA_FRAMES_URL: "http://127.0.0.1:9" }, deck.global);
+  const offline = again.add("x", "key", {});
+  await until(() => offline.title === "Auto cut");
+  await again.stop();
 });
 
 test("keys tell that the Studio is off, and come back", async () => {

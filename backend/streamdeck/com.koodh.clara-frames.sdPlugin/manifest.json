@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.koodh.clara-frames",
   "Name": "Clara Frames",
-  "Version": "1.0.0.0",
+  "Version": "1.1.0.0",
   "Author": "Koodh",
   "Description": "Control Clara Frames from your Stream Deck: switch cameras, show overlays, start streams and recordings, and play flows live.",
   "Category": "Clara Frames",
@@ -29,6 +29,33 @@
     "Version": "24"
   },
   "Actions": [
+    {
+      "UUID": "com.koodh.clara-frames.key",
+      "Name": "Key from Clara Frames",
+      "Tooltip": "Choose what this key does on the Stream Deck page in Clara Frames.",
+      "Icon": "imgs/key",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "States": [
+        {
+          "Image": "imgs/key-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 10
+        }
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Volume",
+          "Push": "Mute",
+          "Touch": "Mute"
+        }
+      }
+    },
     {
       "UUID": "com.koodh.clara-frames.input",
       "Name": "Input",
@@ -139,6 +166,50 @@
         }
       ],
       "DisableAutomaticStates": true
+    }
+  ],
+  "Profiles": [
+    {
+      "Name": "profiles/sd",
+      "DeviceType": 0,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
+    },
+    {
+      "Name": "profiles/mini",
+      "DeviceType": 1,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
+    },
+    {
+      "Name": "profiles/xl",
+      "DeviceType": 2,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
+    },
+    {
+      "Name": "profiles/mobile",
+      "DeviceType": 3,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
+    },
+    {
+      "Name": "profiles/plus",
+      "DeviceType": 7,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
+    },
+    {
+      "Name": "profiles/neo",
+      "DeviceType": 9,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": false,
+      "AutoInstall": false
     }
   ]
 }

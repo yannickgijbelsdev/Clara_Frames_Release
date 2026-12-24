@@ -4,7 +4,8 @@ const KINDS = {
     from: "inputs", label: "Input", only: (i) => i.kind !== "audio",
     does: [["cut", "Go live at once"], ["fade", "Go live with a fade"], ["preview", "Put in preview"]],
   },
-  mix: { does: [["cut", "Cut to the preview"], ["fade", "Fade to the preview"], ["black", "Fade to black"]] },
+  key: { page: "What this key does is chosen in Clara Frames, on the Stream Deck page." },
+  mix: { does: [["cut", "Cut to the preview"], ["fade", "Fade to the preview"], ["black", "Fade to black"], ["auto", "Automatic cut on or off"]] },
   overlay: { from: "overlays", label: "Overlay", does: [["toggle", "Show or hide"], ["show", "Show"], ["hide", "Hide"]] },
   output: {
     from: "outputs", label: "Output", does: [["toggle", "Start or stop"], ["start", "Only start"], ["stop", "Only stop"]],
@@ -62,6 +63,13 @@ function fill(select, options, value, empty) {
 function show() {
   const def = KINDS[kind];
   if (!def || !data) return;
+  if (def.page) {
+    el("note").hidden = el("connect").hidden = false;
+    el("note-text").textContent = def.page;
+    el("connect").textContent = "Open Clara Frames";
+    el("by-hand").hidden = !["no_key", "refused"].includes(data.flows.status);
+    return;
+  }
   const isFlow = kind === "flow";
   const problem = isFlow
     ? PROBLEM[data.flows.status]

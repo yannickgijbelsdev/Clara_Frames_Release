@@ -129,3 +129,63 @@ def test_unused_keys_do_not_pile_up(api, victim):
     assert second.get("/api/streamdeck/flows").status_code == 200
     deck(api, victim)
     assert second.get("/api/streamdeck/flows").status_code == 200  # in use, so it stays
+
+
+DEVICE = {"id": "@(1)[4057/128/AB]", "name": "Stream Deck +", "type": 7, "columns": 4, "rows": 2, "dials": 4, "shown": ["0,0"]}
+STUDIO = {"inputs": [{"id": "c1", "name": "Camera 1", "kind": "camera"}], "overlays": [], "outputs": []}
+
+
+def url(c):
+    return "/api/streamdeck/devices/" + c.get("/api/streamdeck/devices").json()["devices"][0]["id"]
+
+
+CAM = {"kind": "input", "do": "cut", "id": "c1", "pos": 0, "title": ""}
+
+
+def test_a_stream_deck_shows_up_and_gets_its_keys(api, victim):
+    d, _ = deck(api, victim)
+    assert victim.get("/api/streamdeck/devices").json()["devices"] == []
+    r = d.post("/api/streamdeck/sync", json={"devices": [DEVICE], "studio": STUDIO}).json()
+    assert r == {"layouts": {DEVICE["id"]: {}}, "show": [], "watched": True}
+    found = victim.get("/api/streamdeck/devices").json()["devices"][0]
+    where = url(victim)
+    assert (found["device_id"], found["type"], found["columns"], found["dials"], found["online"]) == (DEVICE["id"], 7, 4, 4, True)
+    keys = {"3,1": CAM, "dial:3": {**CAM, "kind": "sound", "do": "toggle"}}
+    assert victim.put(where + "/keys", json={"keys": keys}).json() == {"keys": keys}
+    assert victim.post(where + "/show").status_code == 200
+    # the Studio is closed: the names it had stay
+    r = d.post("/api/streamdeck/sync", json={"devices": [DEVICE]}).json()
+    assert r["layouts"][DEVICE["id"]] == keys and r["show"] == [DEVICE["id"]]
+    found = victim.get("/api/streamdeck/devices").json()["devices"][0]
+    assert found["studio"] == STUDIO and found["studio_on"] is False
+    assert d.post("/api/streamdeck/sync", json={"devices": [DEVICE]}).json()["show"] == []
+    assert victim.delete(where).status_code == 200
+    assert victim.get("/api/streamdeck/devices").json()["devices"] == []
+
+
+@pytest.mark.parametrize("keys", [
+    {"4,0": CAM}, {"0,2": CAM}, {"dial:4": {**CAM, "kind": "sound", "do": "mute"}}, {"dial:0": CAM},
+    {"0,0": {**CAM, "do": "explode"}}, {"0,0": {**CAM, "kind": "mix", "do": "preview"}},
+    {"$set": CAM}, {"0.0": CAM}, {"0,0": {**CAM, "id": {"$ne": ""}}}, {"0,0": {**CAM, "title": "x" * 41}},
+])
+def test_keys_that_do_not_fit_are_refused(api, victim, keys):
+    d, _ = deck(api, victim)
+    d.post("/api/streamdeck/sync", json={"devices": [DEVICE]})
+    where = url(victim)
+    assert victim.put(where + "/keys", json={"keys": keys}).status_code in (400, 422)
+
+
+def test_layouts_of_others_are_out_of_reach(api, victim, attacker):
+    d, _ = deck(api, victim)
+    d.post("/api/streamdeck/sync", json={"devices": [DEVICE]})
+    where = url(victim)
+    victim.put(where + "/keys", json={"keys": {"0,0": CAM}})
+    assert attacker.put(where + "/keys", json={"keys": {}}).status_code == 404
+    assert attacker.post(where + "/show").status_code == 404
+    attacker.delete(where)
+    other, _ = deck(api, attacker)
+    assert other.post("/api/streamdeck/sync", json={"devices": [DEVICE]}).json()["layouts"] == {DEVICE["id"]: {}}
+    assert victim.get("/api/streamdeck/devices").json()["devices"][0]["keys"] == {"0,0": CAM}
+    # the key of the plugin cannot change the layout, a session cannot sync
+    assert d.put(where + "/keys", json={"keys": {}}).status_code == 401
+    assert victim.post("/api/streamdeck/sync", json={"devices": []}).status_code == 401
