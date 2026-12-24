@@ -7,7 +7,7 @@ import requests
 
 def _read_frontend_env_url():
     try:
-        with open("/app/frontend/.env") as f:
+        with open(os.path.join(os.path.dirname(__file__), "../../frontend/.env")) as f:
             for line in f:
                 if line.startswith("REACT_APP_BACKEND_URL="):
                     return line.split("=", 1)[1].strip()

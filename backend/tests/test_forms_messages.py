@@ -8,7 +8,7 @@ import requests
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 if not BASE_URL:
     # fallback to frontend/.env
-    with open("/app/frontend/.env") as f:
+    with open(os.path.join(os.path.dirname(__file__), "../../frontend/.env")) as f:
         for line in f:
             if line.startswith("REACT_APP_BACKEND_URL="):
                 BASE_URL = line.split("=", 1)[1].strip().rstrip("/")

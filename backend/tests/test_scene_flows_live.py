@@ -6,7 +6,7 @@
 """
 import os, uuid, pyotp, pytest, requests
 
-BASE = (os.environ.get("REACT_APP_BACKEND_URL") or open("/app/frontend/.env").read().split("REACT_APP_BACKEND_URL=")[1].split("\n")[0]).strip().rstrip("/")
+BASE = (os.environ.get("REACT_APP_BACKEND_URL") or open(os.path.join(os.path.dirname(__file__), "../../frontend/.env")).read().split("REACT_APP_BACKEND_URL=")[1].split("\n")[0]).strip().rstrip("/")
 EMAIL = "yannick.gijbels@koodh.com"
 PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
 TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]

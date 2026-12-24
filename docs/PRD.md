@@ -31,9 +31,6 @@ Platform met MFA-login dat API's levert voor vMix (video software) om overlays t
 - Backend: FastAPI + PyMongo (PyObjectId), `requests.Session` voor resiliente scraping.
 - Auth: custom JWT + mandatory TOTP (PyOTP), two-step login (password -> mfa/verify).
 
-## Credentials (test)
-Zie /app/memory/test_credentials.md.
-
 ## Recently implemented
 - 2026-06: VU-meter vervangen door simpele vMix-stijl meter — twee kale verticale balken in Clara Frames blauw (#5f6da6), rood piektopje, geen omkadering. (`VUMeter.jsx`, `StreamMonitor.jsx`) — VERIFIED (screenshot).
 - Analoge VU-meter + audio routing voor muted HLS streams (vervangen door bovenstaande).
@@ -44,7 +41,7 @@ Zie /app/memory/test_credentials.md.
 - Live mini-previews per scene in Timeline, trigger-now & stop/interrupt sequences.
 
 ## Backlog
-- P0: Refactor `/app/backend/server.py` (>2600 regels) naar modulaire routers (auth, scenes, media, forms, streams).
+- P0: Refactor `backend/server.py` (>2600 regels) naar modulaire routers (auth, scenes, media, forms, streams).
 - P1: WebSockets/SSE voor real-time overlay updates (nu polling).
 - P2: Email alert bij nieuwe form submission.
 - P2: Export messages als CSV.
@@ -52,7 +49,7 @@ Zie /app/memory/test_credentials.md.
 - P2: Top-list overzicht (meest aangevraagde songs per form).
 
 ## Key files
-- Backend: `/app/backend/server.py`
+- Backend: `backend/server.py`
 - Frontend components: `VUMeter.jsx`, `StreamMonitor.jsx`, `PancarteView.jsx`, `SceneCanvas`, `AppLayout.jsx`
 - Pages: `Login`, `Scenes`, `SceneEditor`, `Overlays`, `Flows`, `Timeline`, `Sources`
 - Lib: `elementDefs.js`, `elementRender.jsx`, `schedule.js`, `useAutoSave.jsx`
