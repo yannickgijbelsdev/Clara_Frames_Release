@@ -1,0 +1,147 @@
+"""Broadcasts from the server: who may do it, what stays secret, how much runs, and what an update does."""
+import cloud
+import pytest
+import server
+
+
+class FakeBroadcast:
+    def __init__(self, spec, page, key):
+        self.spec, self.page, self.key = spec, page, key
+        self.state, self.error, self.live_since, self.cpu = "starting", "", None, 0
+        self.stopped = False
+
+    def start(self):
+        self.state = "running"
+
+    def stop(self, wait=0):
+        self.stopped = True
+
+
+@pytest.fixture(autouse=True)
+def no_browser(monkeypatch):
+    monkeypatch.setattr(cloud, "Broadcast", FakeBroadcast)
+    monkeypatch.setattr(cloud, "check_public", lambda url: None)
+    monkeypatch.setattr(cloud, "too_busy", lambda: False)
+    server.BROADCASTS.clear()
+    yield
+    server.BROADCASTS.clear()
+
+
+def tick(api, told=None):
+    api.db(lambda: server.cloud_tick({} if told is None else told))
+
+
+def make(c, name="Live", scene=None, **more):
+    ws = c.get("/api/workspaces").json()[0]["id"]
+    scene = scene or c.post("/api/scenes", json={"name": "S", "workspace_id": ws}).json()["id"]
+    return {"workspace_id": ws, "name": name, "source": {"kind": "scene", "id": scene}, "key": "top-secret",
+            "dest": {"kind": "rtmp", "url": "rtmps://live.example.com/app"}, **more}
+
+
+def stored(api, sid):
+    return api.db(lambda: server.db.cloud_streams.find_one({"id": sid}))
+
+
+def test_the_stream_key_stays_on_the_server(api, victim):
+    r = victim.post("/api/cloud/streams", json=make(victim))
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert r.json()["has_key"] and "top-secret" not in r.text + victim.get("/api/cloud").text
+    doc = stored(api, sid)
+    assert "top-secret" not in str(doc) and cloud.unseal(doc["key"], server.JWT_SECRET) == "top-secret"
+    # Without a new key the old one stays, but it never goes to another server.
+    body = make(victim, key=None)
+    assert victim.put(f"/api/cloud/streams/{sid}", json=body).json()["has_key"]
+    assert stored(api, sid)["key"]
+    body["dest"]["url"] = "rtmps://evil.example/app"
+    victim.put(f"/api/cloud/streams/{sid}", json=body)
+    assert stored(api, sid)["key"] == ""
+
+
+def test_only_your_own(api, victim, attacker):
+    body = make(victim)
+    sid = victim.post("/api/cloud/streams", json=body).json()["id"]
+    assert attacker.get("/api/cloud").json()["streams"] == []
+    for method, path in (("PUT", ""), ("DELETE", ""), ("POST", "/start"), ("POST", "/stop"), ("GET", "/picture")):
+        assert attacker.request(method, f"/api/cloud/streams/{sid}{path}", json=make(attacker)).status_code == 404
+    assert attacker.post("/api/cloud/streams", json=make(attacker, scene=body["source"]["id"])).status_code == 400
+
+
+@pytest.mark.parametrize("change", [
+    {"dest": {"kind": "rtmp", "url": "http://a.b/c"}}, {"dest": {"kind": "clara", "site": "x", "endpoint": "y"}},
+    {"sound_url": "http://radio.example/live"}, {"sound_url": "file:///etc/passwd"}, {"timezone": "Nowhere/At all"},
+    {"key": "a b"}, {"background": "red;}"}, {"format": "4k"}, {"timezone": "../../etc/passwd"}])
+def test_wrong_settings(victim, change):
+    assert victim.post("/api/cloud/streams", json=make(victim, **change)).status_code in (400, 422)
+
+
+def test_from_start_to_stop(api, victim, monkeypatch):
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    page = "/api/public/cloud/" + stored(api, sid)["page_token"]
+    assert api.session().get(page).status_code == 404  # only there during a broadcast
+    assert victim.post(f"/api/cloud/streams/{sid}/start").json()["state"] == "starting"
+    tick(api)
+    running = server.BROADCASTS[sid]
+    assert running.key == "top-secret" and running.page == "https://testserver" + page
+    now = api.session().get(page + "/now").json()
+    assert now["src"].startswith("/api/public/scene/") and (now["width"], now["height"]) == (1920, 1080)
+    assert victim.get("/api/cloud").json()["streams"][0]["state"] == "running"
+    # What it shows can change on air, where it goes can't.
+    other = make(victim, key=None, background="#112233")
+    assert victim.put(f"/api/cloud/streams/{sid}", json=other).status_code == 200
+    assert api.session().get(page + "/now").json()["src"] != now["src"]
+    assert victim.put(f"/api/cloud/streams/{sid}", json={**other, "format": "1080p25"}).status_code == 409
+    assert victim.put(f"/api/cloud/streams/{sid}", json=make(victim)).status_code == 409
+    assert victim.delete(f"/api/cloud/streams/{sid}").status_code == 409
+    victim.post(f"/api/cloud/streams/{sid}/stop")
+    tick(api)
+    assert sid not in server.BROADCASTS
+    assert victim.delete(f"/api/cloud/streams/{sid}").status_code == 200
+
+
+def test_there_is_a_maximum_for_everyone_together(api, victim, attacker, monkeypatch):
+    monkeypatch.setattr(cloud, "CAPACITY", 2)
+    big = attacker.post("/api/cloud/streams", json=make(attacker, format="1080p25")).json()["id"]
+    small = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    assert victim.post(f"/api/cloud/streams/{small}/start").status_code == 200
+    assert attacker.post(f"/api/cloud/streams/{big}/start").status_code == 409
+    monkeypatch.setattr(cloud, "too_busy", lambda: True)
+    victim.post(f"/api/cloud/streams/{small}/stop")
+    assert victim.post(f"/api/cloud/streams/{small}/start").status_code == 503
+
+
+def test_it_continues_after_an_update_and_says_so(api, victim, monkeypatch):
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    told = {}
+    tick(api, told), tick(api, told)
+    assert stored(api, sid)["alive_at"] and not stored(api, sid)["notes"]
+    server.BROADCASTS.clear()  # the new server knows nothing yet
+    told = {}
+    tick(api, told), tick(api, told)
+    assert server.BROADCASTS[sid].state == "running"
+    assert "updated" in victim.get("/api/cloud").json()["streams"][0]["notes"][0]["text"]
+    # The backup server gets a copy of the database, and may not start a second one.
+    server.BROADCASTS.clear()
+    monkeypatch.setattr(cloud, "this_machine", lambda: "backup")
+    tick(api)
+    assert not server.BROADCASTS and "restarted" in victim.get("/api/cloud").json()["streams"][0]["error"]
+
+
+def test_clara_keys(api, victim, monkeypatch):
+    asked = []
+
+    def call(key, method, path, data):
+        asked.append((key, method, path, data))
+        return {"site": {"id": "s1", "name": "GRK"}, "endpoints": [{"id": "e1", "name": "Live"}]}
+    monkeypatch.setattr(server, "call_clara", call)
+    assert victim.post("/api/cloud/clara/connect_clara", json={"key": "clv_secret"}).json() == "s1"
+    assert victim.post("/api/cloud/clara/clara_endpoints", json={"site": "s1"}).json()[0]["id"] == "e1"
+    assert {a[0] for a in asked} == {"clv_secret"}
+    assert "clv_secret" not in str(api.db(lambda: server.db.cloud_clara.find_one({}))) + victim.get("/api/cloud").text
+    dest = {"kind": "clara", "site": "s1", "endpoint": "e1", "endpoint_name": "Live"}
+    sid = victim.post("/api/cloud/streams", json=make(victim, key=None, dest=dest)).json()["id"]
+    assert victim.post("/api/cloud/clara/disconnect_clara", json={"site": "s1"}).status_code == 409
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    tick(api)
+    assert server.BROADCASTS[sid].key == "clv_secret" and server.BROADCASTS[sid].spec["endpoint"] == "e1"

@@ -10,11 +10,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import ClaraTarget from "@/components/ClaraTarget";
+import CloudStreams from "@/components/CloudStreams";
 import LiveCamera from "@/components/LiveCamera";
 import OperatorPanels from "@/components/OperatorPanels";
 import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useLevel, useLivePicture, useStudio } from "@/lib/studio";
+import { duration, OUTPUT_STATE, run, SERVERS } from "@/lib/broadcast";
 import { toast } from "sonner";
 import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
 
@@ -24,24 +27,6 @@ const INPUT_STATE = {
   starting: ["neutral", "Starting"], running: ["green", "Ready"], no_signal: ["amber", "No signal"],
   retrying: ["red", "Not connected"], stopped: ["neutral", "Off"],
 };
-const OUTPUT_STATE = {
-  starting: ["amber", "Connecting"], running: ["red", "Live"], retrying: ["amber", "Reconnecting"], stopped: ["neutral", "Off"],
-};
-const SERVERS = [
-  { id: "youtube", label: "YouTube", url: "rtmps://a.rtmps.youtube.com/live2" },
-  { id: "facebook", label: "Facebook", url: "rtmps://live-api-s.facebook.com:443/rtmp" },
-  { id: "twitch", label: "Twitch", url: "rtmps://live.twitch.tv/app" },
-  { id: "custom", label: "Other server", url: "" },
-];
-
-const run = (promise) => promise.catch((e) => { toast.error(e.message); return undefined; });
-
-function duration(since) {
-  const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
-  const two = (n) => String(n).padStart(2, "0");
-  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
-}
-
 function Picture({ name, className = "", children }) {
   const [ref, has] = useLivePicture(name);
   return (
@@ -438,83 +423,6 @@ function OverlayPanel({ state, send, scenes }) {
   );
 }
 
-// Clara makes the connection key, one for each site.
-const CLARA = "https://clr.koodh.com";
-
-/** Which video endpoint of which Clara site gets the broadcast. */
-function ClaraTarget({ sites, send, value, onChange }) {
-  const { site, endpoint } = value;
-  const [connecting, setConnecting] = useState(sites.length === 0);
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [endpoints, setEndpoints] = useState(null);
-  const [error, setError] = useState("");
-  const known = sites.some((s) => s.id === site);
-
-  useEffect(() => {
-    if (!known) return undefined;
-    let current = true;
-    setEndpoints(null);
-    setError("");
-    send("clara_endpoints", { site }).then((found) => current && setEndpoints(found), (e) => current && setError(e.message));
-    return () => { current = false; };
-  }, [site, known, send]);
-
-  const connect = async () => {
-    setBusy(true);
-    const id = await run(send("connect_clara", { key }));
-    setBusy(false);
-    if (id) { setKey(""); setConnecting(false); onChange({ site: id, endpoint: "" }); }
-  };
-  const disconnect = () => run(send("disconnect_clara", { site }).then(() => { onChange({ site: "", endpoint: "" }); setConnecting(sites.length < 2); }));
-
-  if (connecting) {
-    return (
-      <div className="space-y-1.5">
-        <Label htmlFor="clara-key">Connection key of Clara</Label>
-        <div className="flex gap-2">
-          <Input id="clara-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="clv_…" data-testid="clara-key"
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (key.trim()) connect(); } }} />
-          <SecondaryButton onClick={connect} disabled={busy || !key.trim()} data-testid="clara-connect">{busy ? "Connecting" : "Connect"}</SecondaryButton>
-        </div>
-        <p className="text-[12px] text-zinc-500">
-          Make one in <a className="underline" href={CLARA} target="_blank" rel="noreferrer">Clara</a> under Video endpoints, Connect Clara Frames. You do this once for each site.
-        </p>
-        {sites.length > 0 && <RowButton onClick={() => setConnecting(false)}>Back</RowButton>}
-      </div>
-    );
-  }
-  return (
-    <>
-      <div className="space-y-1.5"><Label>Clara site</Label>
-        <div className="flex items-center gap-2">
-          <Select value={known ? site : ""} onValueChange={(id) => (id === "add" ? setConnecting(true) : onChange({ site: id, endpoint: "" }))}>
-            <SelectTrigger data-testid="clara-site"><SelectValue placeholder="Choose a site" /></SelectTrigger>
-            <SelectContent>
-              {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-              <SelectItem value="add">Connect another site</SelectItem>
-            </SelectContent>
-          </Select>
-          {known && <RowButton icon={Trash2} danger aria-label="Disconnect this site" title="Disconnect this site" onClick={disconnect} />}
-        </div></div>
-      {known && (
-        <div className="space-y-1.5"><Label>Video endpoint</Label>
-          {error ? <p className="text-[13px] text-rose-600">{error}</p> : (
-            <Select value={endpoints ? endpoint : ""} disabled={!endpoints} onValueChange={(id) => onChange({ site, endpoint: id, name: endpoints.find((x) => x.id === id)?.name })}>
-              <SelectTrigger data-testid="clara-endpoint"><SelectValue placeholder={endpoints ? "Choose a video endpoint" : "Loading"} /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="new">New video endpoint</SelectItem>
-                {(endpoints || []).map((x) => <SelectItem key={x.id} value={x.id}>{x.name}{x.is_live ? " (live now)" : ""}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
-          <p className="text-[12px] text-zinc-500">While you broadcast, this endpoint shows your live picture. Viewers are about 15 seconds behind.</p>
-        </div>
-      )}
-    </>
-  );
-}
-
 function OutputDialog({ output, state, onClose, send }) {
   const isNew = !output.id;
   const [kind, setKind] = useState(output.kind || "rtmp");
@@ -703,7 +611,7 @@ function Install() {
   ];
   return (
     <div className="space-y-5" data-testid="studio-offline">
-      <EmptyState title="Studio is not running on this computer" hint="It mixes your cameras, NDI and SDI with your overlays and sends the broadcast out. This page connects by itself as soon as it runs."
+      <EmptyState title="For cameras, NDI and SDI" hint="Studio is not running on this computer. It mixes your cameras, NDI and SDI with your overlays and sends the broadcast out. This page connects by itself as soon as it runs."
         action={<a href={download} download><PrimaryButton data-testid="studio-download">Download Studio for Windows</PrimaryButton></a>} />
       <div className="grid gap-3 md:grid-cols-3">
         {steps.map(([title, body], i) => (
@@ -774,7 +682,7 @@ export default function Studio({ operator = false }) {
   const output = dialog?.type.startsWith("output") || dialog?.type === "stop" ? state?.outputs.find((o) => o.id === dialog.id) : null;
 
   return (
-    <AppLayout title={operator ? "Operator" : "Studio"} subtitle={operator ? "Every camera, source, output and flow in one place." : "Mix your cameras with your overlays and broadcast, without vMix."}
+    <AppLayout title={operator ? "Operator" : "Studio"} subtitle={operator ? "Every camera, source, output and flow in one place." : "Broadcast from the cloud, or mix your cameras on this computer. Without vMix."}
       actions={online && (
         <>
           {onAir ? <Pill tone="red" live>On air</Pill> : <Pill tone="green" dot>Connected</Pill>}
@@ -782,6 +690,8 @@ export default function Studio({ operator = false }) {
           <PrimaryButton onClick={() => setDialog({ type: "input" })} data-testid="studio-add-input">Add input</PrimaryButton>
         </>
       )}>
+      <CloudStreams workspaceId={current} scenes={scenes} />
+      <h2 className="mb-3 mt-9 text-[15px] font-semibold text-zinc-900">On this computer</h2>
       {!online ? (status === "connecting" ? null : <div className="space-y-5">{operator && <LiveCamera />}<Install /></div>) : (
         <div className="space-y-7">
           {newest && version && newest !== version && (

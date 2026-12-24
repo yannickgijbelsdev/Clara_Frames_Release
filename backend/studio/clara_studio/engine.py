@@ -8,7 +8,8 @@ import uuid
 from urllib.parse import urlsplit
 
 from .autocut import Director
-from .clara import ClaraError, ClaraOutput, call
+from .clara import ClaraOutput
+from .clara_link import ClaraError, call
 from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
 from .frames import Reporter

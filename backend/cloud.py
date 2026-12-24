@@ -1,0 +1,448 @@
+"""Broadcasts from the server, so a small production needs no computer that stays on.
+
+A hidden browser shows the page of the broadcast, and FFmpeg sends its picture and sound to a stream
+server or to a Video Endpoint of Clara. The server also runs other websites, so all broadcasts
+together stay on a few processor cores (`CORES`) and there is a maximum (`CAPACITY`)."""
+import base64
+import hashlib
+import ipaddress
+import logging
+import os
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from cryptography.fernet import Fernet, InvalidToken
+
+from studio.clara_studio.clara_link import PIECE_SECONDS, Sender
+
+log = logging.getLogger("cloud")
+
+# width, height, pictures per second, kbit/s, and how much of CAPACITY it takes
+FORMATS = {"720p25": (1280, 720, 25, 2500, 1), "1080p25": (1920, 1080, 25, 4500, 2)}
+CAPACITY = int(os.environ.get("CLOUD_CAPACITY", "2"))
+_cpus = sorted(os.sched_getaffinity(0))
+CORES = _cpus[-min(max(2, len(_cpus) // 4), 6):]
+TOO_BUSY = 0.8          # of all processor cores, before a new broadcast is refused
+MAX_MEMORY = 3 * 2**30  # one broadcast. A page that keeps growing gets a fresh browser
+NO_PAGE_AFTER = 40      # seconds without a sign of life from the page
+NO_VIDEO_AFTER = 20
+SOUND_DELAY = 0.09      # seconds that the browser and the screen need to draw a picture
+PACKAGES = ("chromium", "xvfb", "pulseaudio", "fonts-liberation", "fonts-noto-color-emoji")
+BROWSERS = ("chromium", "google-chrome")
+ACCOUNT = "clarastream"  # the browser runs as this user, who can't read the secrets of the server
+
+
+class Problem(Exception):
+    """Something the user can solve, in a text for the user."""
+
+
+# -- secrets
+def _box(secret: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"cloud broadcast keys:" + secret.encode()).digest()))
+
+def seal(text: str, secret: str) -> str:
+    return _box(secret).encrypt(text.encode()).decode()
+
+def unseal(sealed: str, secret: str) -> str:
+    try:
+        return _box(secret).decrypt(sealed.encode()).decode()
+    except InvalidToken:
+        raise Problem("The saved key can't be read any more. Fill it in again") from None
+
+
+# -- where it goes
+def check_server(url: str) -> str:
+    """The address of a stream server on the internet. Nothing inside our own network."""
+    url = url.strip().rstrip("/")
+    try:
+        parts = urlsplit(url)
+        host, _ = parts.hostname, parts.port
+    except ValueError:
+        host = None
+    if not host or parts.scheme not in ("rtmp", "rtmps") or re.search(r"\s", url) or not url.isprintable():
+        raise Problem("The server address must start with rtmp:// or rtmps://")
+    return url
+
+def check_public(url: str):
+    host = urlsplit(url).hostname
+    if host in os.environ.get("CLOUD_ALLOWED_HOSTS", "").split(","):  # only for tests
+        return
+    try:
+        found = {i[4][0] for i in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except OSError:
+        raise Problem("The stream server can't be found. Check the server address") from None
+    if not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found):
+        raise Problem("This server address is on a private network")
+
+
+def this_machine() -> str:
+    """Stays the same after an update, but is different on the backup server. That one gets a copy of
+    the database every hour, and may not start the same broadcast a second time."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return socket.gethostname()
+
+
+class Restart(Exception):
+    """The browser itself has to start again, not only the video."""
+
+
+class Tools:
+    """The browser is not part of the image that the VDC builds, so it is installed after every start."""
+    def __init__(self):
+        self.state = "missing"
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def browser():
+        return next(filter(None, map(shutil.which, BROWSERS)), None)
+
+    def _complete(self) -> bool:
+        return all((self.browser(), shutil.which("Xvfb"), shutil.which("pulseaudio"), shutil.which("ffmpeg")))
+
+    def ready(self) -> bool:
+        if self.state != "installing" and self._complete():
+            self.state = "ready"
+        return self.state == "ready"
+
+    def install(self):
+        with self._lock:
+            if self.ready():
+                return
+            if os.geteuid() != 0 or not shutil.which("apt-get"):
+                self.state = "failed"
+                return
+            self.state = "installing"
+            env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+            try:
+                for args in (["update", "-qq"], ["install", "-y", "-qq", "--no-install-recommends", *PACKAGES]):
+                    subprocess.run(["nice", "-n", "10", "apt-get", *args], env=env, timeout=900, check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                self.state = "ready" if self._complete() else "failed"
+            except (subprocess.SubprocessError, OSError) as e:
+                self.state = "failed"
+                log.error("The browser could not be installed: %s %s", e, (getattr(e, "stderr", b"") or b"")[-500:])
+
+
+TOOLS = Tools()
+
+
+def _account():
+    """The user for the browser. None: this process is no administrator, so it can't choose one."""
+    if os.geteuid() != 0:
+        return None
+    try:
+        return pwd.getpwnam(ACCOUNT)
+    except KeyError:
+        subprocess.run(["useradd", "--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", ACCOUNT], check=True)
+        return pwd.getpwnam(ACCOUNT)
+
+
+class Broadcast:
+    """One broadcast, in a thread of its own. It starts everything again until stop()."""
+    def __init__(self, spec: dict, page: str, key: str):
+        """spec: id, name, format, timezone, dest {kind, url, endpoint}. page: the address of its page."""
+        self.spec, self.page, self.key, self.name = spec, page, key, spec["name"]
+        self.state, self.error = "starting", ""   # starting, running, retrying, stopped
+        self.live_since = None
+        self.cpu = self.memory = 0
+        self.dropped = self.sent = 0
+        self.seen = time.monotonic()    # the last sign of life from the page
+        self.folder = None
+        self._stop = threading.Event()
+        self._running = {}              # name -> process
+        self._cpu_before = None
+        self._frames = (0, 0)
+        self._said = []
+        self._sender = None
+        self._over = True
+        self.thread = threading.Thread(target=self._loop, name=f"broadcast {spec['id']}", daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self, wait: float = 15, over: bool = True):
+        """Not `over`: another server goes on with it, so Clara doesn't tell the viewers that it has ended."""
+        self._over = over
+        self._stop.set()
+        if self.thread.is_alive():
+            self.thread.join(wait)
+
+    def picture(self):
+        try:
+            return (self.folder / "picture.jpg").read_bytes()
+        except (OSError, TypeError):
+            return None
+
+    # -- all of it
+    def _loop(self):
+        wait = 2
+        while not self._stop.is_set():
+            began = time.monotonic()
+            try:
+                self._run_once()
+            except (Problem, Restart) as e:
+                self.error = str(e)
+            except Exception:  # noqa: BLE001 - whatever went wrong, it tries again
+                log.exception("Broadcast %s", self.spec["id"])
+                self.error = "Something went wrong on the server"
+            finally:
+                self._close()
+            if self._stop.is_set():
+                break
+            self.state, self.live_since = "retrying", None
+            log.warning("Broadcast %s: %s", self.spec["id"], self.error)
+            wait = 2 if time.monotonic() - began > 60 else min(wait * 2, 30)
+            self._stop.wait(wait)
+        self.state, self.live_since, self.cpu, self.memory = "stopped", None, 0, 0
+
+    def _run_once(self):
+        if not TOOLS.ready():
+            raise Problem("The server is getting ready to broadcast")
+        width, height, fps, *_ = FORMATS[self.spec["format"]]
+        self.folder = Path(tempfile.mkdtemp(prefix="broadcast-"))
+        account = _account()
+        if account:
+            os.chown(self.folder, account.pw_uid, account.pw_gid)
+        self._wait_for_page()
+
+        read, write = os.pipe()
+        try:
+            self._spawn("screen", ["Xvfb", "-displayfd", str(write), "-screen", "0", f"{width}x{height}x24",
+                                   "-nolisten", "tcp", "-nocursor"], pass_fds=(write,))
+        finally:
+            os.close(write)
+        with os.fdopen(read) as answer:
+            display = answer.readline().strip()
+        if not display:
+            raise Problem("The screen on the server did not start")
+        sound = self.folder / "sound"
+        self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
+                              "--load=module-null-sink sink_name=out rate=48000 channels=2",
+                              f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
+        self._until(sound.exists, 10, "The sound on the server did not start")
+        env = {"DISPLAY": f":{display}", "PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
+        self.seen = time.monotonic()
+        self._spawn("browser", [
+            TOOLS.browser(), f"--app={self.page}", f"--user-data-dir={self.folder / 'profile'}", "--kiosk",
+            "--window-position=0,0", f"--window-size={width},{height}", "--force-device-scale-factor=1",
+            # Its own sandbox needs rights that a container does not have. It runs as a user without any.
+            "--no-sandbox", "--test-type", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
+            "--disable-infobars", "--no-first-run", "--no-default-browser-check", "--noerrdialogs", "--hide-scrollbars",
+            "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-component-update",
+            "--disable-background-networking", "--disable-sync", "--disable-extensions", "--password-store=basic",
+            "--disable-features=Translate,MediaRouter,OptimizationHints"], env)
+        before = self.seen
+        self._until(lambda: self.seen > before, 60, "The page did not open on the server")
+        self._stop.wait(2)  # pictures and fonts
+
+        wait = 1
+        while not self._stop.is_set():
+            began = time.monotonic()
+            try:
+                self._send(env)
+            except Problem as e:
+                self._end("video")
+                self.state, self.error, self.live_since = "retrying", str(e), None
+                self._check()  # is the picture itself still there?
+                wait = 1 if time.monotonic() - began > 60 else min(wait * 2, 30)
+                self._stop.wait(wait)
+
+    def _wait_for_page(self):
+        """After an update the website itself also has to start first."""
+        import requests
+        def there():
+            try:
+                with requests.Session() as s:
+                    s.trust_env = False
+                    return s.get(self.page, timeout=5).status_code == 200
+            except requests.RequestException:
+                return False
+        self._until(there, 60, "The page of the broadcast can't be opened", every=1)
+
+    # -- the video
+    def _send(self, env):
+        width, height, fps, rate, _ = FORMATS[self.spec["format"]]
+        dest, clara = self.spec["dest"], self.spec["dest"]["kind"] == "clara"
+        if clara:
+            for old in self.folder.glob("piece-*.ts"):
+                old.unlink()
+            to = ["-f", "segment", "-segment_time", str(PIECE_SECONDS), "-segment_format", "mpegts", "-segment_list", "pipe:1",
+                  "-segment_list_type", "csv", str(self.folder / "piece-%d.ts")]
+        else:
+            check_public(dest["url"])
+            to = ["-rw_timeout", "15000000", "-flvflags", "no_duration_filesize", "-f", "flv",
+                  dest["url"] + (f"/{self.key}" if self.key else "")]
+        self._frames, self._said = (0, time.monotonic()), []
+        read, write = os.pipe()
+        try:
+            process = self._spawn("video", [
+                "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-stats_period", "1", "-progress", f"pipe:{write}",
+                "-thread_queue_size", "256", "-f", "x11grab", "-draw_mouse", "0", "-video_size", f"{width}x{height}",
+                "-framerate", str(fps), "-i", env["DISPLAY"],
+                "-itsoffset", str(SOUND_DELAY), "-thread_queue_size", "1024", "-f", "pulse", "-i", "out.monitor",
+                "-map", "0:v", "-map", "1:a", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-bf", "0", "-g", str(fps * 2), "-sc_threshold", "0",
+                "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", "aresample=async=1000", *to,
+                "-map", "0:v", "-vf", "fps=1/2,scale=480:-2", "-q:v", "6", "-update", "1", "-atomic_writing", "1", "-y",
+                str(self.folder / "picture.jpg")], env, pass_fds=(write,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        finally:
+            os.close(write)
+        sender = self._sender = Sender(self) if clara else None
+        readers = [threading.Thread(target=f, args=a, daemon=True) for f, a in (
+            (self._read_progress, (read,)), (self._read_errors, (process.stderr,)), (self._read_pieces, (process.stdout, sender)))]
+        for r in readers:
+            r.start()
+        try:
+            while not self._stop.wait(1):
+                if process.poll() is not None:
+                    readers[1].join(2)
+                    raise Problem(self._why())
+                count, at = self._frames
+                if time.monotonic() - at > NO_VIDEO_AFTER:
+                    raise Problem("The stream server does not take the video")
+                if count > fps * 3 and not clara and self.state != "running":
+                    self.state, self.error, self.live_since = "running", "", time.time()
+                self._check()
+            self._end("video")
+            if sender and self._over:
+                readers[2].join(3)
+                sender.finish(8)
+        finally:
+            if sender:
+                sender.stop.set()
+                sender.more.set()
+            self._sender = None
+
+    def _read_progress(self, read):
+        with os.fdopen(read) as lines:
+            for line in lines:
+                name, _, value = line.strip().partition("=")
+                if name == "frame" and value.isdigit() and int(value) > self._frames[0]:
+                    self._frames = (int(value), time.monotonic())
+                elif name == "total_size" and value.isdigit() and not self._sender:
+                    self.sent = int(value)
+
+    def _read_errors(self, stream):
+        for line in stream:
+            self._said = [*self._said[-20:], line.decode("utf-8", "replace").strip()]
+
+    def _read_pieces(self, stream, sender):
+        for line in stream:  # piece-3.ts,12.000000,16.000000
+            if sender:
+                name, start, end = line.decode().strip().rsplit(",", 2)
+                file = self.folder / Path(name).name
+                sender.add(file.read_bytes(), float(end) - float(start))
+                file.unlink()
+
+    def _why(self) -> str:
+        said = "\n".join(self._said)
+        if self.key:
+            said = said.replace(self.key, "•••")
+        said = re.sub(r"rtmps?://\S+", "rtmp://…", said)
+        log.warning("Broadcast %s: %s", self.spec["id"], said)
+        if self.spec["dest"]["kind"] == "clara":
+            return "The video stopped"
+        if re.search(r"refused|timed out|No route|resolve|unreachable", said, re.I):
+            return "The stream server can't be reached. Check the server address"
+        return "The stream server closed the connection. Check the stream key, and that the event is not over"
+
+    # -- for the Sender of Clara, that is made for an output of the Studio
+    @property
+    def engine(self):
+        return self
+
+    @property
+    def fmt(self):
+        return (0, 0, FORMATS[self.spec["format"]][2], 1)
+
+    # -- processes
+    def _spawn(self, name, args, env=None, **options):
+        account = _account()
+        options = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options}
+        if account:
+            options.update(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+        cores = ",".join(map(str, CORES))
+        process = self._running[name] = subprocess.Popen(
+            ["nice", "-n", "10", "taskset", "-c", cores, *args], cwd=self.folder, stdin=subprocess.DEVNULL, start_new_session=True,
+            # Only what it needs. The secrets of the server are in our own environment.
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.folder), "LANG": "C.UTF-8",
+                 "XDG_RUNTIME_DIR": str(self.folder), **(env or {})}, **options)
+        return process
+
+    def _end(self, name):
+        process = self._running.pop(name, None)
+        if not process:
+            return
+        for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+            try:
+                os.killpg(process.pid, sig)
+                process.wait(wait)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
+        # In the container we are the first process, so what the browser left behind is ours to clear.
+        try:
+            while os.waitpid(-process.pid, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            pass
+
+    def _close(self):
+        for name in ("video", "browser", "sound", "screen"):
+            self._end(name)
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            self.folder = None
+
+    def _until(self, check, seconds, message, every=0.2):
+        end = time.monotonic() + seconds
+        while not check():
+            if self._stop.is_set() or time.monotonic() > end:
+                raise Problem(message)
+            self._stop.wait(every)
+
+    def _check(self):
+        """The screen, sound and browser have to stay up under the video."""
+        for name in ("screen", "sound", "browser"):
+            process = self._running.get(name)
+            if not process or process.poll() is not None:
+                raise Restart("The browser on the server stopped")
+        if time.monotonic() - self.seen > NO_PAGE_AFTER:
+            raise Restart("The page on the server stopped")
+        self._measure()
+        if self.memory > MAX_MEMORY:
+            raise Restart("The page used too much memory")
+
+    def _measure(self):
+        sessions = {str(p.pid) for p in self._running.values()}
+        ticks = pages = 0
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                fields = stat.read_text().rpartition(")")[2].split()
+            except OSError:
+                continue
+            if fields[3] in sessions:
+                ticks += int(fields[11]) + int(fields[12])
+                pages += int(fields[21])
+        now = time.monotonic()
+        if self._cpu_before and now > self._cpu_before[0]:
+            used = max(0, ticks - self._cpu_before[1]) / os.sysconf("SC_CLK_TCK") / (now - self._cpu_before[0])
+            self.cpu = round(self.cpu * 0.8 + used * 0.2, 2) if self.cpu else round(used, 2)
+        self._cpu_before, self.memory = (now, ticks), pages * os.sysconf("SC_PAGE_SIZE")
+
+
+def too_busy() -> bool:
+    return os.getloadavg()[0] > TOO_BUSY * (os.cpu_count() or 1)

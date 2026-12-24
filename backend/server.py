@@ -46,7 +46,9 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
 from pymongo.errors import DuplicateKeyError
 
+import cloud
 import shows
+from studio.clara_studio.clara_link import ClaraError, call as call_clara
 
 # ---------------------------------------------------------------------------
 # Config / DB
@@ -81,10 +83,11 @@ def get_s3():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await startup()
-    runner = asyncio.create_task(run_shows())
+    runners = [asyncio.create_task(run_shows()), asyncio.create_task(run_cloud())]
     yield
-    runner.cancel()
-    await asyncio.gather(runner, return_exceptions=True)
+    for runner in runners:
+        runner.cancel()
+    await asyncio.gather(*runners, return_exceptions=True)
     client.close()
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -4036,7 +4039,7 @@ async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck
 
 @api_router.get("/")
 async def root():
-    return {"message": "Clara Frames API"}
+    return {"message": "Clara Frames API", "cloud": cloud.TOOLS.state}
 
 # ---------------------------------------------------------------------------
 # Screens: TVs with content of their own, or one picture that runs over all of them
@@ -4855,6 +4858,334 @@ async def run_shows():
         await db.locks.delete_one({"_id": "shows", "by": me})
 
 # ---------------------------------------------------------------------------
+# Cloud: broadcasts from this server, without a computer in the studio (see cloud.py)
+# ---------------------------------------------------------------------------
+CLOUD_SOURCES = {"scene": "scenes", "overlay": "pancartes", "now_playing": "now_playing"}
+MAX_CLOUD_STREAMS = 50
+BROADCASTS: Dict[str, cloud.Broadcast] = {}
+
+class CloudSource(BaseModel):
+    kind: Literal["scene", "overlay", "now_playing"]
+    id: str = Field(max_length=100)
+
+class CloudDest(BaseModel):
+    kind: Literal["rtmp", "clara"]
+    url: str = Field("", max_length=500)
+    site: str = Field("", max_length=100)       # of Clara
+    endpoint: str = Field("", max_length=100)
+    endpoint_name: str = Field("", max_length=200)
+
+class CloudInput(BaseModel):
+    workspace_id: str = Field(max_length=100)
+    name: str = Field(min_length=1, max_length=100)
+    source: CloudSource
+    background: str = Field("#000000", pattern=r"^#[0-9a-fA-F]{6}$")
+    sound_url: str = Field("", max_length=1000)
+    format: Literal["720p25", "1080p25"] = "720p25"
+    timezone: str = Field("Europe/Brussels", max_length=60)
+    dest: CloudDest
+    key: Optional[str] = Field(None, max_length=500)    # None: keep the saved one
+
+def _cloud_problem(e: Exception, status: int = 400) -> HTTPException:
+    return HTTPException(status_code=status, detail=str(e))
+
+def _cloud_view(doc: dict) -> dict:
+    """What the page may know. The stream key never leaves the server."""
+    running = BROADCASTS.get(doc["id"])
+    out = {k: doc.get(k) for k in ("id", "workspace_id", "name", "source", "background", "sound_url", "format", "dest", "on", "notes")}
+    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0)
+    if doc.get("on"):
+        out.update(state="starting", error="")
+        if running:
+            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu)
+    return out
+
+async def _my_broadcast(sid: str, user: dict) -> dict:
+    doc = await find_owned("cloud_streams", user["id"], sid)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Broadcast not found")
+    return doc
+
+async def _cloud_note(sid: str, text: str):
+    note = {"at": datetime.now(timezone.utc).isoformat(), "text": text}
+    await db.cloud_streams.update_one({"id": sid}, {"$push": {"notes": {"$each": [note], "$slice": -10}}})
+
+async def _cloud_fields(body: CloudInput, user: dict) -> dict:
+    if not await find_owned(CLOUD_SOURCES[body.source.kind], user["id"], body.source.id):
+        raise HTTPException(status_code=400, detail="Choose what to show")
+    if body.sound_url and (urlsplit(body.sound_url).scheme != "https" or not urlsplit(body.sound_url).hostname):
+        raise HTTPException(status_code=400, detail="The address of the sound must start with https://")
+    try:
+        ZoneInfo(body.timezone)
+    except (ValueError, KeyError, OSError):
+        raise HTTPException(status_code=400, detail="Unknown time zone")
+    fields = body.model_dump(exclude={"key"})
+    if body.dest.kind == "clara":
+        if not body.dest.endpoint or not await db.cloud_clara.find_one({"user_id": user["id"], "id": body.dest.site}):
+            raise HTTPException(status_code=400, detail="Choose a video endpoint of Clara")
+        fields["dest"]["url"] = ""
+    else:
+        try:
+            fields["dest"]["url"] = cloud.check_server(body.dest.url)
+        except cloud.Problem as e:
+            raise _cloud_problem(e)
+    if body.key is not None:
+        key = body.key.strip()
+        if re.search(r"\s", key) or not key.isprintable():
+            raise HTTPException(status_code=400, detail="This is not a stream key")
+        fields["key"] = cloud.seal(key, JWT_SECRET) if key else ""
+    return fields
+
+@api_router.get("/cloud")
+async def list_cloud(workspace_id: Optional[str] = None, user: dict = Depends(allow("studio"))):
+    mine = {"user_id": user["id"], **({"workspace_id": workspace_id} if workspace_id else {})}
+    docs = await db.cloud_streams.find(mine).sort("created_at", 1).to_list(MAX_CLOUD_STREAMS)
+    return {"streams": [_cloud_view(d) for d in docs], "server": cloud.TOOLS.state,
+            "capacity": cloud.CAPACITY, "used": await _cloud_used(),
+            "clara": await db.cloud_clara.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1}).to_list(100)}
+
+async def _cloud_used(but: str = "") -> int:
+    on = await db.cloud_streams.find({"on": True, "id": {"$ne": but}}, {"format": 1}).to_list(100)
+    return sum(cloud.FORMATS[d["format"]][4] for d in on)
+
+@api_router.post("/cloud/streams")
+async def create_cloud_stream(body: CloudInput, user: dict = Depends(allow("studio"))):
+    if await db.cloud_streams.count_documents({"user_id": user["id"]}) >= MAX_CLOUD_STREAMS:
+        raise HTTPException(status_code=400, detail="Remove a broadcast first")
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "key": "", **await _cloud_fields(body, user), "on": False, "notes": [],
+           "page_token": secrets.token_urlsafe(32), "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.cloud_streams.insert_one(dict(doc))
+    return _cloud_view(doc)
+
+@api_router.put("/cloud/streams/{sid}")
+async def update_cloud_stream(sid: str, body: CloudInput, user: dict = Depends(allow("studio"))):
+    """What is on screen can change during the broadcast. Where it goes and the format can't."""
+    old = await _my_broadcast(sid, user)
+    fields = await _cloud_fields(body, user)
+    if old["on"] and (body.key or body.format != old["format"] or fields["dest"] != old["dest"]):
+        raise HTTPException(status_code=409, detail="Stop the broadcast before you change where it goes or its quality")
+    if urlsplit(fields["dest"]["url"]).hostname != urlsplit(old["dest"]["url"]).hostname:
+        fields.setdefault("key", "")  # a saved key never goes to another server
+    await db.cloud_streams.update_one({"id": sid}, {"$set": fields})
+    return _cloud_view({**old, **fields})
+
+@api_router.delete("/cloud/streams/{sid}")
+async def delete_cloud_stream(sid: str, user: dict = Depends(allow("studio"))):
+    if (await _my_broadcast(sid, user))["on"]:
+        raise HTTPException(status_code=409, detail="Stop the broadcast first")
+    await db.cloud_streams.delete_one({"id": sid})
+    return {"ok": True}
+
+@api_router.post("/cloud/streams/{sid}/start")
+async def start_cloud_stream(sid: str, user: dict = Depends(allow("studio"))):
+    doc = await _my_broadcast(sid, user)
+    if doc["on"]:
+        return _cloud_view(doc)
+    if await _cloud_used() + cloud.FORMATS[doc["format"]][4] > cloud.CAPACITY:
+        raise HTTPException(status_code=409, detail="The server is already sending as much as it may. Stop another broadcast, or choose 720p")
+    if cloud.too_busy():
+        raise HTTPException(status_code=503, detail="The server is too busy for a broadcast now. Try again later")
+    if doc["dest"]["kind"] == "rtmp":
+        try:
+            await asyncio.to_thread(cloud.check_public, doc["dest"]["url"])
+        except cloud.Problem as e:
+            raise _cloud_problem(e)
+        if not doc["key"] and urlsplit(doc["dest"]["url"]).path.strip("/").count("/") < 1:
+            raise HTTPException(status_code=400, detail="Fill in the stream key first")
+    now = datetime.now(timezone.utc)
+    start = {"on": True, "machine": cloud.this_machine(), "started_at": now.isoformat(), "alive_at": None, "error": "", "notes": []}
+    won = await db.cloud_streams.update_one({"id": sid, "on": False}, {"$set": start})
+    # Two at the same moment both see room. The last one to look steps back.
+    if won.modified_count and await _cloud_used() > cloud.CAPACITY:
+        await db.cloud_streams.update_one({"id": sid}, {"$set": {"on": False}})
+        raise HTTPException(status_code=409, detail="The server is already sending as much as it may")
+    return _cloud_view({**doc, **start})
+
+@api_router.post("/cloud/streams/{sid}/stop")
+async def stop_cloud_stream(sid: str, user: dict = Depends(allow("studio"))):
+    doc = await _my_broadcast(sid, user)
+    await db.cloud_streams.update_one({"id": sid}, {"$set": {"on": False, "error": ""}})
+    return _cloud_view({**doc, "on": False, "error": ""})
+
+@api_router.get("/cloud/streams/{sid}/picture")
+async def cloud_picture(sid: str, user: dict = Depends(allow("studio"))):
+    await _my_broadcast(sid, user)
+    running = BROADCASTS.get(sid)
+    jpeg = running and await asyncio.to_thread(running.picture)
+    return Response(jpeg, media_type="image/jpeg") if jpeg else Response(status_code=204)
+
+# ---- The sites of Clara that a broadcast from the server can go to ----
+class CloudClaraInput(BaseModel):
+    key: str = Field("", max_length=200)
+    site: str = Field("", max_length=100)
+    name: str = Field("", max_length=100)
+
+async def _ask_clara(user: dict, body: CloudClaraInput, method: str = "GET", path: str = "", data=None):
+    try:
+        key = body.key.strip() or await _clara_key(user["id"], body.site)
+        return await asyncio.to_thread(call_clara, key, method, path, data)
+    except cloud.Problem as e:
+        raise _cloud_problem(e)
+    except ClaraError as e:
+        raise HTTPException(status_code=400, detail=f"{e}. Make a new one in Clara" if e.code == 401 else str(e))
+
+async def _clara_key(owner: str, site: str) -> str:
+    doc = await db.cloud_clara.find_one({"user_id": owner, "id": site})
+    if not doc:
+        raise cloud.Problem("This site of Clara is not connected any more")
+    return cloud.unseal(doc["key"], JWT_SECRET)
+
+@api_router.post("/cloud/clara/connect_clara")
+async def cloud_connect_clara(body: CloudClaraInput, user: dict = Depends(allow("studio"))):
+    if not body.key.strip():
+        raise HTTPException(status_code=400, detail="Fill in the connection key")
+    site = (await _ask_clara(user, body))["site"]
+    await db.cloud_clara.update_one({"user_id": user["id"], "id": str(site["id"])}, {"$set": {
+        "name": str(site["name"]), "key": cloud.seal(body.key.strip(), JWT_SECRET)}}, upsert=True)
+    return str(site["id"])
+
+@api_router.post("/cloud/clara/disconnect_clara")
+async def cloud_disconnect_clara(body: CloudClaraInput, user: dict = Depends(allow("studio"))):
+    if await db.cloud_streams.find_one({"user_id": user["id"], "dest.kind": "clara", "dest.site": body.site}):
+        raise HTTPException(status_code=409, detail="Remove the broadcasts to this site first")
+    await db.cloud_clara.delete_one({"user_id": user["id"], "id": body.site})
+    return None
+
+@api_router.post("/cloud/clara/clara_endpoints")
+async def cloud_clara_endpoints(body: CloudClaraInput, user: dict = Depends(allow("studio"))):
+    return (await _ask_clara(user, CloudClaraInput(site=body.site)))["endpoints"]
+
+@api_router.post("/cloud/clara/add_clara_endpoint")
+async def cloud_add_clara_endpoint(body: CloudClaraInput, user: dict = Depends(allow("studio"))):
+    return await _ask_clara(user, CloudClaraInput(site=body.site), "POST", "/endpoints", {"name": body.name.strip() or "Live"})
+
+# ---- The page that the browser on the server shows ----
+CLOUD_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
+iframe{position:absolute;border:0;transform-origin:0 0;background:transparent}
+</style></head><body><script>
+var frame=null, shown='', sound=null, playing='';
+function place(now){
+  if(!frame) return;
+  var s=Math.min(innerWidth/now.width, innerHeight/now.height);
+  frame.style.width=now.width+'px'; frame.style.height=now.height+'px';
+  frame.style.left=(innerWidth-now.width*s)/2+'px'; frame.style.top=(innerHeight-now.height*s)/2+'px';
+  frame.style.transform='scale('+s+')';
+}
+function show(now){
+  document.body.style.background=now.background;
+  if(shown!==now.src){
+    // The old one stays until the new one is there.
+    shown=now.src;
+    var old=frame, next=document.createElement('iframe');
+    next.allow='autoplay; encrypted-media';
+    next.onload=function(){
+      var there=false;
+      try{ there=!!next.contentDocument.getElementById('stage'); }catch(e){}
+      if(there){ if(old&&old!==next) old.remove(); old=null; return; }
+      if(frame===next) setTimeout(function(){ if(frame===next){ next.remove(); frame=old; shown=''; } }, 2000);
+    };
+    frame=next; next.src=now.src; document.body.appendChild(next);
+  }
+  place(now);
+  if(playing!==now.sound){
+    playing=now.sound; if(sound){ sound.pause(); sound.removeAttribute('src'); sound=null; }
+    if(playing) listen();
+  }
+}
+function listen(){
+  var a=sound=new Audio(playing), again=function(){ if(sound===a){ sound=null; setTimeout(function(){ if(!sound&&playing) listen(); }, 3000); } };
+  a.onerror=again; a.onended=again; a.play().catch(again);
+}
+function ask(){
+  fetch(location.pathname+'/now',{cache:'no-store'}).then(function(r){ return r.ok?r.json():null; }).then(function(now){ if(now) show(now); })
+    .catch(function(){}).then(function(){ setTimeout(ask,1000); });
+}
+ask();
+</script></body></html>"""
+
+async def _cloud_by_token(token: str) -> dict:
+    doc = await db.cloud_streams.find_one({"page_token": token, "on": True}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return doc
+
+@api_router.get("/public/cloud/{token}", response_class=HTMLResponse)
+async def public_cloud_page(token: str):
+    await _cloud_by_token(token)
+    return HTMLResponse(CLOUD_HTML, headers=OVERLAY_HEADERS)
+
+@api_router.get("/public/cloud/{token}/now")
+async def public_cloud_now(token: str):
+    doc = await _cloud_by_token(token)
+    if running := BROADCASTS.get(doc["id"]):
+        running.seen = time.monotonic()
+    kind = doc["source"]["kind"]
+    item = await find_owned(CLOUD_SOURCES[kind], doc["user_id"], doc["source"]["id"]) or {}
+    path = {"scene": "scene", "overlay": "overlay", "now_playing": "now-playing"}[kind]
+    return JSONResponse({"src": f"/api/public/{path}/{item['public_token']}/overlay" if item else "about:blank",
+                         "width": item.get("width") or 1920, "height": item.get("height") or 1080,
+                         "background": doc["background"], "sound": doc["sound_url"]}, headers={"Cache-Control": "no-store"})
+
+# ---- Start, continue and stop ----
+async def _start_broadcast(doc: dict):
+    if doc.get("machine") != cloud.this_machine():
+        # A copy of the database on the backup server, or the machine itself started again.
+        await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": "The server was restarted. Start the broadcast again"}})
+        return
+    try:
+        clara = doc["dest"]["kind"] == "clara"
+        key = await _clara_key(doc["user_id"], doc["dest"]["site"]) if clara else cloud.unseal(doc["key"], JWT_SECRET) if doc["key"] else ""
+    except cloud.Problem as e:
+        await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": str(e)}})
+        return
+    spec = {"id": doc["id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
+            "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
+    broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/api/public/cloud/{doc['page_token']}", key)
+    broadcast.start()
+
+async def _follow_broadcast(doc: dict, told: dict):
+    """Remembers when it was last on air, so a gap is never silent."""
+    running = BROADCASTS[doc["id"]]
+    now, live = datetime.now(timezone.utc), running.state == "running"
+    before = told.get(doc["id"], "first")
+    told[doc["id"]] = running.state
+    if live and before != "running" and doc.get("alive_at"):
+        gap = round((now - datetime.fromisoformat(doc["alive_at"])).total_seconds())
+        why = "Clara Frames was updated" if before in ("first", "starting") else "the connection was lost"
+        await _cloud_note(doc["id"], f"Off air for {gap} seconds, because {why}. It continued by itself.")
+    if live and (before != "running" or not doc.get("alive_at") or (now - datetime.fromisoformat(doc["alive_at"])).total_seconds() > 5):
+        await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"alive_at": now.isoformat()}})
+
+async def cloud_tick(told: dict):
+    on = {d["id"]: d for d in await db.cloud_streams.find({"on": True}, {"_id": 0}).to_list(100)}
+    for sid in [s for s in BROADCASTS if s not in on]:
+        broadcast = BROADCASTS.pop(sid)
+        told.pop(sid, None)
+        asyncio.get_running_loop().run_in_executor(None, broadcast.stop)
+    for sid, doc in on.items():
+        if sid not in BROADCASTS:
+            await _start_broadcast(doc)
+        else:
+            await _follow_broadcast(doc, told)
+
+async def run_cloud():
+    told = {}
+    if not cloud.TOOLS.ready() and os.environ.get("CLOUD_INSTALL", "1") == "1":
+        asyncio.get_running_loop().run_in_executor(None, cloud.TOOLS.install)
+    try:
+        while True:
+            try:
+                await cloud_tick(told)
+            except Exception:
+                logger.exception("Cloud")
+            await asyncio.sleep(1)
+    finally:
+        # An update of the website. They stay "on" in the database, so the new server continues them.
+        await asyncio.gather(*(asyncio.to_thread(b.stop, 6, False) for b in BROADCASTS.values()), return_exceptions=True)
+        BROADCASTS.clear()
+
+# ---------------------------------------------------------------------------
 # Startup
 # ---------------------------------------------------------------------------
 async def seed_admin():
@@ -4904,6 +5235,9 @@ async def startup():
     await db.studio_cues.create_index([("user_id", 1), ("computer", 1), ("state", 1)])
     await db.studio_cues.create_index("at", expireAfterSeconds=3600)
     await db.shows.create_index("user_id")
+    await db.cloud_streams.create_index("user_id")
+    await db.cloud_streams.create_index("page_token", unique=True)
+    await db.cloud_clara.create_index([("user_id", 1), ("id", 1)], unique=True)
     await db.show_cues.create_index("scene_id")
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)

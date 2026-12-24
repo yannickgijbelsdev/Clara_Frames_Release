@@ -12,7 +12,7 @@ os.environ.update({
     "MONGO_URL": "mongodb://localhost:27017", "DB_NAME": "frames_security_tests",
     "JWT_SECRET": "unit-test-secret-that-is-long-enough-1234567890",
     "FRONTEND_URL": "https://testserver",
-    "S3_ENDPOINT": "https://s3.test", "S3_BUCKET": "bucket",
+    "S3_ENDPOINT": "https://s3.test", "S3_BUCKET": "bucket", "CLOUD_INSTALL": "0",
 })
 for _k in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_TOTP_SECRET", "SOURCE_ALLOWED_HOSTS"):
     os.environ.pop(_k, None)
