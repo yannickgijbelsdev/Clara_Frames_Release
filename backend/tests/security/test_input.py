@@ -38,6 +38,24 @@ def test_allow_list_opens_one_host(attacker, internal, monkeypatch):
     assert "internal-only" in json.dumps(source(attacker, f"http://127.0.0.1:{internal}/"))
 
 
+def test_only_websites_from_the_hosts_file_on_web_ports(monkeypatch, tmp_path):
+    import socket
+    from types import SimpleNamespace
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1 localhost\n172.17.0.1 clr.example.com grk.example  # sites\n172.17.0.1 host.docker.internal\n172.18.0.3 a1b2c3\n")
+    monkeypatch.setattr(server, "HOSTS_FILE", hosts)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda h, p, **k: [(2, 1, 6, "", ("172.17.0.1", p))])
+    monkeypatch.setattr(server.urllib3.util.connection, "create_connection", lambda *a, **k: "connected")
+
+    def connect(host, port):
+        return server._connect_public(SimpleNamespace(_dns_host=host, port=port, timeout=1, source_address=None, socket_options=None))
+    assert connect("clr.example.com", 443) == "connected"
+    for host, port in (("clr.example.com", 27017), ("evil.example", 443), ("localhost", 80),
+                       ("host.docker.internal", 80), ("a1b2c3", 80), ("172.17.0.1", 443)):
+        with pytest.raises(server.BlockedAddress):
+            connect(host, port)
+
+
 def test_source_method_is_limited(attacker):
     r = attacker.post("/api/sources", json={"name": "s", "url": "https://example.com", "method": "DELETE"})
     assert r.status_code == 422

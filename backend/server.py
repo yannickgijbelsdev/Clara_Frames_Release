@@ -1025,12 +1025,26 @@ def is_public_ip(value: str) -> bool:
 class BlockedAddress(Exception):
     pass
 
+HOSTS_FILE = Path("/etc/hosts")
+
+def _cohosted_domains() -> set:
+    """Websites on the same server. The VDC writes them in the hosts file with the address of its
+    own web server, because the public address doesn't work from in here. Visitors reach the same
+    websites on ports 80 and 443, and a source can't change this file."""
+    try:
+        lines = HOSTS_FILE.read_text().splitlines()
+    except OSError:
+        return set()
+    names = {name.lower() for line in lines for name in line.split("#", 1)[0].split()[1:]}
+    return {n for n in names if "." in n and not n.endswith((".internal", ".local", ".localdomain"))}
+
 def _connect_public(conn) -> socket.socket:
     """Look the host up once, refuse internal addresses and connect to exactly the address
     that was checked. Runs for every connection, so also for redirects."""
     host = conn._dns_host.strip("[]")
     infos = socket.getaddrinfo(host, conn.port, type=socket.SOCK_STREAM)
-    if host.lower() not in SOURCE_ALLOWED_HOSTS and not all(is_public_ip(i[4][0]) for i in infos):
+    trusted = host.lower() in SOURCE_ALLOWED_HOSTS or (conn.port in (80, 443) and host.lower() in _cohosted_domains())
+    if not trusted and not all(is_public_ip(i[4][0]) for i in infos):
         raise BlockedAddress("This address is on a private network and can't be used as a source")
     error = OSError("No address found")
     for info in infos:
