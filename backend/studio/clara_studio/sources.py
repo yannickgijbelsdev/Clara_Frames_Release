@@ -97,7 +97,8 @@ class Source(Runner):
             return (f"webview2src location={quote(url)} ! "
                     f"video/x-raw(memory:D3D11Memory),width={width},height={height},framerate={num}/{den} ! "
                     "d3d11convert src-alpha-mode=premultiplied dest-alpha-mode=straight ! "
-                    "video/x-raw(memory:D3D11Memory),format=BGRA ! d3d11download ! "
+                    # With the same pixels in and out it would skip the transparency, so not BGRA here.
+                    "video/x-raw(memory:D3D11Memory),format=RGBA ! d3d11download ! "
                     + video_tail(fmt, thumbs=False, alpha=True))
         self._browser = ScreencastBrowser(url, width, height)
         return ("appsrc name=page is-live=true do-timestamp=true format=time max-buffers=2 leaky-type=downstream "
@@ -172,6 +173,7 @@ class Source(Runner):
 
     def status(self) -> dict:
         state = self.state
-        if state == "running" and not self.picture and self.kind not in ("audio", "overlay"):
+        waited = time.monotonic() - self._last_frame > NO_PICTURE_AFTER
+        if state in ("starting", "running") and waited and self.kind not in ("audio", "overlay"):
             state = "no_signal"
         return {"state": state, "error": self.error if state != "running" else ""}

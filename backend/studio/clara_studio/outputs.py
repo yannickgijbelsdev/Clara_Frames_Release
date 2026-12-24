@@ -31,6 +31,8 @@ SDI_MODES = {(1920, 1080, 25): "1080p25", (1920, 1080, 30): "1080p30", (1920, 10
              (1920, 1080, 60): "1080p60", (1280, 720, 50): "720p50", (1280, 720, 60): "720p60"}
 
 SECRET = "key"
+NO_ANSWER_AFTER = 20
+STALLED_AFTER = 10
 
 
 def rtmp_location(url: str, key: str) -> str:
@@ -129,8 +131,10 @@ class Output(Runner):
         self._offset = None
         self._waiting = True
         self._arrived = 0
+        self._arrived_at = 0
 
     def build(self):
+        self._arrived_at = time.monotonic()
         if not self.encoded:
             return self._build_raw()
         self._offset, self._waiting, self._arrived = None, True, 0
@@ -217,6 +221,16 @@ class Output(Runner):
                 return
         appsrc.emit("push-sample", sample)
 
+    def tick(self):
+        """A connection can die without a word, for example when a router loses its power."""
+        if self.kind not in ("rtmp", "srt"):
+            return
+        silent = time.monotonic() - self._arrived_at
+        if self.state != "running" and silent > NO_ANSWER_AFTER:
+            raise RuntimeError("No answer from the server")
+        if self.state == "running" and silent > STALLED_AFTER:
+            raise RuntimeError("The connection stalled")
+
     def _behind(self) -> float:
         """Seconds of video that wait to be sent."""
         video = self._video
@@ -234,6 +248,7 @@ class Output(Runner):
         buffers = info.get_buffer_list() if info.type & Gst.PadProbeType.BUFFER_LIST else None
         self.sent += buffers.calculate_size() if buffers else info.get_buffer().get_size()
         self._arrived += 1
+        self._arrived_at = time.monotonic()
         # The sink takes a buffer only once it has sent the ones before, so now there is a connection.
         if self._arrived == 8:
             self.state, self.error, self.live_since = "running", "", time.time()

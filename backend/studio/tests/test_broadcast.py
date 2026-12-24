@@ -3,6 +3,7 @@ import array
 import http.server
 import io
 import json
+import signal
 import socket
 import subprocess
 import sys
@@ -35,6 +36,14 @@ def wait_for(check, seconds=15):
             return True
         time.sleep(0.05)
     return False
+
+
+def kill(process):
+    if sys.platform == "win32":  # ffmpeg can run behind a small starter program there
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=True, capture_output=True)
+    else:
+        process.terminate()
+    process.wait(10)
 
 
 def free_port(kind=socket.SOCK_STREAM):
@@ -122,11 +131,36 @@ def test_stream_comes_back_after_the_connection_breaks(engine, tmp_path):
         server = receive(name)
         assert wait_for(lambda: state_of(engine, "outputs", out)["state"] == "running", 25), state_of(engine, "outputs", out)
         time.sleep(3)
-        server.terminate()
-        server.wait(10)
+        kill(server)
         assert {"h264", "aac"} <= set(probe(tmp_path / name))
         assert wait_for(lambda: state_of(engine, "outputs", out)["state"] != "running")
     engine.stop_output(out)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot pause a program")
+def test_stream_comes_back_when_the_server_goes_silent(engine, tmp_path, monkeypatch):
+    monkeypatch.setattr("clara_studio.outputs.STALLED_AFTER", 2)
+    engine.conf["bitrate"] = 20000   # fills the buffers of the network sooner
+    cam = engine.add_input("test", "Snow")
+    engine._spec("inputs", cam)["pattern"] = "snow"
+    engine.restart_input(cam)
+    engine.take(cam)
+    port = free_port()
+    server = subprocess.Popen(["ffmpeg", "-v", "error", "-listen", "1", "-i", f"rtmp://127.0.0.1:{port}/live/k", "-c", "copy",
+                               "-f", "null", "-"], stdin=subprocess.PIPE)
+    try:
+        time.sleep(0.5)
+        out = engine.save_output("rtmp", "Stream", url=f"rtmp://127.0.0.1:{port}/live", key="k")
+        engine.start_output(out)
+        assert wait_for(lambda: state_of(engine, "outputs", out)["state"] == "running")
+        server.send_signal(signal.SIGSTOP)
+        assert wait_for(lambda: "stalled" in state_of(engine, "outputs", out)["error"], 20)
+        started = time.monotonic()
+        engine.stop_output(out)
+        assert time.monotonic() - started < 5
+    finally:
+        server.kill()
+        server.wait()
 
 
 def test_srt_stream(engine, tmp_path):
