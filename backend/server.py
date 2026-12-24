@@ -5,6 +5,7 @@ import os
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
+import html
 import io
 import re
 import uuid
@@ -4039,7 +4040,7 @@ async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck
 
 @api_router.get("/")
 async def root():
-    return {"message": "Clara Frames API", "cloud": cloud.TOOLS.state}
+    return {"message": "Clara Frames API", "cloud": cloud.TOOLS.state, "cloud_check": cloud.TOOLS.check}
 
 # ---------------------------------------------------------------------------
 # Screens: TVs with content of their own, or one picture that runs over all of them
@@ -4860,12 +4861,12 @@ async def run_shows():
 # ---------------------------------------------------------------------------
 # Cloud: broadcasts from this server, without a computer in the studio (see cloud.py)
 # ---------------------------------------------------------------------------
-CLOUD_SOURCES = {"scene": "scenes", "overlay": "pancartes", "now_playing": "now_playing"}
+CLOUD_SOURCES = {"scene": "scenes", "overlay": "pancartes", "now_playing": "now_playing", "video": "media"}
 MAX_CLOUD_STREAMS = 50
 BROADCASTS: Dict[str, cloud.Broadcast] = {}
 
 class CloudSource(BaseModel):
-    kind: Literal["scene", "overlay", "now_playing"]
+    kind: Literal["scene", "overlay", "now_playing", "video"]
     id: str = Field(max_length=100)
 
 class CloudDest(BaseModel):
@@ -4911,7 +4912,8 @@ async def _cloud_note(sid: str, text: str):
     await db.cloud_streams.update_one({"id": sid}, {"$push": {"notes": {"$each": [note], "$slice": -10}}})
 
 async def _cloud_fields(body: CloudInput, user: dict) -> dict:
-    if not await find_owned(CLOUD_SOURCES[body.source.kind], user["id"], body.source.id):
+    item = await find_owned(CLOUD_SOURCES[body.source.kind], user["id"], body.source.id)
+    if not item or (body.source.kind == "video" and not item.get("is_video")):
         raise HTTPException(status_code=400, detail="Choose what to show")
     if body.sound_url and (urlsplit(body.sound_url).scheme != "https" or not urlsplit(body.sound_url).hostname):
         raise HTTPException(status_code=400, detail="The address of the sound must start with https://")
@@ -4940,7 +4942,7 @@ async def _cloud_fields(body: CloudInput, user: dict) -> dict:
 async def list_cloud(workspace_id: Optional[str] = None, user: dict = Depends(allow("studio"))):
     mine = {"user_id": user["id"], **({"workspace_id": workspace_id} if workspace_id else {})}
     docs = await db.cloud_streams.find(mine).sort("created_at", 1).to_list(MAX_CLOUD_STREAMS)
-    return {"streams": [_cloud_view(d) for d in docs], "server": cloud.TOOLS.state,
+    return {"streams": [_cloud_view(d) for d in docs], "server": cloud.TOOLS.state if cloud.TOOLS.check.get("works", True) else "failed",
             "capacity": cloud.CAPACITY, "used": await _cloud_used(),
             "clara": await db.cloud_clara.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1}).to_list(100)}
 
@@ -5104,7 +5106,14 @@ function ask(){
 ask();
 </script></body></html>"""
 
+TRIAL_TOKEN = secrets.token_urlsafe(32)
+# Moving, so the trial costs about what a real broadcast costs.
+TRIAL_HTML = """<!DOCTYPE html><html><body style="margin:0;overflow:hidden;background:#7380b6"><style>@keyframes go{to{transform:translateX(-50%)}}</style>
+<div id="stage" style="font:120px sans-serif;color:#fff;white-space:nowrap;width:max-content;animation:go 20s linear infinite">Clara Frames Clara Frames Clara Frames Clara Frames</div></body></html>"""
+
 async def _cloud_by_token(token: str) -> dict:
+    if cloud.TRIAL and secrets.compare_digest(token.encode(), TRIAL_TOKEN.encode()):
+        return {"id": "trial"}
     doc = await db.cloud_streams.find_one({"page_token": token, "on": True}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
@@ -5118,14 +5127,34 @@ async def public_cloud_page(token: str):
 @api_router.get("/public/cloud/{token}/now")
 async def public_cloud_now(token: str):
     doc = await _cloud_by_token(token)
-    if running := BROADCASTS.get(doc["id"]):
+    if running := cloud.TRIAL if doc["id"] == "trial" else BROADCASTS.get(doc["id"]):
         running.seen = time.monotonic()
+    if doc["id"] == "trial":
+        return {"src": f"/api/public/cloud/{token}/video", "width": 1920, "height": 1080, "background": "#000000", "sound": ""}
     kind = doc["source"]["kind"]
     item = await find_owned(CLOUD_SOURCES[kind], doc["user_id"], doc["source"]["id"]) or {}
-    path = {"scene": "scene", "overlay": "overlay", "now_playing": "now-playing"}[kind]
-    return JSONResponse({"src": f"/api/public/{path}/{item['public_token']}/overlay" if item else "about:blank",
+    if not item:
+        src = "about:blank"
+    elif kind == "video":
+        src = f"/api/public/cloud/{token}/video?{item['id']}"
+    else:
+        path = {"scene": "scene", "overlay": "overlay", "now_playing": "now-playing"}[kind]
+        src = f"/api/public/{path}/{item['public_token']}/overlay"
+    return JSONResponse({"src": src,
                          "width": item.get("width") or 1920, "height": item.get("height") or 1080,
                          "background": doc["background"], "sound": doc["sound_url"]}, headers={"Cache-Control": "no-store"})
+
+@api_router.get("/public/cloud/{token}/video", response_class=HTMLResponse)
+async def public_cloud_video(token: str):
+    """A video of the library on its own, again and again and with its sound."""
+    doc = await _cloud_by_token(token)
+    if doc["id"] == "trial":
+        return HTMLResponse(TRIAL_HTML, headers=OVERLAY_HEADERS)
+    item = await find_owned("media", doc["user_id"], doc["source"]["id"]) if doc["source"]["kind"] == "video" else None
+    if not item:
+        raise HTTPException(status_code=404, detail="Not found")
+    return HTMLResponse('<!DOCTYPE html><html><body style="margin:0;overflow:hidden"><video id="stage" autoplay loop playsinline '
+                        f'style="width:100vw;height:100vh;object-fit:contain" src="{html.escape(item["url"])}"></video></body></html>', headers=OVERLAY_HEADERS)
 
 # ---- Start, continue and stop ----
 async def _start_broadcast(doc: dict):
@@ -5141,7 +5170,7 @@ async def _start_broadcast(doc: dict):
         return
     spec = {"id": doc["id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
             "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
-    broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/api/public/cloud/{doc['page_token']}", key)
+    broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, _cloud_page(doc["page_token"]), key)
     broadcast.start()
 
 async def _follow_broadcast(doc: dict, told: dict):
@@ -5169,10 +5198,18 @@ async def cloud_tick(told: dict):
         else:
             await _follow_broadcast(doc, told)
 
+def _cloud_page(token: str) -> str:
+    return f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/api/public/cloud/{token}"
+
+def _prepare_cloud():
+    cloud.TOOLS.install()
+    if cloud.TOOLS.ready() and not BROADCASTS:  # a broadcast that continues is a trial by itself
+        cloud.TOOLS.try_out(_cloud_page(TRIAL_TOKEN))
+
 async def run_cloud():
     told = {}
-    if not cloud.TOOLS.ready() and os.environ.get("CLOUD_INSTALL", "1") == "1":
-        asyncio.get_running_loop().run_in_executor(None, cloud.TOOLS.install)
+    if os.environ.get("CLOUD_INSTALL", "1") == "1":
+        asyncio.get_running_loop().run_in_executor(None, _prepare_cloud)
     try:
         while True:
             try:

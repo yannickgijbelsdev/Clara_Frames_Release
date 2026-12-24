@@ -12,7 +12,7 @@ import { Pencil, Trash2 } from "lucide-react";
 
 const ask = (method, url, data) => api.request({ method, url, data }).then((r) => r.data, (e) => { throw new Error(apiErr(e.response?.data?.detail)); });
 const claraSend = (command, args) => ask("post", `/cloud/clara/${command}`, args);
-const SOURCES = [["scene", "Scenes"], ["overlay", "Overlays"], ["now_playing", "Now playing"]];
+const SOURCES = [["scene", "Scenes"], ["overlay", "Overlays"], ["now_playing", "Now playing"], ["video", "Videos"]];
 const FORMATS = { "720p25": "720p, fine for most", "1080p25": "1080p, counts double" };
 const sourceId = (s) => (s?.id ? `${s.kind}:${s.id}` : "");
 const toSource = (value) => { const [kind, ...id] = value.split(":"); return { kind, id: id.join(":") }; };
@@ -169,7 +169,7 @@ function StreamDialog({ stream, sources, sites, workspaceId, reload, onClose }) 
           {!on && to === "clara" && <ClaraTarget sites={sites} send={send} value={clara} onChange={setClara} />}
           <div className="space-y-1.5"><Label htmlFor="cloud-sound">Background sound (optional)</Label>
             <Input id="cloud-sound" value={form.sound_url} onChange={(e) => change({ sound_url: e.target.value })} placeholder="https://your-radio-stream" />
-            <p className="text-[12px] text-zinc-500">For example the address of your radio stream. Videos in a scene bring their own sound.</p></div>
+            <p className="text-[12px] text-zinc-500">For example the address of your radio stream. A video from your library brings its own sound, a video inside a scene is silent.</p></div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5"><Label>Quality</Label>
               <Select value={form.format} disabled={on} onValueChange={(format) => change({ format })}>
@@ -194,7 +194,7 @@ function StreamDialog({ stream, sources, sites, workspaceId, reload, onClose }) 
 /** Broadcasts that run on the server, so they need no computer in the studio. */
 export default function CloudStreams({ workspaceId, scenes }) {
   const [cloud, setCloud] = useState(null);
-  const [others, setOthers] = useState({ overlay: [], now_playing: [] });
+  const [others, setOthers] = useState({ overlay: [], now_playing: [], video: [] });
   const [dialog, setDialog] = useState(null); // {type, id}
   const sources = useMemo(() => ({ scene: scenes, ...others }), [scenes, others]);
 
@@ -213,7 +213,8 @@ export default function CloudStreams({ workspaceId, scenes }) {
   useEffect(() => {
     if (!workspaceId) return;
     const get = (path) => api.get(`${path}?workspace_id=${workspaceId}`).then((r) => r.data, () => []);
-    Promise.all([get("/pancartes"), get("/now-playing")]).then(([overlay, now_playing]) => setOthers({ overlay, now_playing }));
+    Promise.all([get("/pancartes"), get("/now-playing"), get("/media")])
+      .then(([overlay, now_playing, media]) => setOthers({ overlay, now_playing, video: media.filter((m) => m.is_video) }));
   }, [workspaceId]);
 
   const act = (method, url, data) => run(ask(method, url, data).then(reload));
@@ -222,12 +223,12 @@ export default function CloudStreams({ workspaceId, scenes }) {
   if (!cloud) return null;
   const chosen = cloud.streams.find((s) => s.id === dialog?.id);
   const add = <SecondaryButton onClick={() => setDialog({ type: "edit" })} data-testid="cloud-add">New broadcast</SecondaryButton>;
-  const waiting = cloud.server === "failed" ? "The browser on the server could not be installed, so broadcasts can't start now." : cloud.server !== "ready" ? "The server is getting ready after an update. This takes a few minutes at most." : "";
+  const waiting = cloud.server === "failed" ? "The test broadcast after the last update did not work, so a broadcast may not start." : cloud.server !== "ready" ? "The server is getting ready after an update. This takes a few minutes at most." : "";
   return (
     <Section title="From the cloud" hint="Runs on our server. Close this page or turn off your computer, it goes on until you press Stop." actions={cloud.streams.length > 0 && add}>
       {waiting && <p className="clara-card px-5 py-3 text-[13px] text-amber-700" data-testid="cloud-waiting">{waiting}</p>}
       {cloud.streams.length === 0
-        ? <EmptyState title="Broadcast without a computer" hint="Send a scene, an overlay or now playing to YouTube, another service or a video endpoint of Clara. You only need a browser to start it." action={add} />
+        ? <EmptyState title="Broadcast without a computer" hint="Send a scene, an overlay, now playing or a video to YouTube, another service or a video endpoint of Clara. You only need a browser to start it." action={add} />
         : <div className="grid gap-3 xl:grid-cols-2">{cloud.streams.map((s) => (
           <StreamCard key={s.id} stream={s} sources={sources} act={act} onChange={onChange} onEdit={() => setDialog({ type: "edit", id: s.id })} onStop={() => setDialog({ type: "stop", id: s.id })} />
         ))}</div>}

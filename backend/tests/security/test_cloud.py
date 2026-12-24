@@ -145,3 +145,20 @@ def test_clara_keys(api, victim, monkeypatch):
     victim.post(f"/api/cloud/streams/{sid}/start")
     tick(api)
     assert server.BROADCASTS[sid].key == "clv_secret" and server.BROADCASTS[sid].spec["endpoint"] == "e1"
+
+
+def test_a_video_of_the_library(api, victim, attacker):
+    async def add():
+        owner = (await server.db.users.find_one({"email": "victim@example.com"}))["_id"]
+        await server.db.media.insert_many([
+            {"id": "film", "user_id": str(owner), "url": 'https://s3.test/a.mp4"><script>', "is_video": True, "name": "Film"},
+            {"id": "photo", "user_id": str(owner), "url": "https://s3.test/a.png", "is_video": False, "name": "Photo"}])
+    api.db(add)
+    video = {"source": {"kind": "video", "id": "film"}, "background": "#000000"}
+    assert attacker.post("/api/cloud/streams", json=make(attacker, **video)).status_code == 400
+    assert victim.post("/api/cloud/streams", json=make(victim, source={"kind": "video", "id": "photo"})).status_code == 400
+    sid = victim.post("/api/cloud/streams", json=make(victim, **video)).json()["id"]
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    page = api.session().get("/api/public/cloud/" + stored(api, sid)["page_token"] + "/now").json()["src"]
+    r = api.session().get(page)
+    assert r.status_code == 200 and "a.mp4" in r.text and "<script>" not in r.text and "muted" not in r.text

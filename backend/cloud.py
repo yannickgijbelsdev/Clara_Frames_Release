@@ -101,6 +101,7 @@ class Tools:
     """The browser is not part of the image that the VDC builds, so it is installed after every start."""
     def __init__(self):
         self.state = "missing"
+        self.check = {}     # the result of the last try(), for GET /api/
         self._lock = threading.Lock()
 
     @staticmethod
@@ -134,7 +135,28 @@ class Tools:
                 log.error("The browser could not be installed: %s %s", e, (getattr(e, "stderr", b"") or b"")[-500:])
 
 
+    def try_out(self, page: str):
+        """A real broadcast of a few seconds that goes nowhere, so a problem shows after an update and
+        not when somebody goes live. Also tells how much of the server it takes."""
+        global TRIAL
+        spec = {"id": "trial", "name": "Trial", "format": "720p25", "dest": {"kind": "trial"}}
+        TRIAL = trial = Broadcast(spec, page, "")
+        try:
+            trial.start()
+            end = time.monotonic() + 120
+            while trial.state != "running" and time.monotonic() < end:
+                time.sleep(1)
+            time.sleep(8)
+            works = trial.state == "running"
+            self.check = {"works": works, "server_percent": round(100 * trial.cpu / (os.cpu_count() or 1), 1),
+                          **({} if works else {"error": trial.error})}
+        finally:
+            trial.stop()
+            TRIAL = None
+
+
 TOOLS = Tools()
+TRIAL = None
 
 
 def _account():
@@ -280,6 +302,8 @@ class Broadcast:
                 old.unlink()
             to = ["-f", "segment", "-segment_time", str(PIECE_SECONDS), "-segment_format", "mpegts", "-segment_list", "pipe:1",
                   "-segment_list_type", "csv", str(self.folder / "piece-%d.ts")]
+        elif dest["kind"] == "trial":
+            to = ["-f", "null", "-"]
         else:
             check_public(dest["url"])
             to = ["-rw_timeout", "15000000", "-flvflags", "no_duration_filesize", "-f", "flv",
