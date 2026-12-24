@@ -7,7 +7,7 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import FloatingRail from "@/components/shell/FloatingRail";
 import ProfileDock from "@/components/shell/ProfileDock";
 import SearchPalette from "@/components/shell/SearchPalette";
-import { EnvironmentPill, RailSwitcher } from "@/components/shell/EnvironmentMenu";
+import { MenuSwitcher, RailSwitcher } from "@/components/shell/EnvironmentMenu";
 import { isActivePath, navGroups, navTestId } from "@/components/shell/nav";
 import { LogoLockup } from "@/components/Logo";
 import { TopLoadingBar } from "@/components/TopLoadingBar";
@@ -92,7 +92,6 @@ export default function Shell() {
               </span>
             )}
             <div className="ml-auto flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <EnvironmentPill onNew={newEnv} />
               <button type="button" onClick={() => nav("/messages")} aria-label={unread ? `Messages, ${unread} unread` : "Messages"} className={`${roundButton} hidden sm:flex`}>
                 <Inbox className="w-[18px] h-[18px]" />
                 {unread > 0 && (
@@ -124,7 +123,7 @@ export default function Shell() {
       <aside inert={!menuOpen}
         className={`lg:hidden fixed top-0 left-0 h-full z-50 w-72 max-w-[85vw] bg-white border-r border-zinc-200 p-5 flex flex-col transition-transform duration-300 ease-in-out ${menuOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex justify-between items-center mb-6">
-          <LogoLockup />
+          <MenuSwitcher onNew={newEnv} />
           <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"><X className="w-5 h-5" /></button>
         </div>
         <nav className="flex-1 overflow-y-auto panel-scroll space-y-0.5">

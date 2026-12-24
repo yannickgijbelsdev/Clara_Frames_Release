@@ -32,7 +32,7 @@ export function RailSwitcher({ onNew }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={`Switch environment${currentWs ? `: ${currentWs.name}` : ""}`} data-testid="rail-switcher"
+        <button type="button" aria-label={`Switch environment${currentWs ? `: ${currentWs.name}` : ""}`} data-testid="rail-switcher" title={currentWs?.name}
           className="relative w-[46px] h-[46px] rounded-[15px] bg-zinc-100 flex items-center justify-center transition-transform active:scale-95">
           <img src="/clara-mark.png" alt="" className="h-6 w-auto object-contain" />
           <span className="absolute -right-1 -bottom-1 w-4 h-4 rounded-full bg-zinc-100 text-zinc-500 flex items-center justify-center ring-2 ring-white clara-switch-dot">
@@ -45,20 +45,25 @@ export function RailSwitcher({ onNew }) {
   );
 }
 
-/** Name of the environment you are working in, in the top bar. */
-export function EnvironmentPill({ onNew }) {
+/** The same switcher in the menu on small screens, with the current environment under the name. */
+export function MenuSwitcher({ onNew }) {
   const { currentWs } = useWorkspace();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="workspace-switcher" aria-label={`Environment: ${currentWs?.name || ""}`}
-          className="h-12 min-w-0 max-w-[220px] px-4 rounded-full bg-white clara-soft flex items-center gap-2 text-sm font-medium text-zinc-700 hover:text-zinc-900 transition-colors">
-          <span className="h-2 w-2 rounded-full shrink-0" style={{ background: currentWs?.color || "#7380b6" }} />
-          <span className="hidden sm:block truncate">{currentWs?.name || "Environment"}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+        <button type="button" data-testid="workspace-switcher" aria-label={`Switch environment${currentWs ? `: ${currentWs.name}` : ""}`}
+          className="min-w-0 flex items-center gap-3 text-left">
+          <span className="w-11 h-11 shrink-0 rounded-[15px] bg-zinc-100 flex items-center justify-center">
+            <img src="/clara-mark.png" alt="" className="h-6 w-auto object-contain" />
+          </span>
+          <span className="min-w-0">
+            <span className="block font-heading font-semibold text-zinc-900 leading-tight">Clara Frames</span>
+            <span className="block truncate text-[13px] text-zinc-500">{currentWs?.name || "Environment"}</span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} className={menuClass}><EnvironmentItems onNew={onNew} /></DropdownMenuContent>
+      <DropdownMenuContent align="start" sideOffset={10} className={menuClass}><EnvironmentItems onNew={onNew} /></DropdownMenuContent>
     </DropdownMenu>
   );
 }
