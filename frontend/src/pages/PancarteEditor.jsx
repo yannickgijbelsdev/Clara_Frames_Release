@@ -58,7 +58,6 @@ export default function PancarteEditor() {
   const delEl = () => { setPan((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== selId) })); setSelId(null); };
   const reorderEls = (arr) => setPan((s) => ({ ...s, elements: arr }));
   const toggleVisible = (elId) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, hidden: !e.hidden } : e) }));
-  const deleteEl = (elId) => { setPan((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== elId) })); setSelId((cur) => cur === elId ? null : cur); };
 
   const save = async (silent) => {
     setSaving(true);
@@ -98,7 +97,7 @@ export default function PancarteEditor() {
           <div className="mt-5">
             <div className="text-[12px] font-medium text-zinc-500 mb-2">Layers <span className="text-zinc-300 normal-case tracking-normal">· top = front</span></div>
             <LayersPanel elements={pan.elements} selectedId={selId}
-              onSelect={setSelId} onReorder={reorderEls} onToggleVisible={toggleVisible} onDelete={deleteEl} />
+              onSelect={setSelId} onReorder={reorderEls} onToggleVisible={toggleVisible} />
           </div>
           <div className="mt-5 space-y-2">
             <Label className="text-[12px] font-medium text-zinc-500">Background</Label>

@@ -1,29 +1,37 @@
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { Eye, EyeOff, Film, PaintBucket, Redo2, Undo2 } from "lucide-react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
-import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
+import { SecondaryButton } from "@/components/PrimaryButton";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
-import { injectFontFaces } from "@/lib/fonts";
 import LayersPanel from "@/components/LayersPanel";
-import { ImageUpload } from "@/components/ImageUpload";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { toast } from "sonner";
-import { Save, Upload, Trash2, ArrowLeft, Copy, Film, Layers, Radio, Power, Eye, EyeOff } from "lucide-react";
-import { templates, TOOLS, uid } from "@/lib/elementDefs";
-import { Switch } from "@/components/ui/switch";
-import { TriggerChips } from "@/components/flow/TriggerChip";
-import { flowOverlayIds, describeAfter } from "@/lib/flow";
 import LiveViewDialog from "@/components/LiveViewDialog";
+import AddMenu from "@/components/scene/AddMenu";
+import BackgroundPanel from "@/components/scene/BackgroundPanel";
+import FlowPanel from "@/components/scene/FlowPanel";
+import VmixButton, { copyText } from "@/components/scene/VmixButton";
+import { injectFontFaces } from "@/lib/fonts";
+import { templates, uid } from "@/lib/elementDefs";
+import { flowOverlayIds } from "@/lib/flow";
 import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
+import { useHistory } from "@/lib/useHistory";
+
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-500 hover:bg-white hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent transition-colors";
+// Hands back the same scene when nothing changed, so a plain click is not an edit.
+const patchIn = (scene, key, id, patch) => {
+  const item = (scene[key] || []).find((x) => x.id === id);
+  if (!item || Object.keys(patch).every((k) => item[k] === patch[k])) return scene;
+  return { ...scene, [key]: scene[key].map((x) => (x === item ? { ...x, ...patch } : x)) };
+};
 
 export default function SceneEditor() {
   const { id } = useParams();
   const nav = useNavigate();
-  const [scene, setScene] = useState(null);
+  const { value: scene, set: setScene, reset, undo, redo, canUndo, canRedo } = useHistory();
   const [sources, setSources] = useState([]);
   const [overlays, setOverlays] = useState([]);
   const [customFonts, setCustomFonts] = useState([]);
@@ -31,320 +39,152 @@ export default function SceneEditor() {
   const [formsList, setFormsList] = useState([]);
   const [flows, setFlows] = useState([]);
   const [pancartes, setPancartes] = useState([]);
-  const [selId, setSelId] = useState(null);
-  const [selFlowId, setSelFlowId] = useState(null);
-  const [saving, setSaving] = useState(false);
+  const [selected, setSelected] = useState(null); // { kind: "el" | "flow", id }; null = the background
   const [liveOpen, setLiveOpen] = useState(false);
   const [showFlows, setShowFlows] = useState(false);
 
   useEffect(() => {
-    api.get(`/scenes/${id}`).then(({ data }) => setScene(data)).catch(() => { toast.error("Scene not found"); nav("/scenes"); });
+    api.get(`/scenes/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Scene not found"); nav("/scenes"); });
     api.get("/sources").then(({ data }) => setSources(data)).catch(() => {});
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const ws = scene?.workspace_id;
   useEffect(() => {
-    if (!scene?.workspace_id) return;
-    api.get(`/flows?workspace_id=${scene.workspace_id}`).then(({ data }) => setFlows(data)).catch(() => {});
-    api.get(`/pancartes?workspace_id=${scene.workspace_id}`).then(({ data }) => setPancartes(data)).catch(() => {});
-    api.get(`/overlays?workspace_id=${scene.workspace_id}`).then(({ data }) => setOverlays(data)).catch(() => {});
-    api.get(`/fonts?workspace_id=${scene.workspace_id}`).then(({ data }) => { setCustomFonts(data); injectFontFaces(data); }).catch(() => {});
-    api.get(`/forms?workspace_id=${scene.workspace_id}`).then(({ data }) => setFormsList(data)).catch(() => {});
-    const fetchVals = () => api.get(`/sources/values?workspace_id=${scene.workspace_id}`).then(({ data }) => setSourceValues(data)).catch(() => {});
-    fetchVals();
-    const t = setInterval(fetchVals, 15000);
+    if (!ws) return undefined;
+    const load = (path, put) => api.get(`/${path}?workspace_id=${ws}`).then(({ data }) => put(data)).catch(() => {});
+    load("flows", setFlows);
+    load("pancartes", setPancartes);
+    load("overlays", setOverlays);
+    load("fonts", (data) => { setCustomFonts(data); injectFontFaces(data); });
+    load("forms", setFormsList);
+    const values = () => load("sources/values", setSourceValues);
+    values();
+    const t = setInterval(values, 15000);
     return () => clearInterval(t);
-  }, [scene?.workspace_id]);
+  }, [ws]);
 
   const pancartesById = useMemo(() => Object.fromEntries(pancartes.map((p) => [p.id, p])), [pancartes]);
-  const flowsData = useMemo(() => {
-    const map = {};
-    flows.forEach((f) => { map[f.id] = { flow: f, pancartes: flowOverlayIds(f).map((pid) => pancartesById[pid]).filter(Boolean) }; });
-    return map;
-  }, [flows, pancartesById]);
-
-  const sel = scene?.elements.find((e) => e.id === selId) || null;
-  const selFlow = scene?.flows?.find((f) => f.id === selFlowId) || null;
-
-  const addFlow = () => {
-    const f = { id: uid(), flow_id: "", x: 480, y: 720, w: 960, h: 540, enabled: true, disabledPancartes: [], schedule: { mode: "always", everyMinutes: 5, showSeconds: 20 } };
-    setScene((s) => ({ ...s, flows: [...(s.flows || []), f] }));
-    setSelId(null); setSelFlowId(f.id);
-  };
-  const updateFlow = (fid, patch) => setScene((s) => ({ ...s, flows: s.flows.map((f) => f.id === fid ? { ...f, ...patch } : f) }));
-  const updateSchedule = (patch) => setScene((s) => ({ ...s, flows: s.flows.map((f) => f.id === selFlowId ? { ...f, schedule: { ...f.schedule, ...patch } } : f) }));
-  const delFlow = () => { setScene((s) => ({ ...s, flows: s.flows.filter((f) => f.id !== selFlowId) })); setSelFlowId(null); };
-
-  const updateEl = useCallback((elId, patch) => {
-    setScene((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, ...patch } : e) }));
-  }, []);
-  const updateProps = (patch) => setScene((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, props: { ...e.props, ...patch } } : e) }));
-  const updateStyle = (patch) => setScene((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, style: { ...e.style, ...patch } } : e) }));
-
-  const addEl = (type) => {
-    const el = templates[type]();
-    setScene((s) => ({ ...s, elements: [...s.elements, el] }));
-    setSelId(el.id); setSelFlowId(null);
-  };
-  const delEl = () => { setScene((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== selId) })); setSelId(null); };
-  const reorderEls = (arr) => setScene((s) => ({ ...s, elements: arr }));
-  const toggleVisible = (elId) => setScene((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, hidden: !e.hidden } : e) }));
-  const deleteEl = (elId) => { setScene((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== elId) })); setSelId((cur) => cur === elId ? null : cur); };
-
-  const save = async (silent) => {
-    setSaving(true);
-    try {
-      await api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] });
-      if (!silent) toast.success("Scene saved");
-    } catch (e) { toast.error("Save failed"); }
-    setSaving(false);
-  };
-  const goExport = async () => { await save(true); nav(`/scenes/${id}/export`); };
-
-  const autoStatus = useAutoSave(scene, () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] }), 1000);
-
+  const flowsData = useMemo(() => Object.fromEntries(flows.map((f) => [f.id, { flow: f, pancartes: flowOverlayIds(f).map((pid) => pancartesById[pid]).filter(Boolean) }])), [flows, pancartesById]);
   const flowCtx = { flows: Object.fromEntries(flows.map((f) => [f.id, f])), sources: Object.fromEntries(sources.map((s) => [s.id, s])) };
+
+  const placements = scene?.flows || [];
+  const sel = selected?.kind === "el" ? scene?.elements.find((e) => e.id === selected.id) : null;
+  const selFlow = selected?.kind === "flow" ? placements.find((f) => f.id === selected.id) : null;
+  const selectEl = useCallback((elId) => setSelected(elId ? { kind: "el", id: elId } : null), []);
+  const selectFlow = useCallback((fid) => setSelected(fid ? { kind: "flow", id: fid } : null), []);
+
+  const updateEl = useCallback((elId, patch) => setScene((s) => patchIn(s, "elements", elId, patch)), [setScene]);
+  const updateFlow = useCallback((fid, patch) => setScene((s) => patchIn(s, "flows", fid, patch)), [setScene]);
+  const updatePart = (part) => (patch) => setScene((s) => ({ ...s, elements: s.elements.map((e) => (e.id === sel.id ? { ...e, [part]: { ...e[part], ...patch } } : e)) }));
+
+  const addEl = (el) => { setScene((s) => ({ ...s, elements: [...s.elements, el] })); selectEl(el.id); };
+  const addFlow = () => {
+    const f = { id: uid(), flow_id: "", x: 480, y: 270, w: 960, h: 540, enabled: true, disabledPancartes: [], schedule: { mode: "always", everyMinutes: 5, showSeconds: 20 } };
+    setScene((s) => ({ ...s, flows: [...(s.flows || []), f] }));
+    selectFlow(f.id);
+  };
+  const duplicate = () => addEl({ ...structuredClone(sel), id: uid(), x: sel.x + 40, y: sel.y + 40 });
+  const removeSelected = () => {
+    if (sel) setScene((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== sel.id) }));
+    if (selFlow) setScene((s) => ({ ...s, flows: s.flows.filter((f) => f.id !== selFlow.id) }));
+    setSelected(null);
+  };
+
+  const save = () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] });
+  const saveStatus = useAutoSave(scene, save, 1000);
+  const preview = async () => {
+    if (saveStatus !== "saved") { try { await save(); } catch (e) { toast.error("Save failed"); return; } }
+    setLiveOpen(true);
+  };
+
+  const onKey = useRef(null);
+  onKey.current = (e) => {
+    // Typing, menus and dialogs keep their own keys.
+    if (!scene || liveOpen || e.defaultPrevented || e.target.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=listbox], [role=combobox], [role=menu]")) return;
+    const key = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && (key === "z" || key === "y")) {
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) redo(); else undo();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const item = sel || selFlow;
+    if (!item) return;
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); }
+    if (e.key === "Escape") setSelected(null);
+    if (ARROWS[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = ARROWS[e.key].map((n) => n * (e.shiftKey ? 10 : 1));
+      (sel ? updateEl : updateFlow)(item.id, { x: item.x + dx, y: item.y + dy });
+    }
+  };
+  useEffect(() => {
+    const listen = (e) => onKey.current(e);
+    window.addEventListener("keydown", listen);
+    return () => window.removeEventListener("keydown", listen);
+  }, []);
 
   if (!scene) return <AppLayout loading />;
 
-  const selFlowDef = selFlow ? flowsData[selFlow.flow_id]?.flow : null;
+  const elementUrl = sel && `${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`;
+  const listRow = (active) => `w-full flex items-center gap-2 px-3 h-11 rounded-xl border text-left text-sm transition-colors ${active ? "border-brand-300 bg-brand-50/70 ring-1 ring-brand-100" : "border-zinc-100 hover:bg-zinc-50"}`;
 
   return (
-    <AppLayout title={scene.name} subtitle="Drag elements on the 16:9 canvas, then export to vMix."
+    <AppLayout title={scene.name}
       actions={<>
-        <AutoSaveBadge status={autoStatus} />
-        <SecondaryButton icon={ArrowLeft} onClick={() => nav("/scenes")}>Back</SecondaryButton>
-        <SecondaryButton icon={Layers} data-testid="scene-overview-btn" onClick={async () => { await save(true); nav(`/scenes/${id}/overview`); }}>Overview</SecondaryButton>
-        <SecondaryButton icon={Save} data-testid="save-scene-btn" onClick={() => save(false)}>{saving ? "Saving…" : "Save"}</SecondaryButton>
-        <SecondaryButton icon={Radio} data-testid="live-view-btn" onClick={async () => { await save(true); setLiveOpen(true); }}>Live view</SecondaryButton>
-        <PrimaryButton icon={Upload} data-testid="export-scene-btn" onClick={goExport}>Export to vMix</PrimaryButton>
+        <AutoSaveBadge status={saveStatus} />
+        {saveStatus === "error" && <SecondaryButton data-testid="retry-save-btn" onClick={() => setScene((s) => ({ ...s }))}>Try again</SecondaryButton>}
+        <SecondaryButton data-testid="live-view-btn" onClick={preview}>Preview</SecondaryButton>
+        <VmixButton scene={scene} />
       </>}>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[220px_1fr_300px] gap-4">
-        {/* toolbar */}
-        <div className="clara-card p-4 h-fit">
-          <div className="text-[12px] font-medium text-zinc-500 mb-2">Add element</div>
-          <div className="space-y-1.5">
-            {TOOLS.map((t) => (
-              <button key={t.type} data-testid={`add-${t.type}`} onClick={() => addEl(t.type)}
-                className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-zinc-100 transition-colors">
-                <t.icon className="h-4 w-4 text-brand-600" />{t.label}
+      <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_290px] gap-4 items-start">
+        <div className="clara-card p-4 space-y-3 order-2 lg:order-none" data-testid="scene-contents">
+          <AddMenu onAdd={(type) => addEl(templates[type]())} onAddFlow={addFlow} />
+          <div className="space-y-1">
+            {/* Flows always lie on top of the elements, so they come first. */}
+            {placements.map((pl) => (
+              <button key={pl.id} type="button" data-testid={`scene-seq-${pl.id}`} onClick={() => selectFlow(pl.id)} className={listRow(pl.id === selFlow?.id)}>
+                <Film className="h-4 w-4 text-brand-600 shrink-0" />
+                <span className={`truncate flex-1 ${pl.enabled === false ? "text-zinc-400" : "text-zinc-700"}`}>{flowCtx.flows[pl.flow_id]?.name || "Choose a flow"}</span>
+                {pl.enabled === false && <span className="text-xs text-zinc-400 shrink-0">Off</span>}
               </button>
             ))}
-            <button data-testid="add-flow" onClick={addFlow}
-              className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-brand-200 bg-brand-50/40 transition-colors">
-              <Film className="h-4 w-4 text-brand-600" />Flow
+            <LayersPanel elements={scene.elements} selectedId={sel?.id} onSelect={selectEl}
+              onReorder={(elements) => setScene((s) => ({ ...s, elements }))}
+              onToggleVisible={(elId) => updateEl(elId, { hidden: !scene.elements.find((e) => e.id === elId)?.hidden })} />
+            <button type="button" data-testid="select-background" onClick={() => setSelected(null)} className={listRow(!sel && !selFlow)}>
+              <PaintBucket className="h-4 w-4 text-zinc-400 shrink-0" />
+              <span className="flex-1 text-zinc-700">Background</span>
             </button>
-          </div>
-          <div className="mt-5">
-            <div className="text-[12px] font-medium text-zinc-500 mb-2">Layers <span className="text-zinc-300 normal-case tracking-normal">· top = front</span></div>
-            <LayersPanel elements={scene.elements} selectedId={selId}
-              onSelect={(sid) => { setSelId(sid); setSelFlowId(null); }}
-              onReorder={reorderEls} onToggleVisible={toggleVisible} onDelete={deleteEl} />
-          </div>
-          {(scene.flows || []).length > 0 && (
-            <div className="mt-5" data-testid="scene-sequences-list">
-              <div className="text-[12px] font-medium text-zinc-500 mb-2">Flows in scene</div>
-              <div className="space-y-1">
-                {(scene.flows || []).map((pl) => {
-                  const def = flows.find((f) => f.id === pl.flow_id);
-                  const active = pl.id === selFlowId;
-                  return (
-                    <button key={pl.id} data-testid={`scene-seq-${pl.id}`}
-                      onClick={() => { setSelFlowId(pl.id); setSelId(null); }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-colors ${active ? "bg-brand-50 border-brand-300 text-brand-700" : "text-zinc-700 border-zinc-100 hover:bg-zinc-50"}`}>
-                      <Film className="h-3.5 w-3.5 text-brand-600 shrink-0" />
-                      <span className="truncate flex-1 text-left">{def?.name || "Pick a flow…"}</span>
-                      {pl.enabled === false && <span className="text-[10px] text-zinc-400 shrink-0">off</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-zinc-400 mt-1.5">Click to select &amp; position a flow — it stays hidden on the canvas while editing.</p>
-            </div>
-          )}
-          <div className="mt-5 space-y-2">
-            <Label className="text-[12px] font-medium text-zinc-500">Background</Label>
-            {(() => {
-              const bg = scene.background || {};
-              const bgMode = bg.mode || (bg.type === "stream" ? "stream" : (bg.src && bg.type !== "color" ? "media" : (bg.type === "color" ? "color" : "transparent")));
-              const setBgMode = (mode) => {
-                if (mode === "transparent") setScene({ ...scene, background: { mode: "transparent" } });
-                else if (mode === "color") setScene({ ...scene, background: { mode: "color", color: bg.color || "#0b1020" } });
-                else if (mode === "media") setScene({ ...scene, background: { mode: "media", type: bg.type === "video" ? "video" : "image", src: bg.type && bg.type !== "stream" && bg.type !== "color" ? (bg.src || "") : "", fit: bg.fit || "cover", overlayColor: bg.overlayColor, overlayOpacity: bg.overlayOpacity } });
-                else if (mode === "stream") setScene({ ...scene, background: { mode: "stream", type: "stream", stream: bg.stream || "vimeo", src: bg.type === "stream" ? (bg.src || "") : "", fit: bg.fit || "cover" } });
-              };
-              return (
-                <>
-                  <Select value={bgMode} onValueChange={setBgMode}>
-                    <SelectTrigger data-testid="bg-mode"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="transparent">Transparent (vMix overlay)</SelectItem>
-                      <SelectItem value="color">Solid color</SelectItem>
-                      <SelectItem value="media">Image / video</SelectItem>
-                      <SelectItem value="stream">Stream (Vimeo / HLS)</SelectItem>
-                    </SelectContent>
-                  </Select>
-
-                  {bgMode === "transparent" && (
-                    <p className="text-[11px] text-zinc-400">Transparant — vMix ziet enkel je elementen bovenop je andere inputs. Aanrader voor overlays.</p>
-                  )}
-
-                  {bgMode === "color" && (
-                    <input type="color" data-testid="bg-color" value={bg.color || "#0b1020"}
-                      onChange={(e) => setScene({ ...scene, background: { mode: "color", color: e.target.value } })}
-                      className="w-full h-9 rounded-lg cursor-pointer border border-zinc-200" />
-                  )}
-
-                  {bgMode === "media" && (
-                    <>
-                      <ImageUpload accept="image/*,video/*" maxMB={50} previewClass="h-20"
-                        value={bg.src || ""}
-                        onChange={(url) => setScene({ ...scene, background: { ...bg, mode: "media", type: /\.(mp4|webm|mov|ogg)$/i.test(url || "") ? "video" : "image", src: url || "", fit: bg.fit || "cover" } })}
-                        testid="bg-media" />
-                      {bg.src && (
-                        <div className="space-y-2 pt-1">
-                          <div className="space-y-1">
-                            <Label className="text-[12px] font-medium text-zinc-500">Fit</Label>
-                            <Select value={bg.fit || "cover"} onValueChange={(v) => setScene({ ...scene, background: { ...bg, fit: v } })}>
-                              <SelectTrigger data-testid="bg-fit"><SelectValue /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="cover">Fill (cover)</SelectItem>
-                                <SelectItem value="contain">Fit (contain)</SelectItem>
-                                <SelectItem value="repeat">Repeat (tile)</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[12px] font-medium text-zinc-500">Dim overlay</Label>
-                            <div className="flex items-center gap-2">
-                              <input type="color" data-testid="bg-overlay-color" value={bg.overlayColor || "#000000"} onChange={(e) => setScene({ ...scene, background: { ...bg, overlayColor: e.target.value } })} className="h-9 w-14 rounded-lg border border-zinc-200 cursor-pointer" />
-                              <input type="range" min="0" max="1" step="0.05" value={bg.overlayOpacity ?? 0} onChange={(e) => setScene({ ...scene, background: { ...bg, overlayOpacity: parseFloat(e.target.value) } })} className="flex-1 accent-brand-600" data-testid="bg-overlay-opacity" />
-                              <span className="text-xs text-zinc-500 w-9 text-right">{Math.round((bg.overlayOpacity ?? 0) * 100)}%</span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {bgMode === "stream" && (
-                    <>
-                      <Input data-testid="bg-stream" placeholder="https://vimeo.com/123… of https://…/stream.m3u8"
-                        value={bg.src || ""}
-                        onChange={(e) => {
-                          const url = e.target.value.trim();
-                          const stream = /vimeo\.com/i.test(url) ? "vimeo" : "hls";
-                          setScene({ ...scene, background: { mode: "stream", type: "stream", stream, src: url, fit: bg.fit || "cover" } });
-                        }}
-                        className="text-sm" />
-                      <p className="text-[11px] text-zinc-400">{/vimeo/i.test(bg.src || "") ? "Vimeo" : "HLS"}-stream op de volledige achtergrond. Speelt automatisch, gedempt en in loop.</p>
-                    </>
-                  )}
-                </>
-              );
-            })()}
           </div>
         </div>
 
-        {/* canvas */}
-        <div className="bg-zinc-100 rounded-3xl clara-soft p-4">
-          <div className="flex items-center justify-between mb-3 gap-2">
-            <span className="text-xs text-zinc-500">Click an element to edit · drag the corner to resize</span>
-            <button data-testid="toggle-flow-preview"
-              onClick={() => setShowFlows((v) => !v)}
-              className={`inline-flex items-center gap-1.5 text-xs font-semibold rounded-full px-3 py-1.5 border transition-colors ${showFlows ? "bg-brand-500 text-white border-brand-600" : "bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50"}`}>
-              {showFlows ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-              {showFlows ? "Overlay preview: on" : "Overlay preview: off"}
-            </button>
+        <div className="bg-zinc-100 rounded-3xl clara-soft p-3 order-1 lg:order-none">
+          <div className="flex items-center gap-1 mb-2">
+            <button type="button" className={iconButton} data-testid="undo-btn" title="Undo" aria-label="Undo" onClick={undo} disabled={!canUndo}><Undo2 className="h-4 w-4" /></button>
+            <button type="button" className={iconButton} data-testid="redo-btn" title="Redo" aria-label="Redo" onClick={redo} disabled={!canRedo}><Redo2 className="h-4 w-4" /></button>
+            {placements.length > 0 && (
+              <button type="button" data-testid="toggle-flow-preview" aria-pressed={showFlows} onClick={() => setShowFlows((v) => !v)}
+                className="ml-auto h-9 px-3 inline-flex items-center gap-1.5 rounded-full text-xs font-medium text-zinc-600 hover:bg-white transition-colors">
+                {showFlows ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}{showFlows ? "Flows shown" : "Flows hidden"}
+              </button>
+            )}
           </div>
           <div className="rounded-2xl overflow-hidden ring-1 ring-zinc-300 shadow-inner">
-            <SceneCanvas scene={scene} editable selectedId={selId} onSelect={(sid) => { setSelId(sid); if (sid) setSelFlowId(null); }} onUpdate={updateEl}
-              selectedFlowId={selFlowId} onSelectFlow={(fid) => { setSelFlowId(fid); if (fid) setSelId(null); }} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />
+            <SceneCanvas scene={scene} editable selectedId={sel?.id} onSelect={selectEl} onUpdate={updateEl}
+              selectedFlowId={selFlow?.id} onSelectFlow={selectFlow} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />
           </div>
-          <p className="text-xs text-zinc-400 mt-2 text-center">
-            {showFlows ? "Realistic preview — flows render live but never block editing underneath." : "Flows are hidden so you can edit freely. Select one under \u201CFlows in scene\u201D to position it, or toggle preview to see the realistic image."}
-          </p>
         </div>
 
-        {/* properties */}
-        <div className="clara-card p-4 h-fit">
-          {selFlow ? (
-            <div className="space-y-3" data-testid="flow-panel">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-zinc-500">Flow</span>
-                <button data-testid="delete-flow-btn" onClick={delFlow} className="text-zinc-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
-              </div>
-              <div className="space-y-1.5"><Label>Which flow</Label>
-                <Select value={selFlow.flow_id || ""} onValueChange={(v) => updateFlow(selFlow.id, { flow_id: v })}>
-                  <SelectTrigger data-testid="flow-select"><SelectValue placeholder="Choose a flow" /></SelectTrigger>
-                  <SelectContent>{flows.map((f) => <SelectItem key={f.id} value={f.id}>{f.name} ({(f.pancarte_ids || []).length})</SelectItem>)}</SelectContent>
-                </Select>
-                <button onClick={() => nav("/flows")} className="text-xs text-brand-600 font-medium inline-flex items-center gap-1 mt-1"><Layers className="h-3 w-3" />Create / edit flows</button>
-              </div>
-              {selFlowDef && (
-                <div className="rounded-xl bg-zinc-50 border border-zinc-100 p-2.5 text-xs text-zinc-500">
-                  <TriggerChips flow={selFlowDef} ctx={flowCtx} />
-                  <span className="block mt-1.5">{(selFlowDef.pancarte_ids || []).length} overlay(s) · then: {describeAfter(selFlowDef).title.toLowerCase()}</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between rounded-xl border border-zinc-200 px-3 py-2">
-                <span className="text-sm font-medium text-zinc-700 inline-flex items-center gap-2"><Power className="h-4 w-4 text-brand-600" />Flow enabled in this scene</span>
-                <Switch data-testid="flow-enabled-toggle" checked={selFlow.enabled !== false} onCheckedChange={(v) => updateFlow(selFlow.id, { enabled: v })} />
-              </div>
-
-              {selFlowDef && (selFlowDef.pancarte_ids || []).length > 0 && (
-                <div className="space-y-1.5">
-                  <Label className="text-[12px] font-medium text-zinc-500">Overlays in this scene</Label>
-                  <div className="space-y-1" data-testid="flow-pancarte-toggles">
-                    {flowOverlayIds(selFlowDef).map((pid) => {
-                      const p = pancartesById[pid];
-                      if (!p) return null;
-                      const off = (selFlow.disabledPancartes || []).includes(pid);
-                      return (
-                        <label key={pid} data-testid={`flow-pancarte-toggle-${pid}`}
-                          className="flex items-center gap-2 rounded-lg border border-zinc-100 px-2.5 py-1.5 cursor-pointer hover:bg-zinc-50">
-                          <input type="checkbox" checked={!off} onChange={(e) => {
-                            const cur = new Set(selFlow.disabledPancartes || []);
-                            if (e.target.checked) cur.delete(pid); else cur.add(pid);
-                            updateFlow(selFlow.id, { disabledPancartes: [...cur] });
-                          }} className="h-4 w-4 rounded accent-brand-600" />
-                          <span className={`text-sm truncate ${off ? "text-zinc-400 line-through" : "text-zinc-700"}`}>{p.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[11px] text-zinc-400">Disabled overlays are skipped — only in this scene.</p>
-                </div>
-              )}
-
-              <div className="rounded-xl bg-brand-50/60 border border-brand-100 p-2.5 text-xs text-zinc-600" data-testid="flow-timing-hint">
-                Timing, repeat and intro/transition/outro overlays are set in the flow itself.
-                <button onClick={() => selFlow.flow_id && nav(`/flows/${selFlow.flow_id}`)} disabled={!selFlow.flow_id}
-                  className="ml-1 text-brand-600 font-medium disabled:opacity-40" data-testid="flow-edit-timing">Edit flow →</button>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-zinc-100">
-                {["x", "y", "w", "h"].map((k) => (
-                  <div key={k} className="space-y-1"><Label className="text-[10px] uppercase text-zinc-400">{k}</Label>
-                    <Input type="number" value={selFlow[k]} onChange={(e) => updateFlow(selFlow.id, { [k]: parseInt(e.target.value) || 0 })} className="rounded-lg text-xs px-2" /></div>
-                ))}
-              </div>
-            </div>
-          ) : !sel ? (
-            <p className="text-sm text-zinc-400 text-center py-8">Select an element or flow to edit its properties.</p>
-          ) : (
-            <ElementInspector sel={sel} sources={sources} overlays={overlays} forms={formsList} customFonts={customFonts} updateProps={updateProps} updateStyle={updateStyle} updateEl={updateEl} delEl={delEl} allowTiming
-              footer={
-                <div className="pt-3 border-t border-zinc-100">
-                  <Label className="text-[12px] font-medium text-zinc-500">vMix output URL</Label>
-                  <div className="flex items-center gap-1.5 mt-1.5">
-                    <code data-testid="el-output-url" className="flex-1 min-w-0 truncate text-[10px] font-mono bg-zinc-900 text-zinc-100 rounded-lg px-2 py-1.5">{`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`}</code>
-                    <button data-testid="copy-el-output" onClick={() => { navigator.clipboard.writeText(`${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`); toast.success("vMix output URL copied"); }} className="h-7 w-7 shrink-0 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"><Copy className="h-3.5 w-3.5" /></button>
-                  </div>
-                  <p className="text-[10px] text-zinc-400 mt-1">Live text output for this element — add it in vMix as a Data Source. Save the scene first.</p>
-                </div>
-              } />
+        <div className="clara-card p-4 order-3 lg:order-none lg:col-span-2 xl:col-span-1">
+          {selFlow && <FlowPanel placement={selFlow} flows={flows} overlaysById={pancartesById} ctx={flowCtx} onChange={(patch) => updateFlow(selFlow.id, patch)} onDelete={removeSelected} />}
+          {sel && (
+            <ElementInspector sel={sel} sources={sources} overlays={overlays} forms={formsList} customFonts={customFonts} allowTiming
+              updateProps={updatePart("props")} updateStyle={updatePart("style")} updateEl={updateEl} delEl={removeSelected} onDuplicate={duplicate}
+              footer={<SecondaryButton data-testid="copy-el-output" className="w-full justify-center" onClick={() => copyText(elementUrl, "Link copied")}>Copy text link for vMix</SecondaryButton>} />
           )}
+          {!sel && !selFlow && <BackgroundPanel background={scene.background} onChange={(background) => setScene((s) => ({ ...s, background }))} />}
         </div>
       </div>
 

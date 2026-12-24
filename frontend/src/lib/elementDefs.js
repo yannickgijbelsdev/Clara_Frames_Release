@@ -30,11 +30,37 @@ export const templates = {
 export const TOOLS = [
   { type: "text", label: "Text", icon: Type },
   { type: "clock", label: "Clock", icon: Clock },
-  { type: "image", label: "Image / Logo", icon: ImageIcon },
-  { type: "timed_text", label: "Timed text + photo", icon: CalendarClock },
-  { type: "api_field", label: "API field", icon: Radio },
-  { type: "overlay", label: "Overlay (HTML/video)", icon: MonitorPlay },
+  { type: "image", label: "Picture", icon: ImageIcon },
+  { type: "timed_text", label: "Text with photo", icon: CalendarClock },
+  { type: "api_field", label: "Live data", icon: Radio },
+  { type: "overlay", label: "Video or HTML file", icon: MonitorPlay },
   { type: "now_playing", label: "Now playing", icon: Disc3 },
   { type: "messages", label: "Message bubbles", icon: MessageCircle },
-  { type: "ticker", label: "Ticker bar", icon: ScrollText },
+  { type: "ticker", label: "Ticker", icon: ScrollText },
 ];
+
+// How the add menu of the scene editor is ordered. A type that is not named
+// here still shows up, under "More".
+const GROUPS = [
+  ["Basics", ["text", "image", "clock"]],
+  ["Live", ["now_playing", "ticker", "messages", "api_field"]],
+];
+export function toolGroups(tools = TOOLS) {
+  const named = GROUPS.flatMap(([, types]) => types);
+  return [
+    ...GROUPS.map(([title, types]) => ({ title, tools: types.map((t) => tools.find((x) => x.type === t)).filter(Boolean) })),
+    { title: "More", tools: tools.filter((t) => !named.includes(t.type)) },
+  ];
+}
+
+export const typeLabel = (type) => TOOLS.find((t) => t.type === type)?.label || type.replace(/_/g, " ");
+
+// What a layer is called on screen. `props.name` is the column name in vMix, so
+// it is only shown when somebody chose it, and never changed from here.
+export function elementLabel(el) {
+  const name = (el.props?.name || "").trim();
+  const standard = templates[el.type]?.().props.name;
+  if (name && name !== standard) return name;
+  const text = ["text", "timed_text"].includes(el.type) ? (el.props?.text || "").trim() : "";
+  return text || typeLabel(el.type);
+}

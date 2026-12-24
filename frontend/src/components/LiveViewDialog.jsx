@@ -13,8 +13,8 @@ export default function LiveViewDialog({ open, onOpenChange, token, name, kind =
       <DialogContent className="max-w-5xl">
         <DialogHeader>
           <DialogTitle className="font-display flex items-center gap-2">
-            <Monitor className="h-5 w-5 text-brand-600" /> Live view — {name || "scene"}
-            <span className="ml-2 text-xs font-normal text-zinc-400">exact zoals vMix de overlay binnenkrijgt</span>
+            <Monitor className="h-5 w-5 text-brand-600" /> Preview: {name || "scene"}
+            <span className="ml-2 text-xs font-normal text-zinc-400">exactly what vMix receives</span>
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
@@ -35,11 +35,11 @@ export default function LiveViewDialog({ open, onOpenChange, token, name, kind =
             )}
           </div>
           <div className="flex items-center justify-between">
-            <p className="text-xs text-zinc-400">De achtergrond-ruit toont transparantie. In vMix zet je deze als Web Browser-input op 1920×1080.</p>
+            <p className="text-xs text-zinc-400">The checked background is transparent in vMix.</p>
             <div className="flex items-center gap-2">
               <button data-testid="live-view-refresh" onClick={() => setNonce((n) => n + 1)}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-zinc-100 text-zinc-700 hover:bg-zinc-200 transition-colors">
-                <RefreshCw className="h-3.5 w-3.5" /> Herlaad
+                <RefreshCw className="h-3.5 w-3.5" /> Reload
               </button>
               <a data-testid="live-view-open" href={src} target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-brand-500 text-white hover:bg-brand-600 transition-colors">

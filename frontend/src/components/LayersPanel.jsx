@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Eye, EyeOff, Trash2, GripVertical, Type } from "lucide-react";
-import { TOOLS } from "@/lib/elementDefs";
+import { Eye, EyeOff, GripVertical, Type } from "lucide-react";
+import { TOOLS, elementLabel } from "@/lib/elementDefs";
 
 const ICON = Object.fromEntries(TOOLS.map((t) => [t.type, t.icon]));
 
 // Reference 2 (layer tree) style, kept in the Clara Frames light theme.
 // Displays front-most layers on top (array end = front). Drag to reorder (z-index).
-export default function LayersPanel({ elements = [], selectedId, onSelect, onReorder, onToggleVisible, onDelete }) {
+export default function LayersPanel({ elements = [], selectedId, onSelect, onReorder, onToggleVisible }) {
   const [dragPos, setDragPos] = useState(null);
   const [overPos, setOverPos] = useState(null);
 
@@ -25,7 +25,7 @@ export default function LayersPanel({ elements = [], selectedId, onSelect, onReo
   };
 
   if (!elements.length) {
-    return <p className="text-xs text-zinc-400 px-1 py-2" data-testid="layers-empty">No layers yet — add an element above.</p>;
+    return <p className="text-xs text-zinc-400 px-1 py-2" data-testid="layers-empty">Nothing here yet.</p>;
   }
 
   return (
@@ -50,17 +50,12 @@ export default function LayersPanel({ elements = [], selectedId, onSelect, onReo
             <GripVertical className="h-3.5 w-3.5 text-zinc-300 shrink-0 cursor-grab active:cursor-grabbing" />
             <Icon className={`h-4 w-4 shrink-0 ${selected ? "text-brand-600" : "text-zinc-400"}`} />
             <span className={`text-sm truncate flex-1 ${hidden ? "text-zinc-300 line-through" : "text-zinc-700"}`}>
-              {el.props?.name?.trim() || el.type.replace("_", " ")}
+              {elementLabel(el)}
             </span>
             <button type="button" data-testid={`layer-visible-${el.id}`} title={hidden ? "Show" : "Hide"}
               onClick={(e) => { e.stopPropagation(); onToggleVisible(el.id); }}
               className="h-7 w-7 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 shrink-0">
               {hidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </button>
-            <button type="button" data-testid={`layer-delete-${el.id}`} title="Delete layer"
-              onClick={(e) => { e.stopPropagation(); onDelete(el.id); }}
-              className="h-7 w-7 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600 shrink-0 opacity-0 group-hover:opacity-100 clara-trans">
-              <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
         );

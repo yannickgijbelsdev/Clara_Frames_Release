@@ -13,9 +13,12 @@ export function OverlaySurface({ ov }) {
   return <img src={ov.url} alt="" style={{ ...common, objectFit: fit }} />;
 }
 
+// The canvas is drawn small, so what you grab is made bigger to stay the same size on screen.
+const cornerStyle = (scale) => ({ position: "absolute", right: 0, bottom: 0, width: 14 / scale, height: 14 / scale, pointerEvents: "auto", background: "#5f6da6", borderRadius: 4 / scale, cursor: "nwse-resize", border: `${2 / scale}px solid #fff` });
+
 const PREVIEW_GAP = 1.5; // compact pause between timed cycles in the editor preview
 
-function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegion, sourceValues, showFlowPreview = true }) {
+function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegion, sourceValues, showFlowPreview = true, scale = 1 }) {
   const flow = flowData?.flow || null;
   const sc = placement.schedule || {};
   const disabled = new Set(placement.disabledPancartes || []);
@@ -65,7 +68,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
     <div data-testid={`canvas-flow-${placement.id}`}
       style={{ position: "absolute", left: placement.x, top: placement.y, width: placement.w, height: placement.h, overflow: "hidden",
         pointerEvents: "none",
-        outline: selected ? "2px dashed #5f6da6" : (showFlowPreview ? "none" : "none"), outlineOffset: 3,
+        outline: selected ? `${2 / scale}px dashed #5f6da6` : "none", outlineOffset: 3,
         opacity: flowOff ? 0.4 : 1,
         background: showFlowPreview ? (showingSomething ? "transparent" : "rgba(148,163,184,.12)") : (selected ? "rgba(95,109,166,.06)" : "transparent") }}>
 
@@ -73,7 +76,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
         !flow ? (
           <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8",
             border: "2px dashed rgba(148,163,184,.5)", borderRadius: 12, fontSize: 14, textAlign: "center", padding: 8 }}>
-            Pick a flow in the panel →
+            Choose a flow in the panel
           </div>
         ) : flowOff ? (
           <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8",
@@ -102,7 +105,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
         <div data-testid={`flow-handle-${placement.id}`}
           onPointerDown={(e) => onPointerDownRegion(e, placement, "move")}
           title="Drag to move flow"
-          style={{ position: "absolute", top: 4, left: 4, pointerEvents: "auto", cursor: "move", maxWidth: "calc(100% - 8px)",
+          style={{ position: "absolute", top: 4, left: 4, pointerEvents: "auto", cursor: "move", maxWidth: `calc(${100 * scale}% - 8px)`, transform: `scale(${1 / scale})`, transformOrigin: "top left",
             display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, letterSpacing: ".02em",
             color: "#fff", background: selected ? "#5f6da6" : "rgba(15,23,42,.75)", padding: "3px 8px 3px 5px", borderRadius: 999 }}>
           <GripVertical size={12} style={{ flexShrink: 0, opacity: .8 }} />
@@ -119,7 +122,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
       )}
       {selected && editable && (
         <div onPointerDown={(e) => onPointerDownRegion(e, placement, "resize")}
-          style={{ position: "absolute", right: -6, bottom: -6, width: 16, height: 16, pointerEvents: "auto", background: "#5f6da6", borderRadius: 4, cursor: "nwse-resize", border: "2px solid #fff" }} />
+          style={cornerStyle(scale)} />
       )}
     </div>
   );
@@ -144,6 +147,15 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
     return () => clearInterval(t);
   }, []);
 
+  // A layer as big as the screen would catch every click; what lies under it goes first.
+  const under = (e, el) => {
+    if (el.x > 0 || el.y > 0 || el.x + el.w < scene.width || el.y + el.h < scene.height) return el;
+    const box = wrapRef.current.getBoundingClientRect();
+    const x = (e.clientX - box.left) / scale, y = (e.clientY - box.top) / scale;
+    return [...scene.elements].reverse().find((o) => !o.hidden && (o.w < scene.width || o.h < scene.height)
+      && x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h) || el;
+  };
+
   const onPointerDown = useCallback((e, item, mode, kind = "el") => {
     if (!editable) return;
     e.stopPropagation();
@@ -167,6 +179,7 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
 
   const onPointerUp = useCallback(() => { drag.current = null; }, []);
 
+  const selectedEl = editable ? (scene.elements || []).find((e) => e.id === selectedId) : null;
   const _bg = scene.background || {};
   const _bgMode = _bg.mode || (_bg.type === "stream" ? "stream" : (_bg.src && _bg.type !== "color" ? "media" : (_bg.type === "color" ? "color" : "transparent")));
   const stageBg = _bgMode === "color" && _bg.color
@@ -196,23 +209,25 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
           return (
             <div key={el.id}
               data-testid={`canvas-el-${el.id}`}
-              onPointerDown={(e) => onPointerDown(e, el, "move")}
+              onPointerDown={(e) => editable && onPointerDown(e, under(e, el), "move")}
               onClick={(e) => e.stopPropagation()}
-              style={{ ...elBoxStyle(el), opacity: el.hidden ? 0.3 : (el.opacity != null ? el.opacity : 1), cursor: editable ? "move" : "default", outline: selected ? "2px solid #5f6da6" : "none", outlineOffset: 2 }}>
+              style={{ ...elBoxStyle(el), opacity: el.hidden ? 0.3 : (el.opacity != null ? el.opacity : 1), cursor: editable ? "move" : "default", pointerEvents: el.hidden && !selected ? "none" : undefined }}>
               <div style={{ width: "100%", height: "100%", display: "flex", justifyContent: "inherit", alignItems: "inherit", ...entranceStyle(el) }}>
                 <div style={{ width: "100%", height: "100%", display: "flex", justifyContent: "inherit", alignItems: "inherit", ...animStyle(el) }}>
                   <ElementContent el={el} sourceValues={sourceValues} />
                 </div>
               </div>
-              {selected && (
-                <div onPointerDown={(e) => onPointerDown(e, el, "resize")}
-                  style={{ position: "absolute", right: -6, bottom: -6, width: 16, height: 16, background: "#5f6da6", borderRadius: 4, cursor: "nwse-resize", border: "2px solid #fff" }} />
-              )}
             </div>
           );
         })}
+        {/* Drawn last, so another layer never covers the corner you want to grab. */}
+        {selectedEl && (
+          <div style={{ position: "absolute", left: selectedEl.x, top: selectedEl.y, width: selectedEl.w, height: selectedEl.h, transform: selectedEl.rotation ? `rotate(${selectedEl.rotation}deg)` : undefined, outline: `${2 / scale}px solid #5f6da6`, pointerEvents: "none" }}>
+            <div data-testid="resize-corner" onPointerDown={(e) => onPointerDown(e, selectedEl, "resize")} onClick={(e) => e.stopPropagation()} style={cornerStyle(scale)} />
+          </div>
+        )}
         {(scene.flows || []).map((pl) => (
-          <FlowRegion key={pl.id} placement={pl} flowData={flowsData[pl.flow_id]} editable={editable}
+          <FlowRegion key={pl.id} scale={scale} placement={pl} flowData={flowsData[pl.flow_id]} editable={editable}
             selected={editable && pl.id === selectedFlowId} sourceValues={sourceValues} showFlowPreview={showFlowPreview}
             onPointerDownRegion={(e, item, mode) => onPointerDown(e, item, mode, "flow")} />
         ))}
