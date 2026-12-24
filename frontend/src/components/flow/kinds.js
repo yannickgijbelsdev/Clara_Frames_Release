@@ -7,7 +7,7 @@ export const KINDS = {
   data: { label: "When data changes", hint: "A new song, or a field with a certain text", icon: Database, tint: "bg-violet-50 text-violet-600", bar: "bg-violet-500" },
   flow: { label: "With another flow", hint: "Right after it ends, or when it starts", icon: Workflow, tint: "bg-amber-50 text-amber-700", bar: "bg-amber-500" },
   always: { label: "Always on", hint: "As soon as the scene opens", icon: InfinityIcon, tint: "bg-emerald-50 text-emerald-600", bar: "bg-emerald-500" },
-  manual: { label: "By hand", hint: "Only when you press Play now", icon: Hand, tint: "bg-zinc-100 text-zinc-600", bar: "bg-zinc-500" },
+  manual: { label: "By hand", hint: "Only when you press Play", icon: Hand, tint: "bg-zinc-100 text-zinc-600", bar: "bg-zinc-500" },
 };
 export const TRIGGER_TYPES = ["every", "times", "data", "flow", "always"];
 

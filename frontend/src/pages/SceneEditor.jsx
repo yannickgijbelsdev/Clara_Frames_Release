@@ -16,7 +16,7 @@ import { Save, Upload, Trash2, ArrowLeft, Copy, Film, Layers, Radio, Power, Eye,
 import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { Switch } from "@/components/ui/switch";
 import { TriggerChips } from "@/components/flow/TriggerChip";
-import { describeAfter } from "@/lib/flow";
+import { flowOverlayIds, describeAfter } from "@/lib/flow";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import { useAutoSave, AutoSaveBadge } from "@/lib/useAutoSave";
 
@@ -58,7 +58,7 @@ export default function SceneEditor() {
   const pancartesById = useMemo(() => Object.fromEntries(pancartes.map((p) => [p.id, p])), [pancartes]);
   const flowsData = useMemo(() => {
     const map = {};
-    flows.forEach((f) => { map[f.id] = { flow: f, pancartes: (f.pancarte_ids || []).map((pid) => pancartesById[pid]).filter(Boolean) }; });
+    flows.forEach((f) => { map[f.id] = { flow: f, pancartes: flowOverlayIds(f).map((pid) => pancartesById[pid]).filter(Boolean) }; });
     return map;
   }, [flows, pancartesById]);
 
@@ -297,7 +297,7 @@ export default function SceneEditor() {
                 <div className="space-y-1.5">
                   <Label className="text-[12px] font-medium text-zinc-500">Overlays in this scene</Label>
                   <div className="space-y-1" data-testid="flow-pancarte-toggles">
-                    {(selFlowDef.pancarte_ids || []).map((pid) => {
+                    {flowOverlayIds(selFlowDef).map((pid) => {
                       const p = pancartesById[pid];
                       if (!p) return null;
                       const off = (selFlow.disabledPancartes || []).includes(pid);

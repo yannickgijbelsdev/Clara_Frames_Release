@@ -16,6 +16,7 @@ import Pancartes from "@/pages/Pancartes";
 import PancarteEditor from "@/pages/PancarteEditor";
 import Flows from "@/pages/Flows";
 import FlowEditor from "@/pages/FlowEditor";
+import FlowLive from "@/pages/FlowLive";
 import Forms from "@/pages/Forms";
 import FormEditor from "@/pages/FormEditor";
 import Messages from "@/pages/Messages";
@@ -72,6 +73,7 @@ function App() {
                 <Route path="/flows" element={<Flows />} />
                 <Route path="/flows/:id" element={<FlowEditor />} />
                 <Route path="/sequences/*" element={<OldSequences />} />
+                <Route path="/flows/:id/live" element={<FlowLive />} />
                 <Route path="/timeline" element={<Timeline />} />
                 <Route path="/studio" element={<Studio />} />
                 <Route path="/forms" element={<Forms />} />

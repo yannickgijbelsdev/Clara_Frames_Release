@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { flowOverlayIds } from "@/lib/flow";
 import { useParams, useNavigate } from "react-router-dom";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
@@ -42,7 +43,7 @@ export default function ExportPage() {
       ]).then(([f, p]) => {
         const panById = Object.fromEntries(p.data.map((x) => [x.id, x]));
         const map = {};
-        f.data.forEach((fl) => { map[fl.id] = { flow: fl, pancartes: (fl.pancarte_ids || []).map((pid) => panById[pid]).filter(Boolean) }; });
+        f.data.forEach((fl) => { map[fl.id] = { flow: fl, pancartes: flowOverlayIds(fl).map((pid) => panById[pid]).filter(Boolean) }; });
         setFlowsData(map);
       }).catch(() => {});
     }

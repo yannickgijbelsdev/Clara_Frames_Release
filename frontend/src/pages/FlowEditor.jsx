@@ -4,15 +4,14 @@ import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
-import PancarteView from "@/components/PancarteView";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import FlowDiagram from "@/components/flow/FlowDiagram";
 import Inspector from "@/components/flow/Inspector";
+import OverlayPicker from "@/components/flow/OverlayPicker";
 import RunTrack, { ClockRuler } from "@/components/flow/RunTrack";
 import StepTimeline from "@/components/flow/StepTimeline";
 import { newTrigger } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
-import { flowAfter, flowSteps, flowTriggers, itemSeconds, nextStartMs, plannedRuns, stepsSeconds, waitsFor } from "@/lib/flow";
+import { flowAfter, flowSeconds, flowSteps, flowTriggers, itemSeconds, nextStartMs, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import { AutoSaveBadge, useAutoSave } from "@/lib/useAutoSave";
 import { useFlowData, useNow } from "@/lib/useFlowData";
@@ -31,7 +30,8 @@ const cleanTrigger = (t) => ({
 const payload = (f) => ({
   name: f.name, interval: f.interval, entrance: f.entrance, entranceDuration: f.entranceDuration,
   triggers: f.triggers.map(cleanTrigger), after: f.after, retrigger: f.retrigger || "ignore", repeatEvery: f.repeatEvery ?? 5,
-  pancarte_ids: f.pancarte_ids, durations: f.durations, playouts: f.playouts,
+  pancarte_ids: f.pancarte_ids, pools: f.pools, durations: f.durations, playouts: f.playouts,
+  shuffle: !!f.shuffle, rounds: f.rounds || 1,
   showCountdown: !!f.showCountdown, countdownLabel: f.countdownLabel || "",
   intro: f.intro || null, transition: f.transition || null, outro: f.outro || null,
   // Kept as they were for flows that were made before triggers existed.
@@ -42,7 +42,7 @@ const prepare = (f) => {
   const ids = f.pancarte_ids || [];
   return {
     ...f, triggers: flowTriggers(f), after: flowAfter(f), pancarte_ids: ids,
-    durations: ids.map((_, i) => itemSeconds(f, i)), playouts: ids.map((_, i) => !!f.playouts?.[i]),
+    pools: ids.map((_, i) => f.pools?.[i] || []), durations: ids.map((_, i) => itemSeconds(f, i)), playouts: ids.map((_, i) => !!f.playouts?.[i]),
   };
 };
 
@@ -56,7 +56,7 @@ function DayStrip({ flow, scenes, flows, ctx, seconds }) {
     const scene = scenes.find((s) => (s.flows || []).some((p) => p.flow_id === flow.id));
     const near = flows.filter((f) => f.id !== flow.id && (!scene || scene.flows.some((p) => p.flow_id === f.id && p.enabled !== false)));
     const all = [flow, ...near];
-    return plannedRuns(all, Object.fromEntries(all.map((f) => [f.id, stepsSeconds(flowSteps(f))])), from, to)[flow.id] || [];
+    return plannedRuns(all, Object.fromEntries(all.map((f) => [f.id, flowSeconds(f)])), from, to)[flow.id] || [];
   }, [flow, flows, scenes, from, to]);
   const next = nextStartMs(flow, now);
   const waits = waitsFor(flow, ctx);
@@ -86,7 +86,7 @@ function Editor({ id }) {
   const [flow, setFlow] = useState(null);
   const [assets, setAssets] = useState([]);
   const [selection, setSelection] = useState(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(null); // null, "item", or the place that gets another random overlay
   const panel = useRef(null);
   const data = useFlowData(flow?.workspace_id);
   const { pancartes, panById, sources, scenes, sourceValues } = data;
@@ -94,7 +94,7 @@ function Editor({ id }) {
   useEffect(() => {
     api.get(`/flows/${id}`).then(({ data: d }) => setFlow(prepare(d))).catch(() => { toast.error("Flow not found"); nav("/flows"); });
   }, [id, nav]);
-  useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []).filter((o) => o.kind === "html"))).catch(() => {}); }, []);
+  useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []))).catch(() => {}); }, []);
 
   const set = (patch) => setFlow((f) => ({ ...f, ...patch }));
   const saved = useMemo(() => (flow ? JSON.stringify(payload(flow)) : null), [flow]);
@@ -108,11 +108,11 @@ function Editor({ id }) {
 
   if (!flow) return <AppLayout loading />;
 
-  const list = flow.pancarte_ids.map((pid, i) => ({ id: pid, dur: flow.durations[i], play: flow.playouts[i] }));
-  const commit = (next) => set({ pancarte_ids: next.map((x) => x.id), durations: next.map((x) => x.dur), playouts: next.map((x) => x.play) });
+  const list = flow.pancarte_ids.map((pid, i) => ({ id: pid, pool: flow.pools[i], dur: flow.durations[i], play: flow.playouts[i] }));
+  const commit = (next) => set({ pancarte_ids: next.map((x) => x.id), pools: next.map((x) => x.pool), durations: next.map((x) => x.dur), playouts: next.map((x) => x.play) });
   const items = {
     list,
-    add: (pid) => { commit([...list, { id: pid, dur: flow.interval || 5, play: false }]); setSelection({ type: "item", key: list.length }); },
+    add: ([pid, ...pool]) => { commit([...list, { id: pid, pool, dur: flow.interval || 5, play: false }]); setSelection({ type: "item", key: list.length }); },
     update: (i, patch) => commit(list.map((x, k) => (k === i ? { ...x, ...patch } : x))),
     remove: (i) => { commit(list.filter((_, k) => k !== i)); setSelection(null); },
     duplicate: (i) => { commit([...list.slice(0, i + 1), { ...list[i] }, ...list.slice(i + 1)]); setSelection({ type: "item", key: i + 1 }); },
@@ -136,45 +136,34 @@ function Editor({ id }) {
         {flow.paused
           ? <SecondaryButton data-testid="flow-resume" onClick={() => controls.resume(flow)}>Resume</SecondaryButton>
           : <SecondaryButton data-testid="flow-stop" onClick={() => controls.stop(flow)}>Stop</SecondaryButton>}
-        <PrimaryButton data-testid="flow-play" disabled={!steps.length || !placed.length} onClick={async () => { await save().catch(() => {}); controls.play(flow); }}>Play now</PrimaryButton>
+        <SecondaryButton data-testid="flow-live" disabled={!steps.length || !placed.length} onClick={async () => { await save().catch(() => {}); nav(`/flows/${flow.id}/live`); }}>Play live</SecondaryButton>
+        <PrimaryButton data-testid="flow-play" disabled={!steps.length || !placed.length} onClick={async () => { await save().catch(() => {}); controls.play(flow); }}>Play on time</PrimaryButton>
       </>}>
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
           <div className="clara-card p-5">
             <FlowDiagram flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} ctx={ctx} followers={followers}
-              selection={selection} onSelect={select} onAddTrigger={addTrigger} onAddOverlay={() => setAdding(true)} />
+              selection={selection} onSelect={select} onAddTrigger={addTrigger} onAddOverlay={() => setAdding("item")} />
           </div>
           <div className="clara-card p-5">
             <h2 className="text-[15px] font-semibold text-zinc-900 mb-4">One run, second by second</h2>
             <StepTimeline flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} selection={selection} onSelect={select}
               onDuration={(i, dur) => items.update(i, { dur, play: false })} onMove={items.move} onAddPart={(part) => select({ type: "part", key: part })} />
           </div>
-          <DayStrip flow={flow} scenes={scenes} flows={flows} ctx={ctx} seconds={stepsSeconds(steps)} />
+          <DayStrip flow={flow} scenes={scenes} flows={flows} ctx={ctx} seconds={flowSeconds(flow)} />
         </div>
         <div ref={panel} className="xl:sticky xl:top-[88px]">
-          <Inspector flow={flow} set={set} selection={selection} onSelect={setSelection} panById={panById} items={items}
+          <Inspector flow={flow} set={set} selection={selection} onSelect={setSelection} panById={panById} pancartes={pancartes} items={items} onAddToPool={setAdding}
             sources={sources} sourceValues={sourceValues} flows={flows} scenes={scenes} assets={assets} />
         </div>
       </div>
 
-      <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Add an overlay</DialogTitle></DialogHeader>
-          {pancartes.length === 0 ? (
-            <p className="text-sm text-zinc-500">There are no overlays yet. <button type="button" onClick={() => nav("/overlays")} className="text-brand-600 font-medium">Design one first</button></p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" data-testid="flow-library">
-              {pancartes.map((p) => (
-                <button key={p.id} type="button" data-testid={`lib-add-${p.id}`} onClick={() => { items.add(p.id); setAdding(false); }}
-                  className="p-2 text-left rounded-2xl border border-zinc-200 hover:bg-zinc-50">
-                  <span className="relative block w-full aspect-video rounded-xl overflow-hidden bg-zinc-900"><PancarteView pancarte={p} sourceValues={sourceValues} /></span>
-                  <span className="block mt-1.5 px-1 text-sm font-medium text-zinc-900 truncate">{p.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <OverlayPicker open={adding !== null} onClose={() => setAdding(null)} pancartes={pancartes} sourceValues={sourceValues} allowRandom={adding === "item"}
+        onPick={(ids) => {
+          if (adding === "item") items.add(ids);
+          else items.update(adding, { pool: [...new Set([...list[adding].pool, ...ids])].filter((x) => x !== list[adding].id) });
+          setAdding(null);
+        }} />
     </AppLayout>
   );
 }

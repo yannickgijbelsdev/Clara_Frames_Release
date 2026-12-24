@@ -1,9 +1,9 @@
 import { Fragment } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Plus, Repeat, Square, Timer, TriangleAlert } from "lucide-react";
+import { ArrowRight, Plus, Repeat, Shuffle, Square, Timer, TriangleAlert } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import PancarteView from "@/components/PancarteView";
-import { describeAfter, describeTrigger, flowAfter, stepsSeconds } from "@/lib/flow";
+import { describeAfter, describeTrigger, flowAfter, flowSeconds } from "@/lib/flow";
 import { fmtLength } from "@/lib/schedule";
 import { KINDS, TRIGGER_TYPES } from "./kinds";
 
@@ -76,7 +76,7 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
             );
           })}
           {flow.triggers.length === 0 && (
-            <p className="rounded-2xl bg-zinc-50 px-3 py-3 text-xs text-zinc-500">Nothing starts this flow by itself. It plays when you press Play now.</p>
+            <p className="rounded-2xl bg-zinc-50 px-3 py-3 text-xs text-zinc-500">Nothing starts this flow by itself. It plays when you press Play.</p>
           )}
           <AddTrigger onAdd={onAddTrigger}>
             <button type="button" data-testid="add-trigger" className="w-full h-10 rounded-2xl border border-dashed border-zinc-300 text-[13px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 inline-flex items-center justify-center gap-1.5">
@@ -89,18 +89,20 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
       <Arrow />
 
       <div className="min-w-0">
-        <Heading side={steps.length ? fmtLength(stepsSeconds(steps)) : null}>Plays</Heading>
+        <Heading side={steps.length ? [flow.rounds > 1 && `${flow.rounds} times`, flow.shuffle && "random order", fmtLength(flowSeconds(flow))].filter(Boolean).join(" · ") : null}>Plays</Heading>
         <div className="flex flex-wrap gap-2">
           {steps.filter((s) => s.kind !== "transition").map((s) => {
-            const pan = panById[s.id];
+            const pan = panById[s.kind === "overlay" ? s.id : flow[s.kind].pancarteId];
+            const random = s.ids?.length > 1;
             const sel = s.kind === "overlay" ? { type: "item", key: s.index } : { type: "part", key: s.kind };
-            const name = s.kind === "intro" ? "Intro" : s.kind === "outro" ? "Outro" : pan?.name || "Deleted overlay";
+            const name = s.kind === "intro" ? "Intro" : s.kind === "outro" ? "Outro" : random ? `Random, 1 of ${s.ids.length}` : pan?.name || "Deleted overlay";
             return (
               <button key={`${s.kind}-${s.index ?? ""}`} type="button" onClick={() => onSelect(sel)} title={name} aria-pressed={is(sel.type, sel.key)}
                 className={`w-[104px] p-1.5 rounded-2xl border text-left transition-colors ${is(sel.type, sel.key) ? "border-brand-500 bg-brand-50" : "border-zinc-200 bg-white hover:bg-zinc-50"}`}>
                 <span className="relative block w-full aspect-video rounded-lg overflow-hidden bg-zinc-900">
                   {pan ? <PancarteView pancarte={pan} sourceValues={sourceValues} />
                     : <span className="absolute inset-0 flex items-center justify-center text-[11px] text-zinc-400">{s.kind === "overlay" ? "?" : name}</span>}
+                  {random && <span className="absolute top-1 right-1 w-5 h-5 rounded-md bg-white text-zinc-900 flex items-center justify-center"><Shuffle className="w-3 h-3" /></span>}
                 </span>
                 <span className="block mt-1 px-0.5 text-[11px] font-medium text-zinc-900 truncate">{name}</span>
                 <span className="block px-0.5 text-[11px] text-zinc-500 tabular-nums">{s.playout ? "until it ends" : fmtLength(s.sec)}</span>

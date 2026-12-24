@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, MoreHorizontal, Play, Square } from "lucide-react";
+import { ArrowRight, MoreHorizontal, Play, Radio, Shuffle, Square } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { describeAfter, flowSteps, flowTriggers, nextStartMs, stepsSeconds } from "@/lib/flow";
+import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
@@ -27,8 +27,9 @@ function Film({ flow, panById, sourceValues }) {
   return (
     <span className="flex gap-0.5 h-12 rounded-xl overflow-hidden">
       {steps.slice(0, 8).map((s) => (
-        <span key={s.index} className="relative min-w-[28px] bg-zinc-900 overflow-hidden" style={{ flexGrow: s.sec, flexBasis: 0 }} title={`${panById[s.id]?.name || "Deleted overlay"}, ${fmtLength(s.sec)}`}>
+        <span key={s.index} className="relative min-w-[28px] bg-zinc-900 overflow-hidden" style={{ flexGrow: s.sec, flexBasis: 0 }} title={`${s.ids.length > 1 ? `Random, 1 of ${s.ids.length}` : panById[s.id]?.name || "Deleted overlay"}, ${fmtLength(s.sec)}`}>
           <span className="absolute inset-y-0 left-1/2 -translate-x-1/2 aspect-video h-full">{panById[s.id] && <PancarteView pancarte={panById[s.id]} sourceValues={sourceValues} />}</span>
+          {s.ids.length > 1 && <Shuffle className="absolute top-1 right-1 w-3.5 h-3.5 text-white" />}
         </span>
       ))}
     </span>
@@ -114,7 +115,7 @@ export default function Flows() {
         <div className="space-y-3 clara-stagger">
           {flows.map((f) => {
             const scenesOf = placedIn(f), next = f.paused ? null : nextStartMs(f, now), then = describeAfter(f);
-            const total = stepsSeconds(flowSteps(f));
+            const total = flowSeconds(f);
             return (
               <div key={f.id} data-testid={`flow-card-${f.id}`} className="clara-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
                 <button type="button" onClick={() => nav(`/flows/${f.id}`)} className="min-w-0 flex-1 text-left grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_16px_minmax(0,1.4fr)_16px_minmax(0,.8fr)] items-center gap-3">
@@ -131,14 +132,15 @@ export default function Flows() {
                     <span className="block text-xs text-zinc-500 truncate">{total ? `after ${fmtLength(total)}` : ""}</span>
                   </span>
                 </button>
-                <div className="flex items-center gap-1.5 lg:w-[210px] lg:justify-end shrink-0">
-                  <span className="mr-auto lg:mr-1">{f.paused ? <Pill tone="amber">Stopped</Pill> : next ? <Pill tone="blue"><span className="tabular-nums">in {fmtCountdown(next - now)}</span></Pill> : null}</span>
+                <div className="flex items-center gap-1.5 lg:w-[240px] lg:justify-end shrink-0">
+                  <span className="mr-auto lg:mr-1">{f.live?.state === "live" ? <Pill tone="red" live>Live</Pill> : f.paused ? <Pill tone="amber">Stopped</Pill> : next ? <Pill tone="blue"><span className="tabular-nums">in {fmtCountdown(next - now)}</span></Pill> : null}</span>
                   {f.paused ? <RowButton onClick={() => controls.resume(f)} data-testid={`resume-${f.id}`}>Resume</RowButton> : (
                     <>
-                      <RowButton icon={Play} disabled={!total || !scenesOf.length} aria-label={`Play ${f.name} now`} title="Play now" onClick={() => controls.play(f)} data-testid={`play-${f.id}`} />
+                      <RowButton icon={Play} disabled={!total || !scenesOf.length} aria-label={`Play ${f.name} now`} title="Play on time" onClick={() => controls.play(f)} data-testid={`play-${f.id}`} />
                       <RowButton icon={Square} aria-label={`Stop ${f.name}`} title="Stop" onClick={() => controls.stop(f)} data-testid={`stop-${f.id}`} />
                     </>
                   )}
+                  <RowButton icon={Radio} disabled={!total || !scenesOf.length} aria-label={`Play ${f.name} live`} title="Play live" onClick={() => nav(`/flows/${f.id}/live`)} data-testid={`live-${f.id}`} />
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild><RowButton icon={MoreHorizontal} aria-label={`More for ${f.name}`} data-testid={`more-${f.id}`} /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

@@ -52,7 +52,7 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
     } else {
       let t = clock % (cycleLen || 1);
       const step = steps.find((s) => (t -= s.sec) < 0) || steps[0];
-      pan = pancartes.find((p) => p.id === step?.id) || pancartes[0];
+      pan = allPancartes.find((p) => step?.ids.includes(p.id)) || pancartes[0];
     }
   }
   const showingSomething = !flowOff && (pan || showIntro || showOutro);

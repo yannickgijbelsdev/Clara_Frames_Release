@@ -1,23 +1,24 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, SkipBack } from "lucide-react";
+import { Minus, Pause, Play, Plus, Shuffle, SkipBack } from "lucide-react";
 import PancarteView from "@/components/PancarteView";
 import { OverlaySurface } from "@/components/SceneCanvas";
 import { flowEntranceStyle } from "@/lib/elementRender";
-import { flowAfter, stepsSeconds } from "@/lib/flow";
+import { flowAfter, hasPart, pickRound, stepsSeconds } from "@/lib/flow";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 
 const PART_LABEL = { intro: "Intro", transition: "Transition", outro: "Outro" };
 const NICE = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
 
 /** What is on screen at step `i`; `late` = past the middle of a transition. */
-function Stage({ flow, steps, i, late, panById, sourceValues }) {
+function Stage({ flow, steps, i, late, picks, panById, sourceValues }) {
   const step = steps[i];
   const shown = step?.kind === "overlay" ? step : step?.kind === "transition" ? steps[late ? i + 1 : i - 1] : null;
-  const pan = shown && panById[shown.id];
+  const pan = shown && panById[picks[shown.index]];
   const part = step && step.kind !== "overlay" ? flow[step.kind] : null;
   return (
     <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-zinc-900" data-testid="flow-preview">
       {pan && <div key={`${shown.index}-${shown.start}`} style={{ position: "absolute", inset: 0, ...flowEntranceStyle(flow) }}><PancarteView pancarte={pan} sourceValues={sourceValues} /></div>}
+      {part?.pancarteId && panById[part.pancarteId] && <div key={`${step.kind}-${step.start}`} style={{ position: "absolute", inset: 0, ...flowEntranceStyle(flow) }}><PancarteView pancarte={panById[part.pancarteId]} sourceValues={sourceValues} /></div>}
       {part?.url && <div key={`${step.kind}-${step.start}`} className="absolute inset-0"><OverlaySurface ov={part} /></div>}
       {!step && <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-400">{steps.length ? "Nothing on screen" : "Add an overlay to see it here"}</div>}
     </div>
@@ -25,7 +26,8 @@ function Stage({ flow, steps, i, late, panById, sourceValues }) {
 }
 
 const Clip = memo(function Clip({ step, left, width, pan, sourceValues, on, moving, onDown, onSelect }) {
-  const name = pan?.name || "Deleted overlay";
+  const random = step.ids.length > 1;
+  const name = random ? `Random, 1 of ${step.ids.length}` : pan?.name || "Deleted overlay";
   return (
     <div className={`absolute inset-y-0 ${moving ? "opacity-50 z-10" : ""}`} style={{ left, width }}>
       <div role="button" tabIndex={0} aria-pressed={on} title={`${name}, ${fmtLength(step.sec)}`} data-testid={`clip-${step.index}`}
@@ -33,7 +35,7 @@ const Clip = memo(function Clip({ step, left, width, pan, sourceValues, on, movi
         className={`absolute inset-y-0 left-px right-px rounded-xl overflow-hidden border-2 cursor-grab touch-none select-none bg-brand-50 ${on ? "border-brand-500" : "border-transparent hover:border-brand-300"}`}>
         {width > 90 && <div className="absolute left-1.5 top-1.5 bottom-1.5 aspect-video rounded-md overflow-hidden bg-zinc-900 pointer-events-none">{pan && <PancarteView pancarte={pan} sourceValues={sourceValues} />}</div>}
         <div className={`absolute inset-y-0 right-3 flex flex-col justify-center pointer-events-none ${width > 90 ? "left-[96px]" : "left-2"} ${width > 90 && width < 150 ? "hidden" : ""}`}>
-          <span className="text-xs font-medium text-zinc-900 truncate">{name}</span>
+          <span className="text-xs font-medium text-zinc-900 truncate">{random && <Shuffle className="inline w-3 h-3 mr-1 -mt-0.5" />}{name}</span>
           <span className="text-[11px] text-zinc-500 tabular-nums truncate">{step.playout ? "until it ends" : fmtLength(step.sec)}</span>
         </div>
       </div>
@@ -60,6 +62,9 @@ export default function StepTimeline({ flow, steps, panById, sourceValues, selec
   const [pos, setPos] = useState({ i: 0, late: false });
   const [drag, setDrag] = useState(null); // { mode, index, sec | to, scale }
 
+  // A random place shows another pick every time the preview starts over.
+  const [round, setRound] = useState(0);
+  const picks = useMemo(() => Object.fromEntries(pickRound(steps.filter((s) => s.kind === "overlay").map((s) => ({ pos: s.index, ids: s.ids })), `preview ${round}`, null, false).map((x) => [x.pos, x.id])), [steps, round]);
   const total = stepsSeconds(steps);
   const loop = flowAfter(flow) === "loop";
 
@@ -97,6 +102,7 @@ export default function StepTimeline({ flow, steps, panById, sourceValues, selec
       if (t >= total) {
         if (!loop) { place(total); setPlaying(false); return; }
         t %= total;
+        setRound((r) => r + 1);
       }
       place(t);
       raf = requestAnimationFrame(step);
@@ -163,12 +169,12 @@ export default function StepTimeline({ flow, steps, panById, sourceValues, selec
   // Where the clip lands: before the clip that now has this place.
   const others = drag?.mode === "move" ? clips.filter((c) => c.index !== drag.index) : [];
   const dropAt = drag?.mode === "move" && others.length ? (others[drag.to] ? others[drag.to].start : others[others.length - 1].start + others[others.length - 1].sec) : null;
-  const missing = ["intro", "transition", "outro"].filter((p) => !flow[p]?.url);
+  const missing = ["intro", "transition", "outro"].filter((p) => !hasPart(flow[p]));
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,420px)_1fr] gap-5">
-        <Stage flow={flow} steps={steps} i={pos.i} late={pos.late} panById={panById} sourceValues={sourceValues} />
+        <Stage flow={flow} steps={steps} i={pos.i} late={pos.late} picks={picks} panById={panById} sourceValues={sourceValues} />
         <div className="flex flex-col gap-3 min-w-0">
           <ol className="flex-1 min-h-0 max-h-[184px] overflow-y-auto panel-scroll text-[13px]" data-testid="step-list">
             {steps.map((s, i) => (
@@ -176,18 +182,18 @@ export default function StepTimeline({ flow, steps, panById, sourceValues, selec
                 <button type="button" onClick={() => { place(s.start); onSelect(s.kind === "overlay" ? { type: "item", key: s.index } : { type: "part", key: s.kind }); }}
                   className={`w-full flex items-center gap-3 px-2.5 py-1.5 rounded-lg text-left ${pos.i === i ? "bg-zinc-100" : "hover:bg-zinc-50"}`}>
                   <span className="w-10 shrink-0 text-zinc-500 tabular-nums">{fmtCountdown(s.start * 1000)}</span>
-                  <span className="min-w-0 flex-1 truncate text-zinc-900">{PART_LABEL[s.kind] || panById[s.id]?.name || "Deleted overlay"}</span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-900">{PART_LABEL[s.kind] || (s.ids.length > 1 ? `Random, 1 of ${s.ids.length}` : panById[s.id]?.name || "Deleted overlay")}</span>
                   <span className="shrink-0 text-zinc-500 tabular-nums">{s.playout ? "until it ends" : fmtLength(s.sec)}</span>
                 </button>
               </li>
             ))}
           </ol>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={!total} onClick={() => { if (!playing && time.current >= total - 0.02) place(0); setPlaying((p) => !p); }} data-testid="preview-play"
+            <button type="button" disabled={!total} onClick={() => { if (!playing && time.current >= total - 0.02) { place(0); setRound((r) => r + 1); } setPlaying((p) => !p); }} data-testid="preview-play"
               aria-label={playing ? "Pause preview" : "Play preview"} className="w-11 h-11 rounded-full bg-zinc-900 text-white flex items-center justify-center disabled:opacity-40">
               {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
-            <button type="button" onClick={() => place(0)} aria-label="Back to start" className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 flex items-center justify-center"><SkipBack className="w-4 h-4" /></button>
+            <button type="button" onClick={() => { place(0); setRound((r) => r + 1); }} aria-label="Back to start" className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 flex items-center justify-center"><SkipBack className="w-4 h-4" /></button>
             <span ref={clock} className="text-sm text-zinc-900 tabular-nums" data-testid="preview-time" />
             <span className="text-xs text-zinc-500">Preview, not on air</span>
             <span className="ml-auto flex items-center gap-1 text-xs text-zinc-500">

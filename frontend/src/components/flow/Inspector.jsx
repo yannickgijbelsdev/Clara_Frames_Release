@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { TRANSITIONS, WEEK, flowAfter, itemSeconds } from "@/lib/flow";
+import PancarteView from "@/components/PancarteView";
+import { TRANSITIONS, WEEK, flowAfter, hasPart, itemSeconds, slotIds } from "@/lib/flow";
 import { KINDS } from "./kinds";
 
 const Field = ({ label, hint, children }) => (
@@ -145,35 +146,67 @@ function TriggerForm({ t, set, sources, sourceValues, flows, scenes, flowId }) {
   return <p className="text-sm text-zinc-500">Starts as soon as vMix opens the scene, and again after you resume it.</p>;
 }
 
-function PartForm({ part, flow, set, assets }) {
+const PART_HINT = { intro: "Plays once, before the first overlay.", transition: "Plays between every two overlays.", outro: "Plays once, after the last overlay or when you stop the flow." };
+
+function PartForm({ part, flow, set, assets, pancartes }) {
   const nav = useNavigate();
   const v = flow[part];
-  const known = assets.some((a) => a.id === v?.overlayId);
-  if (!assets.length && !v) return <p className="text-sm text-zinc-500">This uses an HTML file from your assets. <button type="button" onClick={() => nav("/assets")} className="text-brand-600 font-medium">Upload one</button></p>;
+  const [kind, setKind] = useState(v?.pancarteId ? "overlay" : v?.url ? "asset" : "none");
+  const seconds = v?.seconds ?? (part === "transition" ? 1 : 3);
+  const missing = (list, id, name) => (id && !list.some((x) => x.id === id) ? [{ id, label: `${name || "Unknown"} (missing)` }] : []);
   return (
     <>
-      <Field label="HTML asset" hint={{ intro: "Plays once, before the first overlay.", transition: "Plays between every two overlays.", outro: "Plays once, after the last overlay or when you stop the flow." }[part]}>
-        <Pick value={v?.overlayId || "none"} testId={`part-asset-${part}`}
-          options={[{ id: "none", label: "None" }, ...assets.map((a) => ({ id: a.id, label: a.name })), ...(v?.overlayId && !known ? [{ id: v.overlayId, label: `${v.name || "Asset"} (missing)` }] : [])]}
-          onChange={(id) => {
-            const a = assets.find((x) => x.id === id);
-            if (id === "none") set({ [part]: null });
-            else if (a) set({ [part]: { overlayId: id, url: a.url, kind: a.kind, name: a.name, seconds: v?.seconds ?? (part === "transition" ? 1 : 3) } });
-          }} />
+      <Field label="What plays" hint={PART_HINT[part]}>
+        <Pick value={kind} testId={`part-kind-${part}`} options={[{ id: "none", label: "Nothing" }, { id: "overlay", label: "One of your overlays" }, { id: "asset", label: "A video, image or HTML file" }]}
+          onChange={(k) => { setKind(k); if (k === "none") set({ [part]: null }); }} />
       </Field>
-      {v?.url && <Field label="Length"><Num value={v.seconds ?? 3} min={0.2} step={0.1} onChange={(seconds) => set({ [part]: { ...v, seconds } })} unit="seconds" testId={`part-seconds-${part}`} /></Field>}
+      {kind === "overlay" && (
+        <Field label="Overlay">
+          <Pick value={v?.pancarteId} placeholder="Choose an overlay" testId={`part-overlay-${part}`} onChange={(pancarteId) => set({ [part]: { pancarteId, seconds } })}
+            options={[...pancartes.map((p) => ({ id: p.id, label: p.name })), ...missing(pancartes, v?.pancarteId)]} />
+        </Field>
+      )}
+      {kind === "asset" && (assets.length || v?.overlayId ? (
+        <Field label="File">
+          <Pick value={v?.overlayId} placeholder="Choose a file" testId={`part-asset-${part}`}
+            onChange={(id) => { const a = assets.find((x) => x.id === id); if (a) set({ [part]: { overlayId: id, url: a.url, kind: a.kind, name: a.name, seconds, playout: a.kind === "video" && part !== "transition" } }); }}
+            options={[...assets.map((a) => ({ id: a.id, label: `${a.name} (${a.kind})` })), ...missing(assets, v?.overlayId, v?.name)]} />
+        </Field>
+      ) : <p className="text-sm text-zinc-500">There are no files yet. <button type="button" onClick={() => nav("/assets")} className="text-brand-600 font-medium">Upload one</button></p>)}
+      {hasPart(v) && v.kind === "video" && part !== "transition" && (
+        <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">Play the video to the end<Switch checked={!!v.playout} onCheckedChange={(playout) => set({ [part]: { ...v, playout } })} data-testid={`part-playout-${part}`} /></label>
+      )}
+      {hasPart(v) && <Field label={v.playout ? "At most" : "Length"}><Num value={v.seconds ?? 3} min={0.2} step={0.5} onChange={(sec) => set({ [part]: { ...v, seconds: sec } })} unit="seconds" testId={`part-seconds-${part}`} /></Field>}
     </>
   );
 }
 
+/** The overlays of one place. With more than one, a random one plays each time. */
+function PoolForm({ ids, panById, onRemove, onAdd }) {
+  return (
+    <Field label={ids.length > 1 ? "Random, one of these" : "Random"} hint={ids.length > 1 ? "Picked at random each time. Not the same one as last time, and not one that is already in this flow, if there is another choice." : "Add more overlays here and a random one plays each time."}>
+      <div className="space-y-1.5">
+        {ids.length > 1 && ids.map((id) => (
+          <div key={id} className="flex items-center gap-2.5 text-sm text-zinc-900" data-testid={`pool-${id}`}>
+            <span className="relative w-14 aspect-video shrink-0 rounded-md overflow-hidden bg-zinc-900">{panById[id] && <PancarteView pancarte={panById[id]} />}</span>
+            <span className="min-w-0 flex-1 truncate">{panById[id]?.name || "Deleted overlay"}</span>
+            <button type="button" aria-label={`Remove ${panById[id]?.name || "overlay"}`} onClick={() => onRemove(id)} className="w-8 h-8 shrink-0 rounded-full text-zinc-500 hover:bg-rose-50 hover:text-rose-600 flex items-center justify-center"><X className="w-3.5 h-3.5" /></button>
+          </div>
+        ))}
+        <button type="button" onClick={onAdd} data-testid="pool-add" className="h-9 px-3 rounded-full border border-dashed border-zinc-300 text-xs font-medium text-zinc-600 hover:bg-zinc-50">+ Add to this place</button>
+      </div>
+    </Field>
+  );
+}
+
 /** Settings of whatever is selected in the flow; the flow itself when nothing is. */
-export default function Inspector({ flow, set, selection, onSelect, panById, items, sources, sourceValues, flows, scenes, assets }) {
+export default function Inspector({ flow, set, selection, onSelect, panById, pancartes, items, onAddToPool, sources, sourceValues, flows, scenes, assets }) {
   const nav = useNavigate();
   const { type, key } = selection || {};
   const trigger = type === "trigger" ? flow.triggers.find((t) => t.id === key) : null;
   const item = type === "item" ? items.list[key] : null;
   const pan = item && panById[item.id];
-  let title = "Flow", body;
+  let title = "Flow settings", body;
 
   if (trigger) {
     title = KINDS[trigger.type].label;
@@ -186,9 +219,11 @@ export default function Inspector({ flow, set, selection, onSelect, panById, ite
       </>
     );
   } else if (item) {
-    title = pan?.name || "Deleted overlay";
+    title = item.pool.length ? "Random overlay" : pan?.name || "Deleted overlay";
     body = (
       <>
+        <PoolForm ids={slotIds(flow, key)} panById={panById} onAdd={() => onAddToPool(key)}
+          onRemove={(id) => { const rest = slotIds(flow, key).filter((x) => x !== id); items.update(key, { id: rest[0], pool: rest.slice(1) }); }} />
         <Field label="Stays on screen" hint={item.play ? "The longest it may take, if the video does not end by itself." : undefined}>
           <Num value={itemSeconds(flow, key)} min={0.2} step={0.5} onChange={(dur) => items.update(key, { dur })} unit="seconds" testId="item-seconds" />
         </Field>
@@ -198,13 +233,13 @@ export default function Inspector({ flow, set, selection, onSelect, panById, ite
           <button type="button" disabled={key === items.list.length - 1} aria-label="Move later" onClick={() => items.move(key, key + 1)} className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 flex items-center justify-center" data-testid="item-later"><ChevronRight className="w-4 h-4" /></button>
           <button type="button" aria-label="Duplicate" onClick={() => items.duplicate(key)} className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 flex items-center justify-center"><Copy className="w-4 h-4" /></button>
           <button type="button" aria-label="Remove from flow" onClick={() => items.remove(key)} className="w-9 h-9 rounded-full text-zinc-600 hover:bg-rose-50 hover:text-rose-600 flex items-center justify-center" data-testid="item-remove"><Trash2 className="w-4 h-4" /></button>
-          {pan && <button type="button" onClick={() => nav(`/overlays/${pan.id}`)} className="ml-auto h-9 px-3 rounded-full text-xs font-medium text-brand-600 hover:bg-brand-50">Edit design</button>}
+          {pan && !item.pool.length && <button type="button" onClick={() => nav(`/overlays/${pan.id}`)} className="ml-auto h-9 px-3 rounded-full text-xs font-medium text-brand-600 hover:bg-brand-50">Edit design</button>}
         </div>
       </>
     );
   } else if (type === "part") {
     title = { intro: "Intro", transition: "Transition", outro: "Outro" }[key];
-    body = <PartForm part={key} flow={flow} set={set} assets={assets} />;
+    body = <PartForm key={key} part={key} flow={flow} set={set} assets={assets} pancartes={pancartes} />;
   } else if (type === "after") {
     title = "After the last overlay";
     body = (
@@ -217,6 +252,8 @@ export default function Inspector({ flow, set, selection, onSelect, panById, ite
     body = (
       <>
         <Field label="Name"><Input value={flow.name || ""} onChange={(e) => set({ name: e.target.value })} data-testid="flow-name-field" /></Field>
+        <Field label="Play the overlays" hint={flow.rounds > 1 ? "Between one intro and one outro." : undefined}><Num value={flow.rounds || 1} min={1} max={100} onChange={(n) => set({ rounds: Math.round(n) })} unit={flow.rounds > 1 ? "times in a row" : "time"} testId="flow-rounds" /></Field>
+        <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">In a random order each time<Switch checked={!!flow.shuffle} onCheckedChange={(shuffle) => set({ shuffle })} data-testid="flow-shuffle" /></label>
         <Field label="Triggered again while playing">
           <Pick value={flow.retrigger || "ignore"} onChange={(retrigger) => set({ retrigger })} testId="flow-retrigger" options={[{ id: "ignore", label: "Finish first, ignore it" }, { id: "restart", label: "Start over" }]} />
         </Field>
@@ -233,7 +270,7 @@ export default function Inspector({ flow, set, selection, onSelect, panById, ite
     <div className="clara-card p-5" data-testid="flow-inspector">
       <div className="flex items-center gap-2 mb-4">
         <h2 className="text-[15px] font-semibold text-zinc-900 truncate mr-auto">{title}</h2>
-        {selection && <button type="button" onClick={() => onSelect(null)} aria-label="Close" className="w-8 h-8 shrink-0 rounded-full text-zinc-500 hover:bg-zinc-100 flex items-center justify-center"><X className="w-4 h-4" /></button>}
+        {selection && <button type="button" onClick={() => onSelect(null)} className="h-8 px-3 shrink-0 rounded-full text-xs font-medium text-zinc-600 hover:bg-zinc-100">Flow settings</button>}
       </div>
       <div className="space-y-4">{body}</div>
     </div>

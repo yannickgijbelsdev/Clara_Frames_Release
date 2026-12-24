@@ -77,27 +77,82 @@ export const itemSeconds = (flow, i) => {
 };
 const partSeconds = (part, fallback) => Math.max(0.2, part?.seconds ?? fallback);
 
+/** The overlays that can play at one place in a flow: one, or several for a random place. */
+export const slotIds = (flow, i) => [...new Set([flow.pancarte_ids[i], ...(flow.pools?.[i] || [])])];
+
+/** Every overlay that can play in a flow, random picks included. */
+export const flowOverlayIds = (flow) => [...new Set((flow.pancarte_ids || []).flatMap((_, i) => slotIds(flow, i)))];
+
+export const hasPart = (part) => !!(part?.url || part?.pancarteId);
+
+/** Random numbers that are the same everywhere for the same seed. */
+function seeded(seed) {
+  let h = 2166136261;
+  for (const c of String(seed).split("")) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return () => {
+    h = (h + 0x6D2B79F5) | 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
- * The steps of one run, in order: { kind, index, start, sec, playout }.
+ * What one round plays: [{ pos, id }]. slots: [{ pos, ids }]; before: { pos: id } of the round before.
+ * A random place avoids what is already in this round, and what it showed the round before.
+ */
+export function pickRound(slots, seed, before, shuffle) {
+  const rnd = seeded(seed), used = new Set(slots.filter((s) => s.ids.length === 1).map((s) => s.ids[0]));
+  const out = slots.map(({ pos, ids: all }) => {
+    let ids = all;
+    if (ids.length > 1) {
+      const fresh = ids.filter((id) => !used.has(id));
+      if (fresh.length) ids = fresh;
+      const other = ids.filter((id) => id !== before?.[pos]);
+      if (other.length) ids = other;
+    }
+    const id = ids[Math.floor(rnd() * ids.length)];
+    used.add(id);
+    return { pos, id };
+  });
+  if (shuffle) for (let i = out.length - 1; i > 0; i--) { const k = Math.floor(rnd() * (i + 1)); [out[i], out[k]] = [out[k], out[i]]; }
+  return out;
+}
+
+/** The picks of a flow that is played live: { [pos]: overlay id }. */
+export const livePicks = (flow, run) => Object.fromEntries(
+  pickRound(flow.pancarte_ids.map((_, pos) => ({ pos, ids: slotIds(flow, pos) })), run, null, false).map((x) => [x.pos, x.id]));
+
+/**
+ * The steps of one round, in order: { kind, index, start, sec, playout }.
+ * An overlay step has `ids`, more than one when it is picked at random.
  * `disabled` are overlay ids that a scene leaves out.
  */
 export function flowSteps(flow, disabled = []) {
   const steps = [];
   let at = 0;
   const add = (step) => { steps.push({ ...step, start: at }); at += step.sec; };
-  const items = (flow.pancarte_ids || []).map((id, index) => ({ id, index })).filter((x) => !disabled.includes(x.id));
+  const items = (flow.pancarte_ids || [])
+    .map((_, index) => ({ index, ids: slotIds(flow, index).filter((id) => !disabled.includes(id)) })).filter((x) => x.ids.length);
   if (!items.length) return steps;
-  if (flow.intro?.url) add({ kind: "intro", sec: partSeconds(flow.intro, 3) });
-  items.forEach(({ id, index }, n) => {
-    add({ kind: "overlay", id, index, sec: itemSeconds(flow, index), playout: !!flow.playouts?.[index] });
-    if (flow.transition?.url && n < items.length - 1) add({ kind: "transition", index, sec: partSeconds(flow.transition, 1) });
+  if (hasPart(flow.intro)) add({ kind: "intro", playout: !!flow.intro.playout, sec: partSeconds(flow.intro, 3) });
+  items.forEach(({ ids, index }, n) => {
+    add({ kind: "overlay", id: ids[0], ids, index, sec: itemSeconds(flow, index), playout: !!flow.playouts?.[index] });
+    if (hasPart(flow.transition) && n < items.length - 1) add({ kind: "transition", index, sec: partSeconds(flow.transition, 1) });
   });
-  if (flow.outro?.url) add({ kind: "outro", sec: partSeconds(flow.outro, 3) });
+  if (hasPart(flow.outro)) add({ kind: "outro", playout: !!flow.outro.playout, sec: partSeconds(flow.outro, 3) });
   return steps;
 }
 
 export const stepsSeconds = (steps) => steps.reduce((n, s) => n + s.sec, 0);
-export const flowSeconds = (flow, disabled) => stepsSeconds(flowSteps(flow, disabled));
+/** One whole run: the overlays as many times as asked, between one intro and one outro. */
+export function flowSeconds(flow, disabled) {
+  const steps = flowSteps(flow, disabled);
+  if (!steps.length) return 0;
+  const middle = stepsSeconds(steps.filter((s) => s.kind === "overlay" || s.kind === "transition"));
+  const between = hasPart(flow.transition) ? partSeconds(flow.transition, 1) : 0;
+  return stepsSeconds(steps) + ((flow.rounds || 1) - 1) * (middle + between);
+}
 
 // ---- When it is on screen ----
 

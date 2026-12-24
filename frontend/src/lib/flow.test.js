@@ -1,12 +1,12 @@
 import fs from "fs";
 import path from "path";
-import { dataFires, flowAfter, flowSteps, flowTriggers, nextStartMs, plannedRuns } from "@/lib/flow";
+import { dataFires, flowSeconds, pickRound, flowAfter, flowSteps, flowTriggers, nextStartMs, plannedRuns } from "@/lib/flow";
 
 // The rules as the vMix overlay runs them, cut out of the page that the server makes.
 const server = fs.readFileSync(path.resolve(__dirname, "../../../backend/server.py"), "utf8");
 const block = server.split("// [flow-triggers]")[1].split("// [/flow-triggers]")[0];
 // eslint-disable-next-line no-new-func
-const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires };`)();
+const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires, pickRound };`)();
 
 const at = (h, m = 0, day = 23) => new Date(2026, 11, day, h, m).getTime(); // 23 Dec 2026 is a Wednesday
 const flow = (triggers, extra) => ({ id: "f", triggers, after: "stop", pancarte_ids: ["a"], interval: 10, ...extra });
@@ -37,6 +37,28 @@ describe("the app and the overlay agree", () => {
       expect(overlay.dataFires(t, p, n)).toBe(dataFires(t, p, n));
     })));
   });
+});
+
+test("random picks: same seed, same picks, in the app and the overlay", () => {
+  const slots = [{ pos: 0, ids: ["a"] }, { pos: 1, ids: ["b", "c", "d"] }, { pos: 2, ids: ["b", "c", "d"] }];
+  const seen = new Set();
+  let before = null;
+  for (let i = 0; i < 200; i++) {
+    const got = pickRound(slots, `run ${i}`, before, i % 2 === 1);
+    expect(overlay.pickRound(slots, `run ${i}`, before, i % 2 === 1)).toEqual(got);
+    const by = Object.fromEntries(got.map((x) => [x.pos, x.id]));
+    expect(by[0]).toBe("a");
+    expect(by[1]).not.toBe(by[2]);
+    expect(by[1]).not.toBe(before?.[1]);
+    seen.add(by[1]); before = by;
+  }
+  expect([...seen].sort()).toEqual(["b", "c", "d"]);
+});
+
+test("a run lasts its rounds, with one intro and one outro", () => {
+  const f = { pancarte_ids: ["a", "b"], pools: [[], ["c"]], durations: [3, 4], rounds: 3, intro: { pancarteId: "i", seconds: 2 }, outro: { url: "o", seconds: 1 }, transition: { url: "t", seconds: 1 } };
+  expect(flowSeconds(f)).toBe(2 + 3 * 7 + 5 * 1 + 1);
+  expect(flowSteps(f, ["b"]).find((s) => s.index === 1).ids).toEqual(["c"]);
 });
 
 test("clock starts respect the hours and weekdays", () => {

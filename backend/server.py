@@ -374,6 +374,11 @@ class FlowTrigger(BaseModel):
     # data + flow: wait this many seconds before starting
     delay: Optional[float] = Field(default=None, ge=0, le=86400)
 
+class FlowLiveInput(BaseModel):
+    """Playing a flow by hand: start, go to an item, let the clock take over from here, or end."""
+    action: Literal["start", "go", "auto", "end"]
+    pos: int = Field(default=0, ge=0)
+
 class FlowInput(BaseModel):
     name: str
     triggers: Optional[List[FlowTrigger]] = Field(default=None, max_length=50)  # None = derived from the legacy repeat fields
@@ -383,6 +388,9 @@ class FlowInput(BaseModel):
     entrance: str = "fade"
     entranceDuration: float = 0.6
     pancarte_ids: List[str] = []
+    pools: Optional[List[List[str]]] = None    # per item: other overlays, one of them all is picked at random each time
+    shuffle: Optional[bool] = False           # play the items in a random order
+    rounds: int = Field(default=1, ge=1, le=100)  # times the overlays are played between intro and outro
     durations: Optional[List[float]] = None   # per-item seconds (parallel to pancarte_ids)
     playouts: Optional[List[bool]] = None     # per-item "play out" flag (wait for media end)
     repeat: Optional[str] = "loop"            # loop | once | interval | schedule
@@ -392,7 +400,8 @@ class FlowInput(BaseModel):
     scheduleEveryMin: Optional[float] = 15    # clock-aligned minutes
     showCountdown: Optional[bool] = False     # show on-screen countdown while waiting
     countdownLabel: Optional[str] = None      # optional prefix label for the countdown
-    intro: Optional[Dict[str, Any]] = None    # {overlayId,url,kind,fit,seconds}
+    # {seconds, playout} plus an asset {overlayId,url,kind,name,fit} or an overlay {pancarteId}
+    intro: Optional[Dict[str, Any]] = None
     transition: Optional[Dict[str, Any]] = None  # shown between overlays
     outro: Optional[Dict[str, Any]] = None
     loop: Optional[bool] = True               # legacy (kept for back-compat)
@@ -1479,7 +1488,28 @@ async def delete_pancarte(pid: str, user: dict = Depends(get_current_user)):
 # ---------------------------------------------------------------------------
 def flow_trigger_fields(body: FlowInput) -> dict:
     triggers = None if body.triggers is None else [t.model_dump(exclude_none=True) for t in body.triggers]
-    return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore"}
+    return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore",
+            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds}
+
+def slot_ids(flow: dict, pos: int) -> List[str]:
+    """The overlays that can play at one place in a flow: one, or several for a random place."""
+    pools = flow.get("pools") or []
+    return list(dict.fromkeys([flow["pancarte_ids"][pos], *(pools[pos] if pos < len(pools) else [])]))
+
+def flow_pancarte_ids(flow: Optional[dict]) -> List[Any]:
+    """Every overlay that a flow can show, its intro, transition and outro included."""
+    if not flow:
+        return []
+    ids = [pid for pos in range(len(flow.get("pancarte_ids") or [])) for pid in slot_ids(flow, pos)]
+    ids += [part_pancarte_id(flow, part) for part in FLOW_PARTS]
+    return [i for i in dict.fromkeys(ids) if i]
+
+def part_pancarte_id(flow: dict, part: str) -> str:
+    """The overlay that plays as intro, transition or outro. Free-form JSON, so only a string counts."""
+    pid = (flow.get(part) or {}).get("pancarteId")
+    return pid if isinstance(pid, str) else ""
+
+FLOW_PARTS = ("intro", "transition", "outro")
 
 @api_router.get("/flows")
 async def list_flows(workspace_id: Optional[str] = None, user: dict = Depends(get_current_user)):
@@ -1530,6 +1560,7 @@ async def duplicate_flow(fid: str, user: dict = Depends(get_current_user)):
     copy.pop("manual_trigger", None)
     copy.pop("manual_stop", None)
     copy.pop("paused", None)
+    copy.pop("live", None)
     await db.flows.insert_one(copy)
     copy.pop("_id", None)
     return copy
@@ -1618,8 +1649,8 @@ async def trigger_flow(fid: str, user: dict = Depends(get_current_user)):
     if not existing:
         raise HTTPException(status_code=404, detail="Flow not found")
     ts = int(datetime.now(timezone.utc).timestamp() * 1000)
-    await db.flows.update_one({"id": fid}, {"$set": {"manual_trigger": ts, "paused": False}})
-    return {"ok": True, "manual_trigger": ts}
+    await db.flows.update_one({"id": fid}, {"$set": {"manual_trigger": ts, "paused": False, "live": None}})
+    return {"ok": True, "manual_trigger": ts, "live": None}
 
 @api_router.post("/flows/{fid}/stop")
 async def stop_flow(fid: str, user: dict = Depends(get_current_user)):
@@ -1628,8 +1659,28 @@ async def stop_flow(fid: str, user: dict = Depends(get_current_user)):
     if not existing:
         raise HTTPException(status_code=404, detail="Flow not found")
     ts = int(datetime.now(timezone.utc).timestamp() * 1000)
-    await db.flows.update_one({"id": fid}, {"$set": {"manual_stop": ts, "paused": True}})
-    return {"ok": True, "manual_stop": ts, "paused": True}
+    await db.flows.update_one({"id": fid}, {"$set": {"manual_stop": ts, "paused": True, "live": None}})
+    return {"ok": True, "manual_stop": ts, "paused": True, "live": None}
+
+@api_router.post("/flows/{fid}/live")
+async def live_flow(fid: str, body: FlowLiveInput, user: dict = Depends(get_current_user)):
+    """Play a flow by hand. The overlay pages follow `live`, so one that opens later
+    shows the same item. `run` also decides the random picks, so every page agrees."""
+    flow = await db.flows.find_one({"id": fid, "user_id": user["id"]})
+    if not flow:
+        raise HTTPException(status_code=404, detail="Flow not found")
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    live = flow.get("live") or {}
+    if body.action in ("start", "go") and body.pos >= len(flow.get("pancarte_ids") or []):
+        raise HTTPException(status_code=400, detail="This flow has no overlay at that place")
+    if body.action != "start" and live.get("state") != "live":
+        raise HTTPException(status_code=409, detail="This flow is not being played live")
+    ts = max(now, (live.get("ts") or 0) + 1)
+    new = {"state": {"auto": "auto", "end": "off"}.get(body.action, "live"), "ts": ts,
+           "run": ts if body.action == "start" else live["run"],
+           "pos": body.pos if body.action in ("start", "go") else live["pos"]}
+    await db.flows.update_one({"id": fid}, {"$set": {"live": new, "paused": False}})
+    return {"ok": True, "live": new, "paused": False}
 
 @api_router.post("/flows/{fid}/resume")
 async def resume_flow(fid: str, user: dict = Depends(get_current_user)):
@@ -1659,13 +1710,16 @@ async def expand_scene_flows(scene: dict) -> dict:
         pans = []
         disabled = set(pl.get("disabledPancartes") or [])
         if flow and pl.get("enabled", True) is not False:
-            for pos, pid in enumerate(flow.get("pancarte_ids", [])):
-                if pid in disabled:
-                    continue
-                pan = await find_owned("pancartes", owner, pid)
-                if pan:
+            docs = {pid: without_owner(await find_owned("pancartes", owner, pid)) for pid in flow_pancarte_ids(flow)}
+            for pos in range(len(flow.get("pancarte_ids") or [])):
+                pool = [docs[pid] for pid in slot_ids(flow, pos) if pid not in disabled and docs.get(pid)]
+                if pool:
                     # _pos: the same overlay can be in a flow twice, each time with its own duration
-                    pans.append({**without_owner(pan), "_pos": pos})
+                    pans.append({"_pos": pos, "_pool": pool})
+            for part in FLOW_PARTS:
+                pan = docs.get(part_pancarte_id(flow, part))
+                if pan:
+                    pl["_flow"][part] = {**flow[part], "_pan": pan}
         pl["_pancartes"] = pans
     return scene
 
@@ -2173,9 +2227,10 @@ function updateImages(list, values){
   list.forEach(function(a){ var v = values[a.p.sourceId+':'+a.p.fieldKey]; if(v && a.img.getAttribute('src')!==v){ a.img.src=v; } });
 }
 function buildOverlayNode(ov){
-  if(!ov || !ov.url) return null;
+  if(!ov || !(ov.url || ov._pan)) return null;
   var wrap=document.createElement('div');
   wrap.style.position='absolute'; wrap.style.top=0; wrap.style.left=0; wrap.style.width='100%'; wrap.style.height='100%'; wrap.style.display='none';
+  if(ov._pan) return wrap;
   var k=ov.kind||''; var fit=ov.fit||'contain'; var node;
   if(k==='html'){ node=document.createElement('iframe'); node.src=safeUrl(ov.url); node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.style.border='0'; node.style.background='transparent'; }
   else if(k==='video'){ node=document.createElement('video'); node.src=ov.url; node.autoplay=true; node.loop=true; node.muted=true; node.setAttribute('playsinline',''); node.setAttribute('muted',''); node.style.objectFit=fit; }
@@ -2259,6 +2314,36 @@ function dataFires(t, prev, next){
   }
   return b!=='';
 }
+// Random numbers that are the same everywhere for the same seed, so that every
+// overlay page with this flow picks the same overlays.
+function seeded(seed){
+  var h=2166136261, s=String(seed);
+  for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
+  return function(){
+    h=(h+0x6D2B79F5)|0;
+    var t=Math.imul(h^(h>>>15), 1|h);
+    t=(t+Math.imul(t^(t>>>7), 61|t))^t;
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+// What one round plays: [{pos, id}]. slots: [{pos, ids}]; before: { pos: id } of the round before.
+// A random place avoids what is already in this round, and what it showed the round before.
+function pickRound(slots, seed, before, shuffle){
+  var rnd=seeded(seed), used={};
+  slots.forEach(function(slot){ if(slot.ids.length===1) used[slot.ids[0]]=true; });
+  var out=slots.map(function(slot){
+    var ids=slot.ids;
+    if(ids.length>1){
+      var fresh=ids.filter(function(id){ return !used[id]; }); if(fresh.length) ids=fresh;
+      var other=ids.filter(function(id){ return id!==(before||{})[slot.pos]; }); if(other.length) ids=other;
+    }
+    var id=ids[Math.floor(rnd()*ids.length)];
+    used[id]=true;
+    return {pos:slot.pos, id:id};
+  });
+  if(shuffle){ for(var i=out.length-1;i>0;i--){ var k=Math.floor(rnd()*(i+1)), x=out[i]; out[i]=out[k]; out[k]=x; } }
+  return out;
+}
 // [/flow-triggers]
 function fmtCountdown(ms){
   if(ms<0) ms=0;
@@ -2270,7 +2355,8 @@ function fmtCountdown(ms){
 var placements = [];
 (SCENE.flows||[]).forEach(function(pl){
   var flow = pl._flow || null;
-  var pans = pl._pancartes || [];
+  var slots = pl._pancartes || [];
+  var pans = [];  // what this run plays, picked from the slots
   var sc = pl.schedule||{};
   var cont = document.createElement('div');
   cont.style.position='absolute'; cont.style.left=pl.x+'px'; cont.style.top=pl.y+'px';
@@ -2312,7 +2398,9 @@ var placements = [];
     return Math.max(0.2, d);
   }
   function playoutFor(i){ var pos=panPos(i); return !!(flow && flow.playouts && pos>=0 && flow.playouts[pos]); }
+  var shown=-1;
   function renderPan(i){
+    shown=i;
     seriesLayer.innerHTML='';
     if(!pans.length){ cur={clocks:[],apis:[],images:[]}; return null; }
     var pan = pans[((i%pans.length)+pans.length)%pans.length];
@@ -2327,15 +2415,47 @@ var placements = [];
     return r.node;
   }
   function hideParts(){ if(introNode)introNode.style.display='none'; if(transNode)transNode.style.display='none'; if(outroNode)outroNode.style.display='none'; }
-  function showPart(node){ seriesLayer.style.display='none'; hideParts(); if(node){ node.style.display='block'; restartPart(node); } }
+  // Puts an intro, transition or outro on top. One that is an overlay is drawn anew each time.
+  function openPart(node, o){
+    hideParts(); node.style.display='block';
+    if(o._pan){
+      var r=renderPancarte(o._pan, pl.w, pl.h);
+      node.innerHTML=''; node.appendChild(r.node);
+      var ea=entranceAnim({entrance:flow.entrance, entranceDuration:flow.entranceDuration}); if(ea) r.node.style.animation=ea;
+      cur={clocks:r.clocks, apis:r.apis, images:r.images};
+      cur.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
+      updateApis(cur.apis, lastValues); updateImages(cur.images, lastValues);
+    } else restartPart(node);
+  }
+  function showPart(node, o){ seriesLayer.style.display='none'; openPart(node, o); }
+  // Calls next when the part is over: after its seconds, or when its video ends.
+  function afterPart(node, o, sec, next){
+    if(o.playout && o.kind==='video') mediaCleanup=waitMediaEnd(node, next, sec); else tmr=setTimeout(next, sec*1000);
+  }
+  var before={};
+  function pickPans(seed, rounds, avoid, shuffle){
+    var bySlot={}; slots.forEach(function(s){ bySlot[s._pos]=s; });
+    var ask=slots.map(function(s){ return {pos:s._pos, ids:s._pool.map(function(p){ return p.id; })}; });
+    var out=[], last=avoid;
+    for(var r=0;r<rounds;r++){
+      var round=pickRound(ask, r ? seed+'/'+r : seed, last, shuffle); last={};
+      round.forEach(function(x){
+        last[x.pos]=x.id;
+        var doc=bySlot[x.pos]._pool.filter(function(p){ return p.id===x.id; })[0];
+        out.push(Object.assign({}, doc, {_pos:x.pos}));
+      });
+    }
+    before=last;
+    return out;
+  }
   function buildSteps(){
     var s=[];
-    if(introNode) s.push({t:'part', node:introNode, sec:partSec(fIntro,3)});
+    if(introNode) s.push({t:'part', node:introNode, o:fIntro, sec:partSec(fIntro,3)});
     for(var i=0;i<pans.length;i++){
       s.push({t:'pan', i:i});
-      if(transNode && i<pans.length-1) s.push({t:'part', node:transNode, sec:partSec(fTrans,1), trans:true, nextPan:i+1});
+      if(transNode && i<pans.length-1) s.push({t:'part', node:transNode, o:fTrans, sec:partSec(fTrans,1), trans:true, nextPan:i+1});
     }
-    if(outroNode) s.push({t:'part', node:outroNode, sec:partSec(fOutro,3)});
+    if(outroNode) s.push({t:'part', node:outroNode, o:fOutro, sec:partSec(fOutro,3)});
     return s;
   }
   var stepArr=[], sIdx=-1, tmr=null, mediaCleanup=null, transMidTmr=null, preRendered=-1, preRenderedNode=null;
@@ -2351,8 +2471,7 @@ var placements = [];
         // transition on top, then swap in the next overlay (B) behind it at the midpoint
         // so there is no blank gap — when the transition clears, B is already there.
         seriesLayer.style.display='block';
-        hideParts();
-        st.node.style.display='block'; restartPart(st.node);
+        openPart(st.node, st.o);
         transMidTmr=setTimeout(function(){ preRenderedNode=renderPan(st.nextPan); preRendered=st.nextPan; }, Math.max(0, st.sec*1000*0.5));
         tmr=setTimeout(function(){
           if(preRendered!==st.nextPan){ preRenderedNode=renderPan(st.nextPan); preRendered=st.nextPan; }
@@ -2360,7 +2479,7 @@ var placements = [];
           play(sIdx+1);
         }, st.sec*1000);
       } else {
-        showPart(st.node); tmr=setTimeout(function(){ play(sIdx+1); }, st.sec*1000);
+        showPart(st.node, st.o); afterPart(st.node, st.o, st.sec, function(){ play(sIdx+1); });
       }
     }
     else {
@@ -2383,48 +2502,91 @@ var placements = [];
     cdNode.style.display=show?'flex':'none';
     if(show) cdLabel.textContent=(flow.countdownLabel||'Starts in');
   }
+  // The seed goes along to the flows that follow, so their random picks agree on every page too.
+  var runSeed='', round=0, live=null;
   function onEnd(){
     playing=false;
-    if(flow) flowEvent(flow.id, 'end');
-    if(after==='loop'){ start(); }
+    if(flow) flowEvent(flow.id, 'end', runSeed);
+    if(after==='loop'){ round+=1; start(runSeed, round); }
     else {
       waitUntil = after==='wait' ? Date.now()+Math.max(0.1,(flow&&flow.repeatEvery!=null?flow.repeatEvery:5))*60000 : 0;
       idle();
     }
   }
-  function start(){
+  function start(seed, loop){
     if(stopped) return;
+    runSeed=String(seed); round=loop||0; live=null;
     waitUntil=0; preRendered=-1; preRenderedNode=null; cdNode.style.display='none'; playing=true;
+    pans=pickPans(round ? runSeed+'#'+round : runSeed, Math.max(1,(flow&&flow.rounds)||1), before, !!(flow&&flow.shuffle));
     stepArr=buildSteps(); play(0);
-    if(flow) flowEvent(flow.id, 'start');
+    if(flow) flowEvent(flow.id, 'start', runSeed);
   }
   // A trigger went off. While the flow is on screen it is ignored, unless it should start over.
-  function fire(delay){
-    if(stopped || !pans.length) return;
-    if(delay>0){ delays.push(setTimeout(function(){ fire(0); }, delay*1000)); return; }
-    if(playing && !(flow && flow.retrigger==='restart')) return;
-    start();
+  // A flow that is played live only listens to whoever plays it.
+  function fire(delay, seed){
+    if(stopped || !slots.length) return;
+    if(delay>0){ delays.push(setTimeout(function(){ fire(0, seed); }, delay*1000)); return; }
+    if(live || (playing && !(flow && flow.retrigger==='restart'))) return;
+    start(seed);
+  }
+  // Follows what is pressed in the live panel: {state, run, pos, ts}.
+  function setLive(l, booting){
+    if(l.state==='live'){
+      var fresh=!live || live.run!==l.run;
+      stopped=false; clearDelays(); live=l;
+      if(fresh){
+        clearTmr(); waitUntil=0; preRendered=-1; preRenderedNode=null; cdNode.style.display='none'; playing=true; runSeed=String(l.run); round=0;
+        pans=pickPans(runSeed, 1, null, false);
+        if(flow) flowEvent(flow.id, 'start', runSeed);
+        if(introNode && !booting){ showPart(introNode, fIntro); afterPart(introNode, fIntro, partSec(fIntro,3), function(){ showLive(false); }); return; }
+      }
+      showLive(!fresh);
+    } else if(live){
+      if(l.state==='auto'){
+        // From here on the clock takes over; what is on screen stays, for its own time.
+        var at=liveIndex(); live=null; stepArr=buildSteps();
+        if(shown===at && seriesLayer.style.display!=='none'){ preRendered=at; preRenderedNode=seriesLayer.firstChild; }
+        for(var k=0;k<stepArr.length;k++) if(stepArr[k].t==='pan' && stepArr[k].i===at) break;
+        play(k);
+      } else {
+        live=null; clearTmr();
+        var done=function(){ clearTmr(); playing=false; if(flow) flowEvent(flow.id, 'end', runSeed); arm(); };
+        if(outroNode){ showPart(outroNode, fOutro); afterPart(outroNode, fOutro, partSec(fOutro,3), done); } else done();
+      }
+    }
+  }
+  function liveIndex(){ for(var i=0;i<pans.length;i++) if(live && pans[i]._pos===live.pos) return i; return -1; }
+  function showLive(withTransition){
+    clearTmr();
+    var i=liveIndex();
+    if(i<0){ hideEverything(); return; }  // left out in this scene
+    if(withTransition && transNode && seriesLayer.style.display!=='none'){
+      var sec=partSec(fTrans,1);
+      openPart(transNode, fTrans);
+      transMidTmr=setTimeout(function(){ renderPan(i); }, sec*500);
+      tmr=setTimeout(function(){ hideParts(); }, sec*1000);
+    } else { hideParts(); seriesLayer.style.display='block'; renderPan(i); }
   }
   // Interrupt: break off whatever is on screen now, play the outro (if any), then stay hidden.
   function stopNow(){
-    stopped=true; playing=false; clearTmr(); clearDelays(); waitUntil=0; cdNode.style.display='none';
-    if(outroNode){ seriesLayer.style.display='none'; hideParts(); outroNode.style.display='block'; restartPart(outroNode);
+    stopped=true; playing=false; live=null; clearTmr(); clearDelays(); waitUntil=0; cdNode.style.display='none';
+    if(outroNode){ showPart(outroNode, fOutro);
       tmr=setTimeout(function(){ if(outroNode) outroNode.style.display='none'; hideEverything(); }, partSec(fOutro,3)*1000); }
     else { hideEverything(); }
   }
   // Ready for the triggers again; an "always" flow starts right away.
   function arm(){
     stopped=false; nextTimed=nextStartMs(flow, Date.now());
-    if(triggers.some(function(t){ return t.type==='always'; })) start(); else idle();
+    if(triggers.some(function(t){ return t.type==='always'; })) start(Date.now()); else idle();
   }
-  function startNow(){ if(!pans.length) return; stopped=false; me._paused=false; nextTimed=nextStartMs(flow, Date.now()); start(); }
+  function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now()); start(ts); }
 
   function tickPlacement(nowMs){
     if(stopped) return;
-    var due=false;
-    if(nextTimed && nowMs>=nextTimed){ nextTimed=nextStartMs(flow, nowMs); due=true; }
-    if(waitUntil && nowMs>=waitUntil){ waitUntil=0; due=true; }
-    if(due) fire(0);
+    var due=0;
+    if(nextTimed && nowMs>=nextTimed){ due=nextTimed; nextTimed=nextStartMs(flow, nowMs); }
+    if(waitUntil && nowMs>=waitUntil){ due=due||(runSeed+'w'); waitUntil=0; }
+    if(due) fire(0, due);
     if(!playing && nextAt()) cdTime.textContent=fmtCountdown(nextAt()-nowMs);
   }
   var seen={};
@@ -2433,28 +2595,29 @@ var placements = [];
       if(t.type!=='data') return;
       var key=t.sourceId+':'+t.fieldKey; if(!(key in values)) return;
       var next=values[key];
-      if(dataFires(t, seen[t.id], next)) fire(t.delay||0);
+      if(dataFires(t, seen[t.id], next)) fire(t.delay||0, 'data:'+next);
       // A blank value is a gap in the source, not something to compare the next value with.
       if(seen[t.id]===undefined || t.match==='equals' || t.match==='contains' || String(next==null?'':next).trim()!=='') seen[t.id]=next;
     });
   }
-  function onFlowEvent(fid, what){
+  function onFlowEvent(fid, what, seed){
     if(flow && fid===flow.id) return;
-    triggers.forEach(function(t){ if(t.type==='flow' && t.flowId===fid && (t.on||'end')===what) fire(t.delay||0); });
+    triggers.forEach(function(t){ if(t.type==='flow' && t.flowId===fid && (t.on||'end')===what) fire(t.delay||0, seed); });
   }
 
-  var me={pl:pl, flow:flow, pans:pans, cont:cont, seriesLayer:seriesLayer,
+  var me={pl:pl, flow:flow, cont:cont, seriesLayer:seriesLayer,
     getCur:function(){return cur;}, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
-    boot:function(){ if(!pans.length) return; if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
+    boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now()); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
     _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
     _lastStop:(flow && flow.manual_stop) || 0, stopNow:stopNow,
-    _paused:!!(flow && flow.paused), setPaused:function(p){ if(!pans.length) return; if(p){ if(!stopped) stopNow(); } else { arm(); } }};
+    _paused:!!(flow && flow.paused), _lastLive:(flow && flow.live && flow.live.ts) || 0, setLive:function(l){ if(slots.length) setLive(l); },
+    setPaused:function(p){ if(!slots.length) return; if(p){ if(!stopped) stopNow(); } else { arm(); } }};
   placements.push(me);
 });
 // Tells the other flows in this scene that a flow started or ended. Not in the same call
 // stack, so flows that start each other can never recurse.
-function flowEvent(fid, what){
-  setTimeout(function(){ placements.forEach(function(f){ f.onFlowEvent(fid, what); }); }, 0);
+function flowEvent(fid, what, seed){
+  setTimeout(function(){ placements.forEach(function(f){ f.onFlowEvent(fid, what, seed); }); }, 0);
 }
 placements.forEach(function(f){ f.boot(); });
 function showTimedPart(node, on){
@@ -2529,6 +2692,30 @@ async function poll(){
 }
 setInterval(poll, 5000); poll();
 
+// Play, stop, resume and the live panel: looked at every second, one request at a time.
+(function(){
+  if(!placements.length || PUBKIND!=='scene') return;
+  function look(){
+    fetch(PUBBASE + '/control', {cache:'no-store'})
+      .then(function(r){ if(!r.ok) throw r; return r.json(); })
+      .then(function(d){
+        placements.forEach(function(f){
+          var c=f.flow && d[f.flow.id]; if(!c) return;
+          var go=c.trigger>f._lastTrig, halt=c.stop>f._lastStop, lv=c.live && c.live.ts>f._lastLive ? c.live : null;
+          f._lastTrig=Math.max(c.trigger, f._lastTrig); f._lastStop=Math.max(c.stop, f._lastStop);
+          // Several buttons since the last look: only the last one counts. Play and stop clear `live`.
+          if(lv){ f._lastLive=lv.ts; f._paused=c.paused; f.setLive(lv); }
+          else if(go && (!halt || c.trigger>=c.stop)) f.triggerNow(c.trigger);
+          else if(halt){ f.stopNow(); f._paused=true; }
+          if(c.paused!==f._paused){ f._paused=c.paused; f.setPaused(c.paused); }
+        });
+      })
+      .catch(function(){})
+      .then(function(){ setTimeout(look, 1000); });
+  }
+  look();
+})();
+
 // Auto-sync: reload the overlay when the scene / its sequences / its overlays are edited
 // & saved (so vMix updates without a manual refresh). The first poll establishes the
 // baseline version, so we never reload spuriously on load.
@@ -2539,15 +2726,6 @@ setInterval(poll, 5000); poll();
       .then(function(r){ return r.json(); })
       .then(function(d){
         if(!d) return;
-        placements.forEach(function(f){
-          if(!f.flow) return;
-          var t=(d.triggers||{})[f.flow.id]||0, st=(d.stops||{})[f.flow.id]||0;
-          var go=t>(f._lastTrig||0), halt=st>(f._lastStop||0);
-          f._lastTrig=Math.max(t, f._lastTrig||0); f._lastStop=Math.max(st, f._lastStop||0);
-          // Pressed both since the last look: only the last button counts.
-          if(go && (!halt || t>=st)) f.triggerNow(); else if(halt){ f.stopNow(); f._paused=true; }
-        });
-        if(d.paused){ placements.forEach(function(f){ if(!f.flow) return; var p=!!d.paused[f.flow.id]; if(p!==f._paused){ f._paused=p; if(f.setPaused) f.setPaused(p); } }); }
         if(!d.v) return;
         if(!_ver){ _ver = d.v; return; }
         if(d.v !== _ver){ location.reload(true); }
@@ -2585,8 +2763,7 @@ async def _scene_control(scene: dict):
             paused[fid] = True
         if flow.get("updated_at"):
             stamps.append(flow["updated_at"])
-        for pid in (flow.get("pancarte_ids") or []):
-            pan_ids.add(pid)
+        pan_ids.update(flow_pancarte_ids(flow))
     for pid in pan_ids:
         pan = await find_owned("pancartes", owner, pid)
         if pan and pan.get("updated_at"):
@@ -2599,6 +2776,19 @@ async def public_version(token: str):
     scene = await _get_public_scene(token)
     v, trig, stops, paused = await _scene_control(scene)
     return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+@api_router.get("/public/scene/{token}/control")
+async def public_control(token: str):
+    """What was pressed for the flows in this scene. Asked every second, so only what is needed."""
+    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "user_id": 1, "flows.flow_id": 1})
+    if not scene:
+        raise HTTPException(status_code=404, detail="Scene not found")
+    ids = [pl["flow_id"] for pl in scene.get("flows") or [] if isinstance(pl.get("flow_id"), str)]
+    flows = await db.flows.find({"id": {"$in": ids}, "user_id": scene.get("user_id")},
+                                {"_id": 0, "id": 1, "manual_trigger": 1, "manual_stop": 1, "paused": 1, "live": 1}).to_list(200)
+    return JSONResponse({f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
+                                   "paused": bool(f.get("paused")), "live": f.get("live")} for f in flows},
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 @api_router.get("/public/overlay/{token}/version")
 async def public_overlay_version(token: str):
@@ -2636,7 +2826,7 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         for trig in flow.get("triggers") or []:
             if trig.get("type") == "data":
                 await add_key(trig.get("sourceId"), trig.get("fieldKey"))
-        for pid in flow.get("pancarte_ids", []):
+        for pid in flow_pancarte_ids(flow):
             pan = await find_owned("pancartes", owner, pid)
             if not pan:
                 continue
@@ -2818,7 +3008,7 @@ async def _public_ticker(scene: dict, form_id: str, requested: Optional[list]) -
     elements = list(scene.get("elements") or [])
     for pl in scene.get("flows") or []:
         flow = await find_owned("flows", owner, pl.get("flow_id"))
-        for pid in (flow or {}).get("pancarte_ids") or []:
+        for pid in flow_pancarte_ids(flow):
             elements += (await find_owned("pancartes", owner, pid) or {}).get("elements") or []
     chosen = [(e.get("props") or {}).get("fields") or [] for e in elements
               if e.get("type") == "ticker" and (e.get("props") or {}).get("formId") == form_id]

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Play, RotateCcw, Square } from "lucide-react";
+import { Play, Radio, RotateCcw, Square } from "lucide-react";
 import AppLayout from "@/components/AppLayout";
 import LiveMonitor from "@/components/LiveMonitor";
 import { EmptyState, RowButton } from "@/components/shell/Overview";
@@ -10,7 +10,7 @@ import { TriggerChip, TriggerChips } from "@/components/flow/TriggerChip";
 import { KINDS } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { useWorkspace } from "@/context/WorkspaceContext";
-import { describeTrigger, flowSeconds, flowTriggers, plannedRuns, waitsFor } from "@/lib/flow";
+import { flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
@@ -40,7 +40,7 @@ function FlowRow({ row, plan, span, now, ctx, controls }) {
   const live = runs.find((r) => r.from <= now && r.to > now);
   const next = runs.find((r) => r.from > now);
   const waits = waitsFor(flow, ctx);
-  const status = !enabled ? "Off in this scene" : flow.paused ? "Stopped" : live ? "On screen" : next ? `in ${fmtCountdown(next.from - now)}` : waits ? "Waiting" : "";
+  const status = !enabled ? "Off in this scene" : flow.paused ? "Stopped" : flow.live?.state === "live" ? "Played live" : live ? "On screen" : next ? `in ${fmtCountdown(next.from - now)}` : waits ? "Waiting" : "";
   const idle = !enabled ? "" : flow.paused ? "Stopped. Resume it to let the triggers work again." : !(flow.pancarte_ids || []).length ? "No overlays in this flow yet." : waits ? `Waits for: ${waits}` : flowTriggers(flow).length ? "Nothing in this period." : "Starts by hand.";
   return (
     <div className={`${COLS} items-center py-2 border-t border-zinc-100 ${enabled ? "" : "opacity-50"}`} data-testid={`tl-flow-${flow.id}`}>
@@ -55,7 +55,8 @@ function FlowRow({ row, plan, span, now, ctx, controls }) {
         {enabled && (flow.paused
           ? <RowButton icon={RotateCcw} aria-label={`Resume ${flow.name}`} title="Resume" onClick={() => controls.resume(flow)} data-testid={`tl-resume-${flow.id}`} />
           : <>
-              <RowButton icon={Play} aria-label={`Play ${flow.name} now`} title="Play now" onClick={() => controls.play(flow)} data-testid={`tl-play-${flow.id}`} />
+              <RowButton icon={Play} aria-label={`Play ${flow.name} now`} title="Play on time" onClick={() => controls.play(flow)} data-testid={`tl-play-${flow.id}`} />
+              <RowButton icon={Radio} aria-label={`Play ${flow.name} live`} title="Play live" onClick={() => nav(`/flows/${flow.id}/live`)} />
               <RowButton icon={Square} aria-label={`Stop ${flow.name}`} title="Stop" onClick={() => controls.stop(flow)} data-testid={`tl-stop-${flow.id}`} />
             </>)}
       </div>
@@ -110,7 +111,7 @@ export default function Timeline() {
     return [scene.id, plannedRuns(unique.map((r) => r.flow), Object.fromEntries(unique.map((r) => [r.flow.id, flowSeconds(r.flow, r.disabled)])), span.from, span.to)];
   })), [rows, span]);
 
-  const flowsData = useMemo(() => Object.fromEntries(flows.map((f) => [f.id, { flow: f, pancartes: (f.pancarte_ids || []).map((id) => panById[id]).filter(Boolean) }])), [flows, panById]);
+  const flowsData = useMemo(() => Object.fromEntries(flows.map((f) => [f.id, { flow: f, pancartes: flowOverlayIds(f).map((id) => panById[id]).filter(Boolean) }])), [flows, panById]);
   const busy = rows.filter((r) => r.flows.length || r.elements.length);
   const loose = flows.filter((f) => !scenes.some((s) => (s.flows || []).some((p) => p.flow_id === f.id)));
 

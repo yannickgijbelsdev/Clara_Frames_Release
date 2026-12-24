@@ -62,3 +62,37 @@ def test_same_overlay_twice_keeps_its_own_position(victim):
     flow = make(victim, [], pancarte_ids=[pid, pid], durations=[3, 9])
     html = victim.get(f"/api/public/scene/{scene_with(victim, flow['id'])}/overlay").text
     assert re.findall(r'"_pos": (\d)', html) == ["0", "1"]
+
+
+def overlays(c, names):
+    return [c.post("/api/pancartes", json={"name": n, "elements": []}).json()["id"] for n in names]
+
+
+def test_live_steps_reach_the_overlay(victim, attacker):
+    a, b = overlays(victim, "ab")
+    fid = make(victim, [], pancarte_ids=[a, b])["id"]
+    token = scene_with(victim, fid)
+    control = lambda: victim.get(f"/api/public/scene/{token}/control").json()[fid]
+    live = lambda **body: victim.post(f"/api/flows/{fid}/live", json=body)
+    assert control() == {"trigger": 0, "stop": 0, "paused": False, "live": None}
+    assert live(action="go", pos=1).status_code == 409
+    first = live(action="start").json()["live"]
+    second = live(action="go", pos=1).json()["live"]
+    assert second["ts"] > first["ts"] and second["run"] == first["run"]
+    assert control()["live"] == second
+    assert live(action="go", pos=2).status_code == 400
+    assert live(action="auto").json()["live"]["state"] == "auto"
+    live(action="start")
+    victim.post(f"/api/flows/{fid}/stop")
+    assert control()["live"] is None and control()["paused"] is True
+    assert attacker.post(f"/api/flows/{fid}/live", json={"action": "start"}).status_code == 404
+    assert attacker.get(f"/api/public/scene/{scene_with(attacker, fid)}/control").json() == {}
+
+
+def test_random_places_and_overlay_intro_only_use_own_overlays(victim, attacker):
+    a, b, c = overlays(victim, ["MineA", "MineB", "MineC"])
+    theirs, = overlays(attacker, ["TheirSecret"])
+    flow = make(victim, [], pancarte_ids=[a], pools=[[b, theirs]], intro={"pancarteId": c, "seconds": 2},
+                outro={"pancarteId": theirs}, transition={"pancarteId": {"$ne": ""}})
+    html = victim.get(f"/api/public/scene/{scene_with(victim, flow['id'])}/overlay").text
+    assert all(n in html for n in ("MineA", "MineB", "MineC")) and "TheirSecret" not in html
