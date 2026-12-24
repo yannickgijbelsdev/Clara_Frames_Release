@@ -12,10 +12,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { Trash2, ShieldCheck, ShieldOff, UserPlus } from "lucide-react";
 
-const ACCESS = [
+const ROLES = [
+  { id: "admin", label: "Admin", hint: "Can do everything, manages the users and switches between the modes. Has environments of their own." },
   ...Object.entries(MODES).map(([id, m]) => ({ id, label: m.label, hint: `${m.hint} Works in your environments.` })),
   { id: "user", label: "Own account", hint: "Can do everything, but in environments of their own. Does not see yours." },
-  { id: "admin", label: "Admin", hint: "Can do everything in environments of their own, and manages the users." },
 ];
 const EMPTY = { email: "", password: "", name: "", role: "presenter" };
 
@@ -34,7 +34,7 @@ export default function Users() {
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
   };
   const changeRole = async (id, role) => {
-    try { await api.put(`/users/${id}`, { role }); toast.success("Access changed"); load(); }
+    try { await api.put(`/users/${id}`, { role }); toast.success("Role changed"); load(); }
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
   };
   const remove = async (id) => {
@@ -43,7 +43,7 @@ export default function Users() {
   };
 
   return (
-    <AppLayout title="Users" subtitle={`${users.length} user(s) — manage who can access Clara Frames`}
+    <AppLayout title="Users and roles" subtitle={`${users.length} user(s) — manage who can access Clara Frames`}
       actions={<PrimaryButton icon={UserPlus} data-testid="new-user-btn" onClick={() => setOpen(true)}>Add user</PrimaryButton>}>
 
       <div className="clara-card divide-y divide-zinc-100">
@@ -62,14 +62,24 @@ export default function Users() {
               <div className="text-sm text-zinc-500 truncate">{u.email}{u.works_for && `, works in the environments of ${u.works_for}`}</div>
             </div>
             <Select value={u.role} onValueChange={(v) => changeRole(u.id, v)}>
-              <SelectTrigger data-testid={`role-${u.id}`} className="rounded-xl w-40 shrink-0 ml-auto" aria-label={`Access of ${u.name || u.email}`}><SelectValue /></SelectTrigger>
-              <SelectContent>{ACCESS.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
+              <SelectTrigger data-testid={`role-${u.id}`} className="rounded-xl w-40 shrink-0 ml-auto" aria-label={`Role of ${u.name || u.email}`}><SelectValue /></SelectTrigger>
+              <SelectContent>{ROLES.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
             </Select>
             <button data-testid={`del-user-${u.id}`} disabled={u.id === user?.id} onClick={() => remove(u.id)}
               className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30 disabled:hover:bg-transparent shrink-0"><Trash2 className="h-4 w-4" /></button>
           </motion.div>
         ))}
       </div>
+
+      <h2 className="mt-7 mb-3 text-[15px] font-semibold text-zinc-900">What each role can do</h2>
+      <dl className="clara-card divide-y divide-zinc-100" data-testid="role-guide">
+        {ROLES.map((r) => (
+          <div key={r.id} className="px-5 py-3 sm:flex sm:gap-4">
+            <dt className="w-32 shrink-0 text-sm font-medium text-zinc-900">{r.label}</dt>
+            <dd className="text-[13px] text-zinc-500">{r.hint}</dd>
+          </div>
+        ))}
+      </dl>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -78,12 +88,12 @@ export default function Users() {
             <div className="space-y-1.5"><Label>Name</Label><Input data-testid="user-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div className="space-y-1.5"><Label>Email</Label><Input data-testid="user-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
             <div className="space-y-1.5"><Label>Temporary password (at least 10 characters)</Label><Input data-testid="user-password" type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label>Access</Label>
+            <div className="space-y-1.5"><Label>Role</Label>
               <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v })}>
                 <SelectTrigger data-testid="user-role"><SelectValue /></SelectTrigger>
-                <SelectContent>{ACCESS.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
+                <SelectContent>{ROLES.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
               </Select>
-              <p className="text-xs text-zinc-500">{ACCESS.find((a) => a.id === form.role).hint}</p></div>
+              <p className="text-xs text-zinc-500">{ROLES.find((a) => a.id === form.role).hint}</p></div>
             <p className="text-xs text-zinc-400">The user sets up their authenticator app (2FA) on first login.</p>
             <div className="flex justify-end gap-2 pt-1">
               <SecondaryButton onClick={() => setOpen(false)}>Cancel</SecondaryButton>

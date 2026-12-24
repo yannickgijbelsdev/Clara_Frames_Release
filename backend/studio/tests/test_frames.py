@@ -1,9 +1,12 @@
 """Telling Clara Frames which input is live, against a small stand-in for the website."""
 import http.server
+import io
 import json
 import threading
+import time
 
 import pytest
+from PIL import Image
 
 from clara_studio.engine import Problem
 from test_broadcast import engine, wait_for  # noqa: F401
@@ -13,6 +16,7 @@ class Frames(http.server.ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.news, self.answer = [], 200
+        self.pictures, self.watched = [], False
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
 
@@ -21,12 +25,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert self.path == "/api/studio/live"
-        self.server.news.append((self.headers["Authorization"], body))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.startswith("/api/studio/picture?computer="):
+            self.server.pictures.append((self.headers["Authorization"], body))
+        else:
+            assert self.path == "/api/studio/live"
+            self.server.news.append((self.headers["Authorization"], json.loads(body)))
+        answer = json.dumps({"watched": self.server.watched}).encode()
         self.send_response(self.server.answer)
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
+        self.wfile.write(answer)
 
 
 @pytest.fixture
@@ -60,3 +69,22 @@ def test_the_live_input_is_told(engine, frames):  # noqa: F811
     frames.answer = 401
     engine.take(two)
     assert wait_for(lambda: engine.state()["frames"] is None, 3)
+
+
+def test_pictures_only_when_someone_looks(engine, frames):  # noqa: F811
+    engine.take(engine.add_input("test", "Bars"))
+    engine.connect_frames(f"http://127.0.0.1:{frames.server_port}", "cfst_key", "account")
+    assert wait_for(lambda: frames.news and engine.picture, 5)
+    time.sleep(1)
+    assert frames.pictures == []
+    frames.watched = True
+    assert wait_for(lambda: len(frames.pictures) > 5, 8)
+    key, jpeg = frames.pictures[-1]
+    picture = Image.open(io.BytesIO(jpeg)).convert("RGB")
+    assert key == "Bearer cfst_key" and picture.size == (480, 270) and len(jpeg) < 100_000
+    assert wait_for(lambda: Image.open(io.BytesIO(frames.pictures[-1][1])).convert("RGB").getpixel((100, 50))[0] > 150, 5)  # yellow bar
+    frames.watched = False
+    time.sleep(2.5)
+    count = len(frames.pictures)
+    time.sleep(1)
+    assert len(frames.pictures) == count

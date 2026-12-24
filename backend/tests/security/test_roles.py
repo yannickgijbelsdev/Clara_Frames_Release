@@ -25,7 +25,7 @@ def rights_of(route):
     for dep in route.dependant.dependencies:
         if dep.call.__qualname__ == "allow.<locals>.check":
             return dep.call.__closure__[0].cell_contents
-        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user"):
+        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user", "get_studio_user"):
             return dep.call.__name__
     return None
 
@@ -39,7 +39,7 @@ def every_route():
 def test_every_endpoint_says_who_may_use_it():
     """A new endpoint without a right would be open to a presenter."""
     own_login = {"change_password", "update_profile", "reset_2fa", "confirm_2fa", "regen_backup_codes", "me", "upload_file"}
-    open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root", "studio_live"}
+    open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root"}
     for route in every_route():
         name, right = route.endpoint.__name__, rights_of(route)
         if right is None:
@@ -47,7 +47,7 @@ def test_every_endpoint_says_who_may_use_it():
         elif right in ("get_session_user", "get_current_user"):
             assert name in own_login, name
         else:
-            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user"), name
+            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user", "get_studio_user"), name
 
 
 @pytest.mark.parametrize("role", ["operator", "editor", "presenter"])
@@ -151,6 +151,27 @@ def test_the_studio_tells_presenters_which_camera_is_live(api, boss, victim):
     # Without the right to use the studio, its key stops too.
     boss.put(f"/api/users/{oid}", json={"role": "presenter"})
     assert studio.post("/api/studio/live", json=news).status_code == 403
+
+
+def test_presenters_see_the_live_picture(api, boss, victim):
+    presenter, _ = member(api, boss, "presenter")
+    studio = api.session()
+    jpeg, url = b"\xff\xd8\xff" + b"picture", "/api/studio/picture"
+    assert studio.post(url, content=jpeg).status_code == 401
+    studio.headers["Authorization"] = f"Bearer {boss.post('/api/studio/link').json()['key']}"
+    news = {"computer": "PC", "camera": "Camera 1"}
+    assert studio.post("/api/studio/live", json=news).json() == {"watched": False}
+    assert presenter.get(url, params={"computer": "PC"}).status_code == 204
+    assert studio.post("/api/studio/live", json=news).json() == {"watched": True}
+    for wrong in (b"", b"<html>", jpeg + b"x" * 200 * 1024):
+        assert studio.post(url, params={"computer": "PC"}, content=wrong).status_code == 400
+    assert studio.post(url, params={"computer": "PC"}, content=jpeg).json() == {"watched": True}
+    r = presenter.get(url, params={"computer": "PC"})
+    assert r.content == jpeg and r.headers["content-type"] == "image/jpeg"
+    assert presenter.get(url, params={"computer": "PC", "after": r.headers["x-picture"]}).status_code == 204
+    assert victim.get(url, params={"computer": "PC"}).status_code == 204
+    assert api.session().get(url).status_code == 401 and presenter.post(url, content=jpeg).status_code == 401
+    assert "picture" not in presenter.get("/api/studio/live").text and "watched" not in presenter.get("/api/studio/live").text
 
 
 def test_the_stream_deck_follows_the_access(api, boss):

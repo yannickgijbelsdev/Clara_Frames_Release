@@ -55,7 +55,7 @@ export default function Presenter() {
     <AppLayout>
       <div className="mx-auto max-w-[860px]" data-testid="presenter-page">
         <h1 className="sr-only">Presenter</h1>
-        <LiveCamera className="sticky top-0 z-10 mb-6" />
+        <LiveCamera className="mb-6 [@media(min-height:640px)]:sticky top-0 z-10" />
         <div className="mb-3 flex items-center gap-3">
           <h2 className="mr-auto text-[17px] font-semibold text-zinc-900">Messages</h2>
           {fresh.size > 0 && <button type="button" onClick={() => setFresh(new Set())} className="text-[13px] font-medium text-zinc-500 hover:text-zinc-900">Mark {fresh.size} as seen</button>}

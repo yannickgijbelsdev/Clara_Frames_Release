@@ -96,7 +96,7 @@ export default function Shell() {
               </span>
             )}
             <div className="ml-auto flex items-center gap-2 sm:gap-2.5 min-w-0">
-              <div className="hidden xl:block"><ModeSwitch /></div>
+              <ModeSwitch />
               {mode.shows("/messages") && <button type="button" onClick={() => nav("/messages")} aria-label={unread ? `Messages, ${unread} unread` : "Messages"} className={`${roundButton} hidden sm:flex`}>
                 <Inbox className="w-[18px] h-[18px]" />
                 {unread > 0 && (
@@ -131,7 +131,6 @@ export default function Shell() {
           <MenuSwitcher onNew={newEnv} />
           <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"><X className="w-5 h-5" /></button>
         </div>
-        <div className="mb-4"><ModeSwitch size="sm" onChange={() => setMenuOpen(false)} /></div>
         <nav className="flex-1 overflow-y-auto panel-scroll space-y-0.5">
           {items.map(({ to, label, icon: Icon, active, badge }) => (
             <NavLink key={to} to={to} className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors ${active ? "bg-brand-500/10 text-brand-600" : "text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50"}`}>

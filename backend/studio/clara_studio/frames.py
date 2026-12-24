@@ -1,18 +1,24 @@
-"""Tells Clara Frames which input is live, so a presenter can see it on another device."""
+"""Tells Clara Frames which input is live and shows a small picture of it, for a presenter on another device."""
+import io
 import json
 import logging
 import socket
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+
+from PIL import Image
 
 from . import __version__
 
 log = logging.getLogger("studio")
 
 LOOK = 0.2      # seconds between two looks at the mixer
-REPEAT = 5      # seconds after which the same news is told again, so Clara Frames knows the Studio still runs
+REPEAT = 2      # seconds after which the same news is told again, so Clara Frames knows the Studio still runs
+PICTURE = 0.2   # seconds between two pictures. Small ones, the broadcast needs the connection more
+PICTURE_SIZE = (480, 270)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -23,20 +29,31 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
-def tell(url: str, key: str, news: dict):
-    request = urllib.request.Request(f"{url}/api/studio/live", json.dumps(news).encode(), method="POST", headers={
-        "Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": f"ClaraFramesStudio/{__version__}"})
+def tell(url: str, key: str, path: str, body: bytes, kind: str) -> dict:
+    request = urllib.request.Request(url + path, body, method="POST", headers={
+        "Authorization": f"Bearer {key}", "Content-Type": kind, "User-Agent": f"ClaraFramesStudio/{__version__}"})
     with OPENER.open(request, timeout=10) as answer:
-        answer.read()
+        return json.loads(answer.read() or b"{}")
+
+
+def smaller(jpeg: bytes) -> bytes:
+    out = io.BytesIO()
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        picture.draft("RGB", PICTURE_SIZE)
+        picture.resize(PICTURE_SIZE).save(out, "JPEG", quality=60)
+    return out.getvalue()
 
 
 class Reporter:
     def __init__(self, engine):
         self.engine = engine
         self.stopped = threading.Event()
+        self.watched = threading.Event()    # someone looks at the picture
+        self.computer = socket.gethostname()[:200]
 
     def start(self):
         threading.Thread(target=self._loop, name="live for Clara Frames", daemon=True).start()
+        threading.Thread(target=self._picture_loop, name="picture for Clara Frames", daemon=True).start()
 
     def stop(self):
         self.stopped.set()
@@ -44,8 +61,11 @@ class Reporter:
     def news(self) -> dict:
         engine = self.engine
         names = {s["id"]: s["name"] for s in list(engine.conf["inputs"])}
-        return {"computer": socket.gethostname()[:200], "camera": names.get(engine.live), "next": names.get(engine.preview),
+        return {"computer": self.computer, "camera": names.get(engine.live), "next": names.get(engine.preview),
                 "on_air": any(o.state == "running" and o.kind != "record" for o in list(engine.outputs.values()))}
+
+    def _told(self, answer):
+        (self.watched.set if answer.get("watched") else self.watched.clear)()
 
     def _loop(self):
         told, told_at, failed = None, 0, False
@@ -53,12 +73,13 @@ class Reporter:
             link = self.engine.conf["frames"]
             if not link:
                 told = None
+                self.watched.clear()
                 continue
             news = (link["key"], self.news())
             if news == told and time.monotonic() - told_at < REPEAT:
                 continue
             try:
-                tell(link["url"], *news)
+                self._told(tell(link["url"], link["key"], "/api/studio/live", json.dumps(news[1]).encode(), "application/json"))
                 told, told_at, failed = news, time.monotonic(), False
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):  # the Studio page connects it again
@@ -70,4 +91,20 @@ class Reporter:
                 if not failed:
                     log.warning("Clara Frames cannot be told what is live: %s", e)
                 failed = True
+                self.stopped.wait(2)
+
+    def _picture_loop(self):
+        """Only while someone looks. One at a time, so a slow connection gets fewer pictures and no queue."""
+        sent, path = None, f"/api/studio/picture?computer={urllib.parse.quote(self.computer, safe='')}"
+        while not self.stopped.wait(PICTURE):
+            if not self.watched.wait(1):
+                continue
+            link, picture = self.engine.conf["frames"], self.engine.picture
+            if not link or not picture or picture is sent:
+                continue
+            try:
+                self._told(tell(link["url"], link["key"], path, smaller(picture), "image/jpeg"))
+                sent = picture
+            except Exception:  # noqa: BLE001 - the other thread tells what is wrong
+                log.debug("No picture for Clara Frames", exc_info=True)
                 self.stopped.wait(2)

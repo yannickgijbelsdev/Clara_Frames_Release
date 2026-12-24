@@ -106,7 +106,8 @@ class Program(Runner):
         sample = sink.emit("pull-sample")
         if sample:
             buf = sample.get_buffer()
-            self.engine.on_thumb("program", buf.extract_dup(0, buf.get_size()))
+            self.engine.picture = buf.extract_dup(0, buf.get_size())
+            self.engine.on_thumb("program", self.engine.picture)
         return Gst.FlowReturn.OK
 
     def failed(self, message):
@@ -138,6 +139,7 @@ class Engine:
         self.auto_cut = False       # off after a start: somebody has to choose it
         self.director = Director()
         self._cut_at = 0
+        self.picture = None         # the newest JPEG of the broadcast itself
         self.reporter = Reporter(self)
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None

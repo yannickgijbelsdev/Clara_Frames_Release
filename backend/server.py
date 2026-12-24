@@ -3260,24 +3260,56 @@ async def link_studio(user: dict = Depends(allow("studio"))):
         "created_at": datetime.now(timezone.utc).isoformat()})
     return {"key": key, "account": user["id"]}
 
-@api_router.post("/studio/live")
-async def studio_live(body: StudioLive, request: Request):
+async def get_studio_user(request: Request) -> dict:
     refused = HTTPException(status_code=401, detail="This Studio is not connected with Clara Frames")
     key = request.headers.get("Authorization", "").removeprefix("Bearer ")
     doc = await db.studio_keys.find_one({"hash": sha256_hex(key)}) if key.startswith(STUDIO_KEY_PREFIX) else None
     user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
     if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
         raise refused
-    user = as_account(await get_current_user(account_out(user)), "studio")
+    return as_account(await get_current_user(account_out(user)), "studio")
+
+def _seconds_ago(seconds: float) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(seconds=seconds)
+
+async def _is_watched(user: dict, computer: str) -> bool:
+    return bool(await db.studio_live.find_one({"user_id": user["id"], "computer": computer, "watched_at": {"$gt": _seconds_ago(10)}}))
+
+@api_router.post("/studio/live")
+async def studio_live(body: StudioLive, user: dict = Depends(get_studio_user)):
+    """The answer tells if someone looks, so the Studio only sends pictures when it has a use."""
     await db.studio_live.update_one({"user_id": user["id"], "computer": body.computer}, {"$set": {
         "camera": body.camera, "next": body.next, "on_air": body.on_air, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
-    return {"ok": True}
+    return {"watched": await _is_watched(user, body.computer)}
 
 @api_router.get("/studio/live")
 async def get_studio_live(user: dict = Depends(allow("messages"))):
-    since = datetime.now(timezone.utc) - timedelta(seconds=STUDIO_SILENT)
-    return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": since}},
-                                     {"_id": 0, "user_id": 0, "seen_at": 0}).sort("computer", 1).to_list(20)
+    return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}},
+                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0}).sort("computer", 1).to_list(20)
+
+MAX_LIVE_PICTURE = 200 * 1024
+Computer = Annotated[str, Query(max_length=200)]
+
+@api_router.post("/studio/picture")
+async def studio_picture(request: Request, computer: Computer = "", user: dict = Depends(get_studio_user)):
+    """The newest small picture of the broadcast. It takes the place of the one before."""
+    jpeg = await request.body()
+    if len(jpeg) > MAX_LIVE_PICTURE or not jpeg.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=400, detail="This is not a small JPEG picture")
+    await db.studio_pictures.update_one({"user_id": user["id"], "computer": computer}, {"$set": {
+        "jpeg": jpeg, "number": time.time_ns() // 1000, "at": datetime.now(timezone.utc)}}, upsert=True)
+    return {"watched": await _is_watched(user, computer)}
+
+@api_router.get("/studio/picture")
+async def get_studio_picture(computer: Computer = "", after: int = 0, user: dict = Depends(allow("messages"))):
+    """The newest picture, or nothing when it is still the one with number `after`."""
+    mine = {"user_id": user["id"], "computer": computer}
+    await db.studio_live.update_one({**mine, "$or": [{"watched_at": None}, {"watched_at": {"$lt": _seconds_ago(3)}}]},
+                                    {"$set": {"watched_at": datetime.now(timezone.utc)}})
+    doc = await db.studio_pictures.find_one({**mine, "number": {"$ne": after}, "at": {"$gt": _seconds_ago(STUDIO_SILENT)}})
+    if not doc:
+        return Response(status_code=204)
+    return Response(bytes(doc["jpeg"]), media_type="image/jpeg", headers={"X-Picture": str(doc["number"])})
 
 # ---------------------------------------------------------------------------
 # Stream Deck: the plugin and what its keys may do here
@@ -3573,6 +3605,8 @@ async def startup():
     await db.studio_keys.create_index("hash")
     await db.studio_live.create_index([("user_id", 1), ("computer", 1)], unique=True)
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
+    await db.studio_pictures.create_index([("user_id", 1), ("computer", 1)], unique=True)
+    await db.studio_pictures.create_index("at", expireAfterSeconds=60)
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()
