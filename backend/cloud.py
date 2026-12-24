@@ -316,9 +316,10 @@ class Broadcast:
     def _open_page(self, env) -> str:
         """Starts a screen with the browser on it. Returns the name of the screen."""
         width, height = self._size()
+        # The screen is a bit larger: in one of its own size Chromium leaves a black line at the right and the bottom.
         read, write = os.pipe()
         try:
-            self._spawn("screen", ["Xvfb", "-displayfd", str(write), "-screen", "0", f"{width}x{height}x24",
+            self._spawn("screen", ["Xvfb", "-displayfd", str(write), "-screen", "0", f"{width + 8}x{height + 8}x24",
                                    "-nolisten", "tcp", "-nocursor"], pass_fds=(write,))
         finally:
             os.close(write)

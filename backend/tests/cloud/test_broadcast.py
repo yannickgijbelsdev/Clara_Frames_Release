@@ -95,6 +95,8 @@ def measure(file):
     loud = [max(map(abs, sound[i:i + 40])) > 3000 for i in range(0, len(sound) - 40, 40)]
     beeps = [i * 0.005 for i in range(1, len(loud)) if loud[i] and not any(loud[max(0, i - 20):i])]
     corner = tuple(raw("-vf", "crop=100:100:1150:590,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24"))
+    edge = raw("-ss", str(flashes[0] + 0.08), "-vf", "format=gray,crop=1:400:1279:0,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray")
+    assert edge[0] > 200  # the flash reaches the last pixel
     top = raw("-ss", str(flashes[0] + 1), "-vf", "crop=1280:4:0:0,scale=1:1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray")
     return flashes, beeps, corner, top[0]
 
