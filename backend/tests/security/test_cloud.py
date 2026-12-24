@@ -10,6 +10,9 @@ class FakeBroadcast:
         self.state, self.error, self.live_since, self.cpu, self.fps = "starting", "", None, 0, None
         self.stopped = False
 
+    def set_volume(self, volume):
+        self.volume = volume
+
     def sound(self):
         return [(1, -12.0, -14.0)]
 
@@ -176,3 +179,24 @@ def test_only_the_owner_sees_the_sound(api, victim, attacker):
     assert victim.get("/api/cloud/sound").json() == {sid: [[1, -12.0, -14.0]]}
     assert attacker.get("/api/cloud/sound").json() == {}
     assert api.session().get("/api/cloud/sound").status_code == 401
+
+
+def test_the_volume_of_a_broadcast(api, victim, attacker):
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    address = f"/api/cloud/streams/{sid}/volume"
+    assert victim.put(address, json={"volume": 0.5}).json()["volume"] == 0.5
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    tick(api)
+    running = server.BROADCASTS[sid]
+    assert running.spec["volume"] == 0.5
+    victim.put(address, json={"muted": True})
+    assert running.volume == 0
+    assert victim.put(address, json={"muted": False}).json()["volume"] == 0.5 and running.volume == 0.5
+    # Another scene or name leaves the volume alone.
+    scene = victim.get("/api/cloud").json()["streams"][0]["source"]["id"]
+    assert victim.put(f"/api/cloud/streams/{sid}", json=make(victim, name="New", scene=scene, key=None)).status_code == 200
+    assert victim.get("/api/cloud").json()["streams"][0]["volume"] == 0.5
+    assert attacker.put(address, json={"volume": 1}).status_code == 404
+    for bad in (-1, 2, "loud"):
+        assert victim.put(address, json={"volume": bad}).status_code == 422
+    assert running.volume == 0.5

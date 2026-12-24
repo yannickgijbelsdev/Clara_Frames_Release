@@ -144,6 +144,28 @@ def test_to_clara(site):
     assert site.pieces[-1][0].endswith("/stop?source=one")
 
 
+def test_the_volume_changes_while_it_is_on_air(site):
+    b = broadcast(site, kind="clara", url="")
+    assert wait_for(lambda: b.state == "running" and len(b.sound()) == 20, 50), (b.state, b.error)
+    video = b._running["video"].pid
+
+    def loudest(volume):
+        b.set_volume(volume)
+        time.sleep(5)
+        return max(left for _, left, _ in b.sound())
+    normal = loudest(1.0)
+    assert -4 < normal < 0
+    assert abs(normal - loudest(0.25) - 12) < 1
+    assert loudest(0.0) <= -80
+    assert -1 < loudest(1.5) < 0  # limited, not distorted
+    assert b._running["video"].pid == video and b.state == "running"
+    os.killpg(b._running["browser"].pid, 9)  # a fresh start keeps the volume
+    b.volume = 0.25
+    assert wait_for(lambda: b.state == "retrying", 5) and wait_for(lambda: b.state == "running", 50), b.error
+    time.sleep(5)
+    assert abs(normal - max(left for _, left, _ in b.sound()) - 12) < 1
+
+
 def test_a_browser_that_stops_comes_back(site):
     b = broadcast(site, kind="clara", url="")
     assert wait_for(lambda: b.state == "running", 50), (b.state, b.error)

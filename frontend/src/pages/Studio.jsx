@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
+import OutputVolume from "@/components/OutputVolume";
 import VUMeter from "@/components/VUMeter";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { EmptyState, ListCard, ListRow, Pill, RowButton, RowIcon, Section } from "@/components/shell/Overview";
@@ -42,7 +43,7 @@ function Meter({ name, className }) {
   return <div className={className}><VUMeter left={left} right={right} /></div>;
 }
 
-function Monitor({ title, name, live = false, tag }) {
+function Monitor({ title, name, live = false, tag, children }) {
   return (
     <div className={`clara-card overflow-hidden p-2 ${live ? "ring-2 ring-rose-500" : "ring-2 ring-emerald-500/70"}`}>
       <div className="flex items-center gap-2 px-2 pb-2 pt-1">
@@ -54,6 +55,7 @@ function Monitor({ title, name, live = false, tag }) {
         {live && <Meter name="program" className="absolute bottom-3 right-3 top-3 w-3.5" />}
         {!name && <span className="absolute inset-0 flex items-center justify-center text-[13px] text-zinc-400">Choose an input below</span>}
       </Picture>
+      {children}
     </div>
   );
 }
@@ -708,7 +710,9 @@ export default function Studio({ operator = false }) {
               <SecondaryButton className="justify-center lg:w-full" disabled={!state.preview} data-testid="studio-fade" onClick={() => run(send("take", { fade: true }))}>Fade</SecondaryButton>
               <SecondaryButton className="justify-center lg:w-full" disabled={!state.live} onClick={() => run(send("fade_to_black"))}>To black</SecondaryButton>
             </div>
-            <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"} />
+            <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"}>
+              {state.volume != null && <OutputVolume className="px-2 pb-1 pt-2" volume={state.volume} muted={state.muted} name="the broadcast" testId="studio-volume" onChange={(changes) => run(send("set_volume", changes))} />}
+            </Monitor>
           </div>
 
           {(state.paused_until || state.auto_cut) && (

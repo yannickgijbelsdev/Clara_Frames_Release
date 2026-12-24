@@ -117,6 +117,25 @@ def test_switching_and_recording(engine):
     assert wait_for(lambda: sum(pixel(engine, 0.05, 0.3)) < 30)
 
 
+def test_the_volume_of_the_whole_broadcast(engine):
+    engine.take(engine.add_input("test", "Test"))
+
+    def level():
+        time.sleep(1)
+        return engine.levels()["program"][0]
+    assert wait_for(lambda: max(engine.levels()["program"] or [-90]) > -40)
+    normal = level()
+    engine.set_volume(volume=0.5)
+    assert abs(normal - level() - 6) < 1
+    engine.set_volume(muted=True)
+    assert level() < -80
+    engine.set_volume(muted=False)
+    assert abs(normal - level() - 6) < 1
+    assert engine.state()["volume"] == 0.5 and not engine.state()["muted"]
+    engine.set_volume(volume=9)
+    assert engine.conf["volume"] == 1.5
+
+
 def test_stream_comes_back_after_the_connection_breaks(engine, tmp_path):
     engine.take(engine.add_input("test", "Bars"))
     port = free_port()

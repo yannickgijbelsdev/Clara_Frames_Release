@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api, { apiErr } from "@/lib/api";
 import ClaraTarget from "@/components/ClaraTarget";
+import OutputVolume from "@/components/OutputVolume";
 import VUMeter from "@/components/VUMeter";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
@@ -122,6 +123,8 @@ function StreamCard({ stream, sound, sources, onEdit, onStop, onChange, act }) {
         </div>
         <div className="text-[12px] text-zinc-500">To {place} · {stream.format.replace("p25", "p")}</div>
         <SourceSelect className="max-w-sm" sources={sources} value={sourceId(stream.source)} testId={`cloud-show-${stream.id}`} onChange={(v) => onChange(stream, { source: toSource(v) })} />
+        <OutputVolume className="max-w-sm" volume={stream.volume} muted={stream.muted} name={stream.name} testId={`cloud-volume-${stream.id}`}
+          onChange={(changes) => act("put", `/cloud/streams/${stream.id}/volume`, changes)} />
         {stream.error && <p className="text-[12px] text-rose-600" data-testid={`cloud-error-${stream.id}`}>{stream.error}.{stream.on ? " It keeps trying." : ""}</p>}
         {live && stream.fps != null && stream.fps < 18 && (
           <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. Choose something calmer, or broadcast it from a computer with a graphics card.</p>

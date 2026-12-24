@@ -39,6 +39,7 @@ MAX_MEMORY = 3 * 2**30  # one broadcast. A page that keeps growing gets a fresh 
 NO_PAGE_AFTER = 40      # seconds without a sign of life from the page
 NO_VIDEO_AFTER = 20
 SOUND_DELAY = 0.09      # seconds that the browser and the screen need to draw a picture
+LIMIT = "aresample=async=1000,alimiter=limit=0.95:level=0:latency=1"
 PACKAGES = ("chromium", "xvfb", "pulseaudio", "fonts-liberation", "fonts-noto-color-emoji")
 BROWSERS = ("chromium", "google-chrome")
 ACCOUNT = "clarastream"  # the browser runs as this user, who can't read the secrets of the server
@@ -181,6 +182,7 @@ class Broadcast:
         self.state, self.error = "starting", ""   # starting, running, retrying, stopped
         self.live_since = None
         self.cpu = self.memory = 0
+        self.volume = 0.0 if spec.get("muted") else spec.get("volume", 1.0)
         self.fps = None                 # pictures per second that the page can draw
         self.levels = deque(maxlen=20)  # (number, dB left, dB right), ten a second
         self.heard = 0                  # when the last one came
@@ -192,6 +194,7 @@ class Broadcast:
         self._cpu_before = None
         self._frames = (0, 0)
         self._level = 0
+        self._mixer = threading.Lock()
         self._said = []
         self._sender = None
         self._over = True
@@ -216,6 +219,22 @@ class Broadcast:
     def sound(self) -> list:
         """The sound that goes out, of the last two seconds. Empty when nothing goes out."""
         return list(self.levels) if time.monotonic() - self.heard < 2 else []
+
+    def set_volume(self, volume: float):
+        """Changes what goes out at once, without a gap."""
+        self.volume = volume
+        if "sound" in self._running:
+            self._set_volume()
+
+    def _set_volume(self) -> bool:
+        with self._mixer:  # the newest one wins
+            try:
+                return subprocess.run(["pactl", "set-sink-volume", "out", f"{self.volume:.4f}"], timeout=5, **self._limits(),
+                                      env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.folder),
+                                           "PULSE_SERVER": f"unix:{self.folder / 'sound'}"},
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
 
     # -- all of it
     def _loop(self):
@@ -262,9 +281,11 @@ class Broadcast:
             raise Problem("The screen on the server did not start")
         sound = self.folder / "sound"
         self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
-                              "--load=module-null-sink sink_name=out rate=48000 channels=2",
+                              # Decimals leave room above the maximum, for who turns the volume up. FFmpeg limits it.
+                              "--load=module-null-sink sink_name=out format=float32le rate=48000 channels=2",
                               f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
         self._until(sound.exists, 10, "The sound on the server did not start")
+        self._until(self._set_volume, 10, "The sound on the server did not start")
         env = {"DISPLAY": f":{display}", "PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
         self.seen = time.monotonic()
         self._spawn("browser", [
@@ -335,11 +356,11 @@ class Broadcast:
                 "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-bf", "0", "-g", str(fps * 2), "-sc_threshold", "0",
                 "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", "aresample=async=1000", *to,
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", LIMIT, *to,
                 # FFmpeg keeps its outputs together, so with fewer pictures the meter would move in jumps.
                 "-map", "0:v", "-vf", "fps=2,scale=480:-2", "-q:v", "6", "-update", "1", "-atomic_writing", "1", "-y",
                 str(self.folder / "picture.jpg"),
-                "-map", "1:a", "-af", "asetnsamples=4800,astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=Peak_level,"
+                "-map", "1:a", "-af", f"{LIMIT},asetnsamples=4800,astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=Peak_level,"
                 rf"ametadata=mode=print:file=pipe\\:{meter_in}:direct=1", "-f", "null", "-"], env, pass_fds=(write, meter_in), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         finally:
             os.close(write)
@@ -428,11 +449,13 @@ class Broadcast:
         return (0, 0, FORMATS[self.spec["format"]][2], 1)
 
     # -- processes
-    def _spawn(self, name, args, env=None, **options):
+    @staticmethod
+    def _limits() -> dict:
         account = _account()
-        options = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options}
-        if account:
-            options.update(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+        return {"user": account.pw_uid, "group": account.pw_gid, "extra_groups": []} if account else {}
+
+    def _spawn(self, name, args, env=None, **options):
+        options = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options, **self._limits()}
         cores = ",".join(map(str, CORES))
         process = self._running[name] = subprocess.Popen(
             ["nice", "-n", "10", "taskset", "-c", cores, *args], cwd=self.folder, stdin=subprocess.DEVNULL, start_new_session=True,

@@ -57,7 +57,7 @@ class Program(Runner):
             "t. ! queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! video/x-raw,framerate=[0/1,25/1] ! "
             "videoconvertscale ! video/x-raw,width=960,height=540,colorimetry=1:4:0:0 ! jpegenc quality=75 ! "
             "appsink name=thumb sync=false emit-signals=true max-buffers=1 drop=true "
-            f"audiomixer name=amix force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} ! {AUDIO_CAPS} ! level interval=100000000 ! "
+            f"audiomixer name=amix force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} ! {AUDIO_CAPS} ! volume name=master ! level interval=100000000 ! "
             "queue ! appsink name=audio sync=false emit-signals=true max-buffers=100 drop=true "
             # Black and silence, so there is always a broadcast, also without any input.
             f"videotestsrc is-live=true pattern=black ! video/x-raw,format=A420,{size},colorimetry=bt709 ! queue ! mix. "
@@ -75,6 +75,8 @@ class Program(Runner):
         for s in self.slots:
             s.video_pad.set_property("alpha", 0.0)
             s.audio_pad.set_property("volume", 0.0)
+        self.master = get("master")
+        self.set_volume()
         for i, s in enumerate(self.overlay_slots):
             s.video_pad.set_property("alpha", 0.0)
             s.video_pad.set_property("zorder", 100 + i)
@@ -85,6 +87,9 @@ class Program(Runner):
         self.engine.base_time = CLOCK.get_time()
         pipeline.set_base_time(self.engine.base_time)
         return pipeline
+
+    def set_volume(self):
+        self.master.set_property("volume", 0.0 if self.engine.conf["muted"] else self.engine.conf["volume"])
 
     def on_playing(self):
         self.state, self.error = "running", ""
@@ -387,6 +392,16 @@ class Engine:
             self.preview, self.live = self.live or self.preview, None
             self._fade = self.conf["transition_ms"] / 1000
             self.on_change()
+
+    def set_volume(self, volume=None, muted=None, **_):
+        """Of the whole broadcast, for all outputs together."""
+        with self.lock:
+            if volume is not None:
+                self.conf["volume"] = clamp(volume, 0, 1.5)
+            if muted is not None:
+                self.conf["muted"] = bool(muted)
+            self.program.set_volume()
+            self._save()
 
     def set_transition(self, ms):
         with self.lock:
@@ -746,6 +761,7 @@ class Engine:
         return {
             "format": conf["format"], "formats": list(FORMATS), "bitrate": conf["bitrate"],
             "record_dir": conf["record_dir"], "transition_ms": conf["transition_ms"],
+            "volume": conf["volume"], "muted": conf["muted"],
             "live": self.live, "preview": self.preview,
             "auto_cut": {**conf["auto_cut"], "on": self.auto_cut, "speaking": list(self.director.speaking) if self.auto_cut else []},
             "talk": {**conf["talk"], "mics": self.talk_mics(), "talking": self.talking, "hands_on": self.hands_on},

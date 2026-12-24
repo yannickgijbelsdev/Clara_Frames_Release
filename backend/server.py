@@ -4894,6 +4894,7 @@ def _cloud_view(doc: dict) -> dict:
     """What the page may know. The stream key never leaves the server."""
     running = BROADCASTS.get(doc["id"])
     out = {k: doc.get(k) for k in ("id", "workspace_id", "name", "source", "background", "sound_url", "format", "dest", "on", "notes")}
+    out.update(volume=doc.get("volume", 1.0), muted=doc.get("muted", False))
     out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None)
     if doc.get("on"):
         out.update(state="starting", error="")
@@ -4975,6 +4976,19 @@ async def update_cloud_stream(sid: str, body: CloudInput, user: dict = Depends(a
         fields.setdefault("key", "")  # a saved key never goes to another server
     await db.cloud_streams.update_one({"id": sid}, {"$set": fields})
     return _cloud_view({**old, **fields})
+
+class CloudVolume(BaseModel):
+    volume: Optional[float] = Field(None, ge=0, le=1.5)
+    muted: Optional[bool] = None
+
+@api_router.put("/cloud/streams/{sid}/volume")
+async def set_cloud_volume(sid: str, body: CloudVolume, user: dict = Depends(allow("studio"))):
+    """How loud it goes out. Also while it is on air."""
+    doc = {**await _my_broadcast(sid, user), **body.model_dump(exclude_none=True)}
+    await db.cloud_streams.update_one({"id": sid}, {"$set": {k: doc[k] for k in ("volume", "muted") if k in doc}})
+    if running := BROADCASTS.get(sid):
+        await asyncio.to_thread(running.set_volume, 0.0 if doc.get("muted") else doc.get("volume", 1.0))
+    return _cloud_view(doc)
 
 @api_router.delete("/cloud/streams/{sid}")
 async def delete_cloud_stream(sid: str, user: dict = Depends(allow("studio"))):
@@ -5178,6 +5192,7 @@ async def _start_broadcast(doc: dict):
         await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": str(e)}})
         return
     spec = {"id": doc["id"], "user_id": doc["user_id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
+            "volume": doc.get("volume", 1.0), "muted": doc.get("muted", False),
             "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
     broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, _cloud_page(doc["page_token"]), key)
     broadcast.start()
