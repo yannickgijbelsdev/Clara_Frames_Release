@@ -92,11 +92,11 @@ export function useStudio() {
 }
 
 // dB per channel to 0..1 for the meters: -60 dB is empty, 0 dB is full.
+export const meterPart = (db) => Math.min(1, Math.max(0, (db + 60) / 60));
 export function useLevel(name) {
   const levels = useSyncExternalStore(subscribeLevels, () => connection.levels);
   const [left = -90, right = left] = levels[name] || [];
-  const part = (db) => Math.min(1, Math.max(0, (db + 60) / 60));
-  return [part(left), part(right)];
+  return [meterPart(left), meterPart(right)];
 }
 
 /** Live pictures of an input, or of the broadcast itself with the name "program". */

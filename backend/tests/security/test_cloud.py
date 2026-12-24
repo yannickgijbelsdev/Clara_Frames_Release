@@ -7,8 +7,11 @@ import server
 class FakeBroadcast:
     def __init__(self, spec, page, key):
         self.spec, self.page, self.key = spec, page, key
-        self.state, self.error, self.live_since, self.cpu = "starting", "", None, 0
+        self.state, self.error, self.live_since, self.cpu, self.fps = "starting", "", None, 0, None
         self.stopped = False
+
+    def sound(self):
+        return [(1, -12.0, -14.0)]
 
     def start(self):
         self.state = "running"
@@ -85,7 +88,9 @@ def test_from_start_to_stop(api, victim, monkeypatch):
     assert running.key == "top-secret" and running.page == "https://testserver" + page
     now = api.session().get(page + "/now").json()
     assert now["src"].startswith("/api/public/scene/") and (now["width"], now["height"]) == (1920, 1080)
-    assert victim.get("/api/cloud").json()["streams"][0]["state"] == "running"
+    api.session().get(page + "/now?fps=3.5")
+    shown = victim.get("/api/cloud").json()["streams"][0]
+    assert shown["state"] == "running" and shown["fps"] == 3.5
     # What it shows can change on air, where it goes can't.
     other = make(victim, key=None, background="#112233")
     assert victim.put(f"/api/cloud/streams/{sid}", json=other).status_code == 200
@@ -162,3 +167,12 @@ def test_a_video_of_the_library(api, victim, attacker):
     page = api.session().get("/api/public/cloud/" + stored(api, sid)["page_token"] + "/now").json()["src"]
     r = api.session().get(page)
     assert r.status_code == 200 and "a.mp4" in r.text and "<script>" not in r.text and "muted" not in r.text
+
+
+def test_only_the_owner_sees_the_sound(api, victim, attacker):
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    tick(api)
+    assert victim.get("/api/cloud/sound").json() == {sid: [[1, -12.0, -14.0]]}
+    assert attacker.get("/api/cloud/sound").json() == {}
+    assert api.session().get("/api/cloud/sound").status_code == 401

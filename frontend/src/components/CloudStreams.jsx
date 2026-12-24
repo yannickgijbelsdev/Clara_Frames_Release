@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api, { apiErr } from "@/lib/api";
 import ClaraTarget from "@/components/ClaraTarget";
+import VUMeter from "@/components/VUMeter";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { meterPart } from "@/lib/studio";
 import { duration, OUTPUT_STATE, run, SERVERS } from "@/lib/broadcast";
 import { Pencil, Trash2 } from "lucide-react";
 
@@ -64,7 +66,35 @@ function ServerPicture({ id, on }) {
   );
 }
 
-function StreamCard({ stream, sources, onEdit, onStop, onChange, act }) {
+/** The sound that the server sends, ten levels a second. They come once a second, so it runs a second behind. */
+function useSound(on) {
+  const [levels, setLevels] = useState({});
+  useEffect(() => {
+    if (!on) return undefined;
+    const waiting = {}, last = {};
+    let stopped = false, timer;
+    const load = async () => {
+      if (!document.hidden) {
+        const found = await api.get("/cloud/sound").then((r) => r.data, () => ({}));
+        if (stopped) return;
+        Object.keys(waiting).forEach((id) => { if (!found[id]?.length) delete waiting[id]; });
+        Object.entries(found).forEach(([id, list]) => {
+          if (!list.length) return;
+          if (list[list.length - 1][0] < last[id]) last[id] = 0; // the broadcast started again
+          waiting[id] = [...(waiting[id] || []), ...list.filter(([n]) => n > (last[id] || 0))].slice(-15);
+          last[id] = list[list.length - 1][0];
+        });
+      }
+      timer = setTimeout(load, 1000);
+    };
+    load();
+    const play = setInterval(() => setLevels((now) => Object.fromEntries(Object.entries(waiting).map(([id, list]) => [id, list.shift()?.slice(1) || now[id] || [-90, -90]]))), 100);
+    return () => { stopped = true; clearTimeout(timer); clearInterval(play); setLevels({}); };
+  }, [on]);
+  return levels;
+}
+
+function StreamCard({ stream, sound, sources, onEdit, onStop, onChange, act }) {
   const [busy, setBusy] = useState(false);
   const [, tick] = useState(0);
   const live = stream.state === "running";
@@ -80,7 +110,10 @@ function StreamCard({ stream, sources, onEdit, onStop, onChange, act }) {
   const start = async () => { setBusy(true); await act("post", `/cloud/streams/${stream.id}/start`); setBusy(false); };
   return (
     <div className="clara-card flex flex-col gap-4 p-4 sm:flex-row" data-testid={`cloud-${stream.id}`}>
-      <ServerPicture id={stream.id} on={stream.on} />
+      <div className="relative self-start max-sm:w-full">
+        <ServerPicture id={stream.id} on={stream.on} />
+        {live && <div className="absolute bottom-2 right-2 top-2 w-3" title={sound ? "Sound that goes out" : "No sound measured"} data-testid={`cloud-sound-${stream.id}`}><VUMeter left={meterPart(sound?.[0] ?? -90)} right={meterPart(sound?.[1] ?? -90)} /></div>}
+      </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-semibold text-zinc-900">{stream.name}</span>
@@ -90,6 +123,9 @@ function StreamCard({ stream, sources, onEdit, onStop, onChange, act }) {
         <div className="text-[12px] text-zinc-500">To {place} · {stream.format.replace("p25", "p")}</div>
         <SourceSelect className="max-w-sm" sources={sources} value={sourceId(stream.source)} testId={`cloud-show-${stream.id}`} onChange={(v) => onChange(stream, { source: toSource(v) })} />
         {stream.error && <p className="text-[12px] text-rose-600" data-testid={`cloud-error-${stream.id}`}>{stream.error}.{stream.on ? " It keeps trying." : ""}</p>}
+        {live && stream.fps != null && stream.fps < 18 && (
+          <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. Choose something calmer, or broadcast it from a computer with a graphics card.</p>
+        )}
         {!stream.error && note && <p className="text-[12px] text-amber-700">{new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: {note.text}</p>}
       </div>
       <div className="flex items-start gap-2">
@@ -118,6 +154,8 @@ function StreamDialog({ stream, sources, sites, workspaceId, reload, onClose }) 
     return answer;
   }, [reload]);
   const picked = form.source && sources[form.source.kind]?.find((s) => s.id === form.source.id);
+
+  const missing = !picked ? "Choose what to show at On screen." : to === "clara" && !on && !clara.endpoint ? "Choose a video endpoint of Clara." : "";
 
   const save = async (e) => {
     e.preventDefault();
@@ -183,7 +221,8 @@ function StreamDialog({ stream, sources, sites, workspaceId, reload, onClose }) 
             <Input id="cloud-name" maxLength={100} value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder={picked?.name || ""} /></div>
           <div className="flex items-center gap-2 pt-1">
             {!isNew && !on && <RowButton icon={Trash2} danger aria-label="Remove broadcast" onClick={() => run(ask("delete", `/cloud/streams/${stream.id}`).then(reload).then(onClose))} />}
-            <PrimaryButton type="submit" className="ml-auto" disabled={busy || !picked || (to === "clara" && !on && !clara.endpoint)} data-testid="cloud-save">Save</PrimaryButton>
+            <p className="ml-auto text-[12px] text-amber-700" data-testid="cloud-missing">{missing}</p>
+            <PrimaryButton type="submit" disabled={busy || !!missing} data-testid="cloud-save">Save</PrimaryButton>
           </div>
         </form>
       </DialogContent>
@@ -217,6 +256,7 @@ export default function CloudStreams({ workspaceId, scenes }) {
       .then(([overlay, now_playing, media]) => setOthers({ overlay, now_playing, video: media.filter((m) => m.is_video) }));
   }, [workspaceId]);
 
+  const sound = useSound(!!cloud?.streams.some((s) => s.on));
   const act = (method, url, data) => run(ask(method, url, data).then(reload));
   const onChange = (stream, changes) => act("put", `/cloud/streams/${stream.id}`, { ...settings(stream), timezone, key: null, ...changes });
   const close = () => setDialog(null);
@@ -230,7 +270,7 @@ export default function CloudStreams({ workspaceId, scenes }) {
       {cloud.streams.length === 0
         ? <EmptyState title="Broadcast without a computer" hint="Send a scene, an overlay, now playing or a video to YouTube, another service or a video endpoint of Clara. You only need a browser to start it." action={add} />
         : <div className="grid gap-3 xl:grid-cols-2">{cloud.streams.map((s) => (
-          <StreamCard key={s.id} stream={s} sources={sources} act={act} onChange={onChange} onEdit={() => setDialog({ type: "edit", id: s.id })} onStop={() => setDialog({ type: "stop", id: s.id })} />
+          <StreamCard key={s.id} stream={s} sound={sound[s.id]} sources={sources} act={act} onChange={onChange} onEdit={() => setDialog({ type: "edit", id: s.id })} onStop={() => setDialog({ type: "stop", id: s.id })} />
         ))}</div>}
       {dialog?.type === "edit" && (!dialog.id || chosen) && <StreamDialog stream={chosen || {}} sources={sources} sites={cloud.clara} workspaceId={workspaceId} reload={reload} onClose={close} />}
       {dialog?.type === "stop" && chosen && (

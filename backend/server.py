@@ -4894,11 +4894,11 @@ def _cloud_view(doc: dict) -> dict:
     """What the page may know. The stream key never leaves the server."""
     running = BROADCASTS.get(doc["id"])
     out = {k: doc.get(k) for k in ("id", "workspace_id", "name", "source", "background", "sound_url", "format", "dest", "on", "notes")}
-    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0)
+    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None)
     if doc.get("on"):
         out.update(state="starting", error="")
         if running:
-            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu)
+            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps)
     return out
 
 async def _my_broadcast(sid: str, user: dict) -> dict:
@@ -4949,6 +4949,11 @@ async def list_cloud(workspace_id: Optional[str] = None, user: dict = Depends(al
 async def _cloud_used(but: str = "") -> int:
     on = await db.cloud_streams.find({"on": True, "id": {"$ne": but}}, {"format": 1}).to_list(100)
     return sum(cloud.FORMATS[d["format"]][4] for d in on)
+
+@api_router.get("/cloud/sound")
+async def cloud_sound(user: dict = Depends(allow("studio"))):
+    """The sound of my broadcasts for the meters. Asked every second, so it doesn't touch the broadcasts in the database."""
+    return {sid: b.sound() for sid, b in list(BROADCASTS.items()) if b.spec["user_id"] == user["id"]}
 
 @api_router.post("/cloud/streams")
 async def create_cloud_stream(body: CloudInput, user: dict = Depends(allow("studio"))):
@@ -5099,8 +5104,12 @@ function listen(){
   var a=sound=new Audio(playing), again=function(){ if(sound===a){ sound=null; setTimeout(function(){ if(!sound&&playing) listen(); }, 3000); } };
   a.onerror=again; a.onended=again; a.play().catch(again);
 }
+// Counts how often the page is really drawn. A page that is too heavy can't keep up.
+var drawn=0, counted=performance.now(), fps='';
+(function draw(){ drawn++; requestAnimationFrame(draw); })();
 function ask(){
-  fetch(location.pathname+'/now',{cache:'no-store'}).then(function(r){ return r.ok?r.json():null; }).then(function(now){ if(now) show(now); })
+  var t=performance.now(); if(t-counted>4000){ fps='?fps='+(drawn*1000/(t-counted)).toFixed(1); drawn=0; counted=t; }
+  fetch(location.pathname+'/now'+fps,{cache:'no-store'}).then(function(r){ return r.ok?r.json():null; }).then(function(now){ if(now) show(now); })
     .catch(function(){}).then(function(){ setTimeout(ask,1000); });
 }
 ask();
@@ -5125,10 +5134,10 @@ async def public_cloud_page(token: str):
     return HTMLResponse(CLOUD_HTML, headers=OVERLAY_HEADERS)
 
 @api_router.get("/public/cloud/{token}/now")
-async def public_cloud_now(token: str):
+async def public_cloud_now(token: str, fps: Optional[float] = Query(None, ge=0, le=1000)):
     doc = await _cloud_by_token(token)
     if running := cloud.TRIAL if doc["id"] == "trial" else BROADCASTS.get(doc["id"]):
-        running.seen = time.monotonic()
+        running.seen, running.fps = time.monotonic(), fps
     if doc["id"] == "trial":
         return {"src": f"/api/public/cloud/{token}/video", "width": 1920, "height": 1080, "background": "#000000", "sound": ""}
     kind = doc["source"]["kind"]
@@ -5168,7 +5177,7 @@ async def _start_broadcast(doc: dict):
     except cloud.Problem as e:
         await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": str(e)}})
         return
-    spec = {"id": doc["id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
+    spec = {"id": doc["id"], "user_id": doc["user_id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
             "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
     broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, _cloud_page(doc["page_token"]), key)
     broadcast.start()

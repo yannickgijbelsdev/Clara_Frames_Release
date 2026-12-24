@@ -107,7 +107,13 @@ def test_to_a_stream_server(site, tmp_path):
     receiver = receive(tmp_path / "out.flv", 19350, 14)
     b = broadcast(site, url="rtmp://127.0.0.1:19350/live")
     assert wait_for(lambda: b.state == "running", 40), (b.state, b.error)
-    receiver.wait(30)
+    heard = {}
+    while receiver.poll() is None:
+        heard.update({n: (left, right) for n, left, right in b.sound()})
+        time.sleep(0.5)
+    loud = [n for n, (left, right) in heard.items() if left > -10 and right > -10]
+    assert len(heard) > 60 and 0.05 < len(loud) / len(heard) < 0.4, heard  # 0.2 of every 2 seconds
+    assert min(left for left, _ in heard.values()) <= -60
     flashes, beeps, corner, top = measure(tmp_path / "out.flv")
     print("flashes", flashes, "beeps", beeps, "corner", corner, "cores", b.cpu, "MB", b.memory / 1e6)
     assert len(flashes) >= 4
@@ -124,7 +130,7 @@ def test_to_a_stream_server(site, tmp_path):
     folder = b.folder
     assert b.picture()[:2] == b"\xff\xd8"
     b.stop()
-    assert b.state == "stopped" and not folder.exists() and not left_over()
+    assert b.state == "stopped" and not b.sound() and not folder.exists() and not left_over()
 
 
 def test_to_clara(site):

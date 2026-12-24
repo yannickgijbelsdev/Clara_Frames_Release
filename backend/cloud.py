@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,7 +31,9 @@ log = logging.getLogger("cloud")
 FORMATS = {"720p25": (1280, 720, 25, 2500, 1), "1080p25": (1920, 1080, 25, 4500, 2)}
 CAPACITY = int(os.environ.get("CLOUD_CAPACITY", "2"))
 _cpus = sorted(os.sched_getaffinity(0))
-CORES = _cpus[-min(max(2, len(_cpus) // 4), 6):]
+# A page is drawn without a graphics card, so that needs cores. Everything here has a low priority (nice),
+# so the other websites on the server go first on these cores too.
+CORES = _cpus[-min(max(2, len(_cpus) // 2), 12):]
 TOO_BUSY = 0.8          # of all processor cores, before a new broadcast is refused
 MAX_MEMORY = 3 * 2**30  # one broadcast. A page that keeps growing gets a fresh browser
 NO_PAGE_AFTER = 40      # seconds without a sign of life from the page
@@ -148,7 +151,7 @@ class Tools:
                 time.sleep(1)
             time.sleep(8)
             works = trial.state == "running"
-            self.check = {"works": works, "server_percent": round(100 * trial.cpu / (os.cpu_count() or 1), 1),
+            self.check = {"works": works, "pictures_per_second": trial.fps, "server_percent": round(100 * trial.cpu / (os.cpu_count() or 1), 1),
                           **({} if works else {"error": trial.error})}
         finally:
             trial.stop()
@@ -178,6 +181,9 @@ class Broadcast:
         self.state, self.error = "starting", ""   # starting, running, retrying, stopped
         self.live_since = None
         self.cpu = self.memory = 0
+        self.fps = None                 # pictures per second that the page can draw
+        self.levels = deque(maxlen=20)  # (number, dB left, dB right), ten a second
+        self.heard = 0                  # when the last one came
         self.dropped = self.sent = 0
         self.seen = time.monotonic()    # the last sign of life from the page
         self.folder = None
@@ -185,6 +191,7 @@ class Broadcast:
         self._running = {}              # name -> process
         self._cpu_before = None
         self._frames = (0, 0)
+        self._level = 0
         self._said = []
         self._sender = None
         self._over = True
@@ -206,6 +213,10 @@ class Broadcast:
         except (OSError, TypeError):
             return None
 
+    def sound(self) -> list:
+        """The sound that goes out, of the last two seconds. Empty when nothing goes out."""
+        return list(self.levels) if time.monotonic() - self.heard < 2 else []
+
     # -- all of it
     def _loop(self):
         wait = 2
@@ -226,7 +237,8 @@ class Broadcast:
             log.warning("Broadcast %s: %s", self.spec["id"], self.error)
             wait = 2 if time.monotonic() - began > 60 else min(wait * 2, 30)
             self._stop.wait(wait)
-        self.state, self.live_since, self.cpu, self.memory = "stopped", None, 0, 0
+        self.state, self.live_since, self.cpu, self.memory, self.fps = "stopped", None, 0, 0, None
+        self.heard = 0
 
     def _run_once(self):
         if not TOOLS.ready():
@@ -260,6 +272,8 @@ class Broadcast:
             "--window-position=0,0", f"--window-size={width},{height}", "--force-device-scale-factor=1",
             # Its own sandbox needs rights that a container does not have. It runs as a user without any.
             "--no-sandbox", "--test-type", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
+            # WebGL without a graphics card. Without this a page with WebGL stays empty.
+            "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
             "--disable-infobars", "--no-first-run", "--no-default-browser-check", "--noerrdialogs", "--hide-scrollbars",
             "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-component-update",
@@ -310,6 +324,7 @@ class Broadcast:
                   dest["url"] + (f"/{self.key}" if self.key else "")]
         self._frames, self._said = (0, time.monotonic()), []
         read, write = os.pipe()
+        meter, meter_in = os.pipe()
         try:
             process = self._spawn("video", [
                 "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-stats_period", "1", "-progress", f"pipe:{write}",
@@ -321,19 +336,23 @@ class Broadcast:
                 "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", "aresample=async=1000", *to,
-                "-map", "0:v", "-vf", "fps=1/2,scale=480:-2", "-q:v", "6", "-update", "1", "-atomic_writing", "1", "-y",
-                str(self.folder / "picture.jpg")], env, pass_fds=(write,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                # FFmpeg keeps its outputs together, so with fewer pictures the meter would move in jumps.
+                "-map", "0:v", "-vf", "fps=2,scale=480:-2", "-q:v", "6", "-update", "1", "-atomic_writing", "1", "-y",
+                str(self.folder / "picture.jpg"),
+                "-map", "1:a", "-af", "asetnsamples=4800,astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=Peak_level,"
+                rf"ametadata=mode=print:file=pipe\\:{meter_in}:direct=1", "-f", "null", "-"], env, pass_fds=(write, meter_in), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         finally:
             os.close(write)
+            os.close(meter_in)
         sender = self._sender = Sender(self) if clara else None
         readers = [threading.Thread(target=f, args=a, daemon=True) for f, a in (
-            (self._read_progress, (read,)), (self._read_errors, (process.stderr,)), (self._read_pieces, (process.stdout, sender)))]
+            (self._read_progress, (read,)), (self._read_levels, (meter,)), (self._read_errors, (process.stderr,)), (self._read_pieces, (process.stdout, sender)))]
         for r in readers:
             r.start()
         try:
             while not self._stop.wait(1):
                 if process.poll() is not None:
-                    readers[1].join(2)
+                    readers[2].join(2)
                     raise Problem(self._why())
                 count, at = self._frames
                 if time.monotonic() - at > NO_VIDEO_AFTER:
@@ -343,7 +362,7 @@ class Broadcast:
                 self._check()
             self._end("video")
             if sender and self._over:
-                readers[2].join(3)
+                readers[3].join(3)
                 sender.finish(8)
         finally:
             if sender:
@@ -359,6 +378,21 @@ class Broadcast:
                     self._frames = (int(value), time.monotonic())
                 elif name == "total_size" and value.isdigit() and not self._sender:
                     self.sent = int(value)
+
+    def _read_levels(self, read):
+        left = -90
+        with os.fdopen(read) as lines:
+            for line in lines:  # lavfi.astats.1.Peak_level=-12.345, or -inf when it is silent
+                found = re.match(r"lavfi\.astats\.([12])\.Peak_level=(\S+)", line)
+                if not found:
+                    continue
+                level = float(found[2]) if re.fullmatch(r"-?[\d.]+", found[2]) else -90
+                if found[1] == "1":
+                    left = level
+                else:
+                    self._level += 1
+                    self.levels.append((self._level, round(left, 1), round(level, 1)))
+                    self.heard = time.monotonic()
 
     def _read_errors(self, stream):
         for line in stream:

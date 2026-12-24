@@ -5,7 +5,11 @@ import { Check, ChevronDown, ChevronUp } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-const Select = SelectPrimitive.Root
+// Inside a form, Radix reports an empty choice when its value is set before the options are there (they
+// still load). Nobody can choose an empty option, so that must never clear what was saved.
+const Select = ({ onValueChange, ...props }) => (
+  <SelectPrimitive.Root onValueChange={(value) => value !== "" && onValueChange?.(value)} {...props} />
+)
 
 const SelectGroup = SelectPrimitive.Group
 
