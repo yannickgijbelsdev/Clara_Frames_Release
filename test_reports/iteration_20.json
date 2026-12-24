@@ -16,7 +16,7 @@
   ],
   "updated_files": [],
   "success_rate": {"backend": "100%", "frontend": "100%"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP(NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY)",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP(<removed>)",
   "seed_data_creation": "Used pre-existing font 8b5c7acc-3535-4f28-a7f0-ab44fcac26ee (BebasNeue) and scene token 9bb47ee998a448e497b5264caab6c2f8 in workspace 83e9d223-ae96-4e12-a0ff-198a959582c5.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

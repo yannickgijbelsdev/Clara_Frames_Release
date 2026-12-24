@@ -1,5 +1,5 @@
 {
-  "summary": "Full backend + frontend test of vMix Overlay Studio. 29 pytest tests all pass (auth incl. MFA login/register/setup-verify, wrong password/wrong code 401, sources CRUD incl. builtin_weather/builtin_time/custom with open-meteo, sources/test resolves numeric temperature, scenes CRUD, all public vMix endpoints /data.json /data.xml /overlay /values.json /settings return valid data without auth, regenerate-token invalidates the old public link). Frontend Playwright test also passed the full happy path: MFA login (TOTP from JBSWY3DPEHPK3PXP) reaches /dashboard, Scenes page opens editor, all 5 add-element buttons (text, clock, image, timed_text, api_field) add elements and show the properties-panel, Save works, Export navigates to /export with all 4 URL codes (overlay/datajson/dataxml/settings) and regen-token-btn changes the token in place. Sources page create flow works and shows 'Source saved' toast.",
+  "summary": "Full backend + frontend test of vMix Overlay Studio. 29 pytest tests all pass (auth incl. MFA login/register/setup-verify, wrong password/wrong code 401, sources CRUD incl. builtin_weather/builtin_time/custom with open-meteo, sources/test resolves numeric temperature, scenes CRUD, all public vMix endpoints /data.json /data.xml /overlay /values.json /settings return valid data without auth, regenerate-token invalidates the old public link). Frontend Playwright test also passed the full happy path: MFA login (TOTP from <removed>) reaches /dashboard, Scenes page opens editor, all 5 add-element buttons (text, clock, image, timed_text, api_field) add elements and show the properties-panel, Save works, Export navigates to /export with all 4 URL codes (overlay/datajson/dataxml/settings) and regen-token-btn changes the token in place. Sources page create flow works and shows 'Source saved' toast.",
   "backend_issues": {"critical": [], "minor": []},
   "frontend_issues": {
     "ui_bugs": [],
@@ -23,10 +23,10 @@
   ],
   "updated_files": ["/app/backend/tests/backend_test.py"],
   "success_rate": {"backend": "100% (29/29)", "frontend": "100% (all critical selectors and flows verified)"},
-  "test_credentials": "admin@example.com / admin123, TOTP secret JBSWY3DPEHPK3PXP (from /app/memory/test_credentials.md).",
+  "test_credentials": "admin@example.com / <removed>, TOTP secret <removed> (from /app/memory/test_credentials.md).",
   "seed_data_creation": "Tests create TEST_-prefixed sources and scene. Cleanup fixture deletes created sources. Test scene is deleted at end of TestScenes.",
   "retest_needed": false,
   "main_agent_can_self_test": true,
-  "context_for_next_testing_agent": "Backend test file at /app/backend/tests/backend_test.py uses pyotp against ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP. Uses requests.Session for the admin cookie jar. Open-meteo is real – if it's flaky, TestSources.test_test_source_weather may need retry. Frontend uses httpOnly cookies with samesite=none/secure; test only via https public URL, not localhost.",
+  "context_for_next_testing_agent": "Backend test file at /app/backend/tests/backend_test.py uses pyotp against ADMIN_TOTP_SECRET=<removed>. Uses requests.Session for the admin cookie jar. Open-meteo is real – if it's flaky, TestSources.test_test_source_weather may need retry. Frontend uses httpOnly cookies with samesite=none/secure; test only via https public URL, not localhost.",
   "rca of the issue": "N/A – no bugs found."
 }

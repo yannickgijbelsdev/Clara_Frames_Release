@@ -15,11 +15,11 @@ EXPECTED_ISSUER = "Clara Frames"
 FORBIDDEN_ISSUER = "vMix Overlay Studio"
 
 ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASSWORD = "admin123"
-ADMIN_SECRET = "JBSWY3DPEHPK3PXP"
+ADMIN_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+ADMIN_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 YANNICK_EMAIL = "yannick.gijbels@koodh.com"
-YANNICK_PASSWORD = "KYLovie13monx"
+YANNICK_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
 
 
 def _assert_issuer(otpauth_url: str):
@@ -31,17 +31,6 @@ def _assert_issuer(otpauth_url: str):
     assert label.startswith(f"{EXPECTED_ISSUER}:"), f"Label prefix wrong: {label!r}"
     qs = parse_qs(parsed.query)
     assert qs.get("issuer") == [EXPECTED_ISSUER], f"issuer query wrong: {qs.get('issuer')}"
-
-
-# ---- (a) Register flow ----
-def test_register_returns_clara_frames_issuer():
-    email = f"test_totp_{uuid.uuid4().hex[:10]}@example.com"
-    r = requests.post(f"{API}/auth/register", json={"email": email, "password": "TestPass123!"})
-    assert r.status_code in (200, 201), f"register failed: {r.status_code} {r.text}"
-    data = r.json()
-    assert "otpauth_url" in data, f"missing otpauth_url: {data}"
-    assert "qr" in data
-    _assert_issuer(data["otpauth_url"])
 
 
 # ---- (b) Login setup path (yannick - not yet MFA-set) ----
@@ -86,13 +75,13 @@ def test_2fa_reset_returns_clara_frames_issuer():
     r2 = session.post(f"{API}/auth/mfa/verify", json={"mfa_ticket": ticket, "code": code})
     assert r2.status_code == 200, f"mfa verify failed: {r2.text}"
 
-    r3 = session.post(f"{API}/auth/2fa/reset")
+    r3 = session.post(f"{API}/auth/2fa/reset", json={"current_password": ADMIN_PASSWORD})
     assert r3.status_code == 200, f"2fa/reset failed: {r3.status_code} {r3.text}"
     data = r3.json()
     assert "otpauth_url" in data, f"missing otpauth_url: {data}"
     _assert_issuer(data["otpauth_url"])
 
-    # Restore admin's original TOTP secret so future tests still work with JBSWY3DPEHPK3PXP.
+    # Restore admin's original TOTP secret so future tests still work with <removed>.
     # The reset endpoint replaced the secret; put the known one back via DB.
     import asyncio
     from motor.motor_asyncio import AsyncIOMotorClient

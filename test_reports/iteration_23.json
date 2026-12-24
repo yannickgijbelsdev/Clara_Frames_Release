@@ -23,7 +23,7 @@
     "/app/backend/tests/test_schedule_countdown.py"
   ],
   "success_rate": {"backend": "100%", "frontend": "100%"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP(NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY)",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP(<removed>)",
   "seed_data_creation": "Transient test flows TEST_sched_everymin / TEST_sched_times / TEST_once_flow / TEST_sched_overlay_check — all deleted at end of each test. UI test left the existing 'Sched Test' flow (35024371-eb4d-4169-91f1-54260aa8658b) back on scheduleMode='everyMin', scheduleEveryMin=15, showCountdown=true (same state as before), label 'Volgende show' (user had set it). One ephemeral '09:30' time was added during the times-mode persistence test and then reverted (mode set back to everyMin + saved).",
   "retest_needed": false,
   "main_agent_can_self_test": true,

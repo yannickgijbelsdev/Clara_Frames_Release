@@ -18,7 +18,7 @@
   ],
   "updated_files": [],
   "success_rate": { "backend": "100%", "frontend": "100%" },
-  "test_credentials": "admin@example.com / admin123, TOTP JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed>, TOTP <removed>",
   "seed_data_creation": "Created 1 temp PNG upload via S3 and deleted it at end of test; also 1 mp4 stub in pytest (cleaned up).",
   "retest_needed": false,
   "should_main_agent_self_test": false,

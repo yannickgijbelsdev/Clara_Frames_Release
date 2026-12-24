@@ -29,10 +29,10 @@
     "/app/backend/tests/test_new_features.py (new)"
   ],
   "success_rate": {"backend": "100% (53/53)", "frontend": "100% (all data-testids and flows verified: bug fix, workspaces, per-element outputs, dashboard, users, settings)"},
-  "test_credentials": "admin@example.com / admin123, TOTP secret JBSWY3DPEHPK3PXP. 2FA reset tests run on freshly registered throwaway users (per instructions) — admin secret preserved.",
+  "test_credentials": "admin@example.com / <removed>, TOTP secret <removed>. 2FA reset tests run on freshly registered throwaway users (per instructions) — admin secret preserved.",
   "seed_data_creation": "Ephemeral test data (TEST_ prefixed workspaces, scenes, sources; test_*@example.com users) is created and cleaned up within tests. Post-run manual cleanup removed lingering TEST_UI_WS workspace and TEST_UI_Scene_v2 scene.",
   "retest_needed": false,
   "main_agent_can_self_test": true,
-  "context_for_next_testing_agent": "Two backend test files now: /app/backend/tests/backend_test.py (regression – auth, sources, scenes, public endpoints) and /app/backend/tests/test_new_features.py (workspaces, per-element outputs, account settings, backup-code login, user management). Both use pyotp against ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP. Do not run 2FA-reset/confirm on admin — the test_new_features.py test uses a freshly registered user via the fresh_user fixture. Run with `python -m pytest backend/tests/ -v -n 0` (pytest-xdist parallelism is default via pytest.ini but disabled here to avoid session-scope fixture duplication).",
+  "context_for_next_testing_agent": "Two backend test files now: /app/backend/tests/backend_test.py (regression – auth, sources, scenes, public endpoints) and /app/backend/tests/test_new_features.py (workspaces, per-element outputs, account settings, backup-code login, user management). Both use pyotp against ADMIN_TOTP_SECRET=<removed>. Do not run 2FA-reset/confirm on admin — the test_new_features.py test uses a freshly registered user via the fresh_user fixture. Run with `python -m pytest backend/tests/ -v -n 0` (pytest-xdist parallelism is default via pytest.ini but disabled here to avoid session-scope fixture duplication).",
   "rca of the issue": "N/A – previously-reported click-deselect bug is fixed and verified. See critical_code_review_comments for new observations worth follow-up."
 }

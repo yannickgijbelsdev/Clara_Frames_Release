@@ -20,7 +20,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_sequence_timing.py"],
   "success_rate": {"backend": "100%", "frontend": "100%"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP(NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY)",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP(<removed>)",
   "seed_data_creation": "Transient test data created inside TestTimingSanity (2 TEST_P* pancartes, 1 TEST_SanityFlow flow, 1 TEST_SanityScene scene) and 1 TEST_Timing_Flow in TestFlowTimingFields — all deleted at the end of each test class. Timing Test flow (93794d1f-4b3c-40f1-9cdf-d3b5492ea439) was re-saved from the UI (same values: item0=5min timed, item1=10s play-out, repeat=interval every 5m).",
   "retest_needed": false,
   "main_agent_can_self_test": true,

@@ -1,12 +1,11 @@
 import "@/App.css";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { WorkspaceProvider } from "@/context/WorkspaceContext";
 import { Toaster } from "@/components/ui/sonner";
 import Shell from "@/components/shell/Shell";
 import { ShellSkeleton } from "@/components/shell/LoadingSkeleton";
 import Login from "@/pages/Login";
-import Register from "@/pages/Register";
 import Dashboard from "@/pages/Dashboard";
 import Scenes from "@/pages/Scenes";
 import SceneEditor from "@/pages/SceneEditor";
@@ -31,8 +30,11 @@ import Users from "@/pages/Users";
 
 function Protected({ children }) {
   const { user } = useAuth();
+  const { pathname } = useLocation();
   if (user === null) return <ShellSkeleton />;
   if (!user) return <Navigate to="/login" replace />;
+  // The server refuses everything else until a leaked password or 2FA secret is renewed.
+  if (user.security_actions?.length && pathname !== "/settings") return <Navigate to="/settings" replace />;
   return children;
 }
 
@@ -52,7 +54,6 @@ function App() {
             <Routes>
               <Route path="/login" element={<Public><Login /></Public>} />
               <Route path="/f/:token" element={<PublicForm />} />
-              <Route path="/register" element={<Public><Register /></Public>} />
               <Route element={<Protected><Shell /></Protected>}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/scenes" element={<Scenes />} />

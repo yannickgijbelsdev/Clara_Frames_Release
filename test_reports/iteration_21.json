@@ -18,7 +18,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_overlay_restructure.py"],
   "success_rate": {"backend": "100%", "frontend": "100%"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP(NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY)",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP(<removed>)",
   "seed_data_creation": "Created and then deleted: 1 TEST_Overlay_1 (pancarte) and 1 TEST_Reeks_UI (flow with durations [8, 3.5], loop=false). Used existing Demo Scene (id=00d3c887-a4fc-4cb5-856c-695caaadd689, token=197f79668c7a450cb48093af6e1a5387) and Demo Reeks with Kaart A/Kaart B overlays for regression + Scene Overview assertions.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

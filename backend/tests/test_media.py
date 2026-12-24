@@ -10,8 +10,8 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL').rstrip('/')
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASSWORD = "admin123"
-ADMIN_TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+ADMIN_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+ADMIN_TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 
 def _tiny_png(w=2, h=2):

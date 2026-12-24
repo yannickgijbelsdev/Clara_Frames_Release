@@ -14,8 +14,8 @@ import requests
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://overlay-settings-hub.preview.emergentagent.com").rstrip("/")
 EMAIL = "yannick.gijbels@koodh.com"
-PASSWORD = "KYLovie13monx"
-TOTP_SECRET = "NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY"
+PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 TARGET_WS = "83e9d223-ae96-4e12-a0ff-198a959582c5"
 
 

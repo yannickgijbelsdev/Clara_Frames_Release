@@ -26,7 +26,7 @@
     "/app/backend/tests/test_uploads.py (new)"
   ],
   "success_rate": {"backend": "100% (5/5 upload tests; prior 53 regression tests untouched)", "frontend": "100% on upload wiring (image element, timed_text photo, settings avatar). One minor UX gap on header refresh after save."},
-  "test_credentials": "admin@example.com / admin123, TOTP secret JBSWY3DPEHPK3PXP.",
+  "test_credentials": "admin@example.com / <removed>, TOTP secret <removed>.",
   "seed_data_creation": "Uploaded 3 tiny (~70-byte) real PNG objects to Hetzner S3 (bucket koodh-clara, uploads/{admin_id}/*.png|.jpg). These are not auto-cleaned; consider a manual purge or an admin cleanup endpoint (see code review).",
   "retest_needed": false,
   "main_agent_can_self_test": true,

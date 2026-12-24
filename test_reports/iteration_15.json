@@ -18,7 +18,7 @@
     "/app/test_reports/iteration_15.json"
   ],
   "success_rate": {"backend": "100% (9/9)", "frontend": "100%"},
-  "test_credentials": "admin@example.com / admin123 + TOTP JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed> + TOTP <removed>",
   "seed_data_creation": "TEST_UICheckbox form + 2 submissions (checked/unchecked) created; form deleted post-test (cascades submissions). TEST_CheckboxField + TEST_ScalarRegression pytest fixtures teardown via DELETE.",
   "retest_needed": false,
   "should_main_agent_self_test": true,

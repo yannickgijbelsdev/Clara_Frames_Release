@@ -17,7 +17,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_anim_bg.py (new)"],
   "success_rate": {"backend": "100% (5/5 new; prior 62 tests untouched)", "frontend": "100% on the two new features + regression on element add + property-panel selection"},
-  "test_credentials": "admin@example.com / admin123, TOTP secret JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed>, TOTP secret <removed>",
   "seed_data_creation": "Test scenes were created and cleaned up (TEST_AnimBG_Scene, TEST_AnimBG_Regress, TEST_FE_Anim all deleted). No S3 uploads this iteration.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

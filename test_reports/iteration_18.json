@@ -16,7 +16,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_scene_flows_live.py"],
   "success_rate": {"backend": "100% (10/10)", "frontend": "100% (all flows verified end-to-end)"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP <removed>",
   "seed_data_creation": "Created and TORE DOWN: form 004ac700, submission 8c835f48, pancartes b8a9d2ca & 76fca883, flow a28d3a6a, scene 0c43a8c2 inside workspace 83e9d223-ae96-4e12-a0ff-198a959582c5.",
   "retest_needed": false,
   "should_main_agent_self_test": true,

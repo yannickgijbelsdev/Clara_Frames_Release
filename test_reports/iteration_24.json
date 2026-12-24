@@ -16,7 +16,7 @@
     "/app/backend/tests/test_trigger_sources.py"
   ],
   "success_rate": {"backend": "100%", "frontend": "100%"},
-  "test_credentials": "yannick.gijbels@koodh.com / KYLovie13monx + TOTP(NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY)",
+  "test_credentials": "yannick.gijbels@koodh.com / <removed> + TOTP(<removed>)",
   "seed_data_creation": "Temporary scene (TEST_ui_scene) + flow (TEST_ui_flow) created via API for UI test, then deleted at end of run. Backend pytest also created and deleted TEST_openmeteo/TEST_nowplaying/TEST_trigger_flow/TEST_pub_trigger_* resources. No persistent seed data left behind.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

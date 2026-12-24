@@ -20,7 +20,7 @@ export function WorkspaceProvider({ children }) {
     });
   }, []);
 
-  useEffect(() => { if (user) load(); }, [user, load]);
+  useEffect(() => { if (user && !user.security_actions?.length) load(); }, [user, load]);
 
   const setCurrent = (id) => { setCurrentState(id); localStorage.setItem("ws", id); };
 

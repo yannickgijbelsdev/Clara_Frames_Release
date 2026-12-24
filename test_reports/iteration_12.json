@@ -11,7 +11,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_song_pick.py"],
   "success_rate": {"backend": "100% (7/7)", "frontend": "100%"},
-  "test_credentials": "admin@example.com / admin123 + TOTP JBSWY3DPEHPK3PXP (consumed).",
+  "test_credentials": "admin@example.com / <removed> + TOTP <removed> (consumed).",
   "seed_data_creation": "Created TEST_SongPickUI form + one submission via UI/page.request during flow; deleted TEST_ form afterwards (cascade removes its submission).",
   "retest_needed": false,
   "should_main_agent_self_test": true,

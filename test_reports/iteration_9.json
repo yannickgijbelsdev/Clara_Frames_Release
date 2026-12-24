@@ -24,7 +24,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_pancartes_flows.py"],
   "success_rate": { "backend": "100%", "frontend": "100%" },
-  "test_credentials": "admin@example.com / admin123, TOTP JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed>, TOTP <removed>",
   "seed_data_creation": "All test data prefixed TEST_ and cleaned up after each run (both pytest module teardown and Playwright cleanup step delete every TEST_ pancarte/flow/scene).",
   "retest_needed": false,
   "should_main_agent_self_test": false,

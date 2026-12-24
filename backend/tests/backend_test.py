@@ -10,8 +10,8 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://overlay-settings-hub
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASSWORD = "admin123"
-ADMIN_TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+ADMIN_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+ADMIN_TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 
 def _totp():
@@ -67,29 +67,9 @@ class TestAuth:
         r = requests.get(f"{API}/auth/me", timeout=10)
         assert r.status_code == 401
 
-    def test_register_and_setup_verify(self):
-        email = f"test_{uuid.uuid4().hex[:8]}@example.com"
-        r = requests.post(f"{API}/auth/register", json={"email": email, "password": "Pass1234!", "name": "Test"}, timeout=10)
-        assert r.status_code == 200, r.text
-        data = r.json()
-        assert "secret" in data and "qr" in data and data["qr"].startswith("data:image/png")
-        secret = data["secret"]
-        # login before setup -> should get mfa_setup_required
-        r2 = requests.post(f"{API}/auth/login", json={"email": email, "password": "Pass1234!"}, timeout=10)
-        assert r2.status_code == 200
-        assert r2.json().get("mfa_setup_required") is True
-        # setup verify
-        code = pyotp.TOTP(secret).now()
-        s = requests.Session()
-        r3 = s.post(f"{API}/auth/mfa/setup-verify", json={"email": email, "password": "Pass1234!", "code": code}, timeout=10)
-        assert r3.status_code == 200, r3.text
-        # after enabling mfa, login should now return mfa_required
-        r4 = requests.post(f"{API}/auth/login", json={"email": email, "password": "Pass1234!"}, timeout=10)
-        assert r4.json().get("mfa_required") is True
-
-    def test_register_duplicate(self):
-        r = requests.post(f"{API}/auth/register", json={"email": ADMIN_EMAIL, "password": "x", "name": "n"}, timeout=10)
-        assert r.status_code == 400
+    def test_registration_is_closed(self):
+        r = requests.post(f"{API}/auth/register", json={"email": "x@example.com", "password": "Pass1234!Pass"}, timeout=10)
+        assert r.status_code in (404, 405)
 
 
 # ------------- Sources -------------

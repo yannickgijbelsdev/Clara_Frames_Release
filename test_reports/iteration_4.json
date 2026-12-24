@@ -21,7 +21,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_video_bg.py (new)"],
   "success_rate": {"backend": "100% (9/9 new video-bg tests; prior 5/5 upload + 53 regression tests untouched)", "frontend": "100% on video-background UI wiring (upload, canvas render, clear, save; properties panel still opens on element select)"},
-  "test_credentials": "admin@example.com / admin123, TOTP secret JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed>, TOTP secret <removed>",
   "seed_data_creation": "Uploaded ~3 tiny (<8KB) real objects to Hetzner S3 bucket koodh-clara (2 .mp4, 1 .webm) under uploads/{admin_id}/. Also created + deleted one TEST_video_bg_scene in Mongo (cleaned up by test). One additional real mp4 remains referenced by the Levensloop scene from the Playwright run — remove manually if desired.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

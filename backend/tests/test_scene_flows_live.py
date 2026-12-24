@@ -8,8 +8,8 @@ import os, uuid, pyotp, pytest, requests
 
 BASE = (os.environ.get("REACT_APP_BACKEND_URL") or open("/app/frontend/.env").read().split("REACT_APP_BACKEND_URL=")[1].split("\n")[0]).strip().rstrip("/")
 EMAIL = "yannick.gijbels@koodh.com"
-PASSWORD = "KYLovie13monx"
-TOTP_SECRET = "NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY"
+PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 WORKSPACE_ID = "83e9d223-ae96-4e12-a0ff-198a959582c5"
 
 

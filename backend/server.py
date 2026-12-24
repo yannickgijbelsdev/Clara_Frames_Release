@@ -9,30 +9,37 @@ import io
 import re
 import uuid
 import base64
+import hashlib
+import ipaddress
+import json
 import secrets
+import socket
+import time
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Any, Dict
+from typing import List, Literal, Optional, Any, Dict
+from urllib.parse import urlsplit
 
 import jwt
 import bcrypt
 import pyotp
 import qrcode
+import qrcode.image.svg
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
-try:
-    from urllib3.util.retry import Retry
-except Exception:  # pragma: no cover
-    Retry = None
+from urllib3.util.retry import Retry
 import boto3
 from botocore.config import Config
 from bson import ObjectId
+from bson.errors import InvalidId
 from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers, MutableHeaders
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
 
@@ -66,7 +73,13 @@ def get_s3():
         )
     return _s3_client
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await startup()
+    yield
+    client.close()
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 api_router = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -75,6 +88,23 @@ logger = logging.getLogger("overlay")
 # ---------------------------------------------------------------------------
 # Auth helpers
 # ---------------------------------------------------------------------------
+
+MIN_PASSWORD_LENGTH = 10
+
+# SHA-256 of credentials that were once committed to this repository. They stay in the git
+# history, so an account that still uses one has to replace it before it can do anything else.
+LEAKED_SHA256 = {
+    "a3d77b1b41209e095518de6e0f6a3cfb02dcd2b08391335d911e47759faa1689",
+    "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9",
+    "de045a46b586c1fe6518517304c10386a0e9b76d09a3eb8cc336609161b458bd",
+    "8be5d113c0871ce1a122d68a7dff940ab7b09ad8dfcfd9a85aa5c1acc026279e",
+}
+
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest()
+
+def is_leaked(value: str) -> bool:
+    return sha256_hex(value) in LEAKED_SHA256
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
@@ -85,34 +115,60 @@ def verify_password(plain: str, hashed: str) -> bool:
     except Exception:
         return False
 
-def create_access_token(user_id: str, email: str) -> str:
-    payload = {"sub": user_id, "email": email, "type": "access",
+def check_new_password(password: str):
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=400, detail="Password can be at most 72 characters")
+    if is_leaked(password):
+        raise HTTPException(status_code=400, detail="This password is known to be leaked, choose another one")
+
+_DUMMY_HASH = hash_password(secrets.token_hex(16))
+
+async def check_credentials(email: str, password: str) -> Optional[dict]:
+    """The user for this e-mail and password. Takes equally long for unknown e-mails,
+    so the response time doesn't tell which accounts exist."""
+    user = await db.users.find_one({"email": email})
+    ok = await asyncio.to_thread(verify_password, password, user["password_hash"] if user else _DUMMY_HASH)
+    return user if user and ok and not user.get("disabled") else None
+
+def create_access_token(user: dict) -> str:
+    payload = {"sub": str(user["_id"]), "type": "access", "jti": uuid.uuid4().hex,
+               "tv": user.get("token_version", 0),
                "exp": datetime.now(timezone.utc) + timedelta(hours=12)}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-def create_refresh_token(user_id: str) -> str:
-    payload = {"sub": user_id, "type": "refresh",
-               "exp": datetime.now(timezone.utc) + timedelta(days=7)}
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-
-def create_mfa_ticket(user_id: str) -> str:
-    payload = {"sub": user_id, "type": "mfa",
+def create_mfa_ticket(user: dict) -> str:
+    payload = {"sub": str(user["_id"]), "type": "mfa", "tv": user.get("token_version", 0),
                "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-def set_auth_cookies(response: Response, user_id: str, email: str):
-    access = create_access_token(user_id, email)
-    refresh = create_refresh_token(user_id)
-    response.set_cookie("access_token", access, httponly=True, secure=True,
-                        samesite="none", max_age=43200, path="/")
-    response.set_cookie("refresh_token", refresh, httponly=True, secure=True,
-                        samesite="none", max_age=604800, path="/")
+def set_auth_cookies(response: Response, user: dict):
+    response.set_cookie("access_token", create_access_token(user), httponly=True, secure=True,
+                        samesite="lax", max_age=43200, path="/")
+    response.delete_cookie("refresh_token", path="/")  # left over from older versions
+
+async def end_other_sessions(user_id: ObjectId, response: Response):
+    """Make every token of this user invalid and give this browser a new one."""
+    await db.users.update_one({"_id": user_id}, {"$inc": {"token_version": 1}})
+    set_auth_cookies(response, await db.users.find_one({"_id": user_id}))
+
+async def use_totp(user: dict, code: str) -> bool:
+    """Check a TOTP code and mark it as used, so an intercepted code can't be used again."""
+    now = int(time.time()) // 30
+    totp = pyotp.TOTP(user["totp_secret"])
+    for step in (now - 1, now, now + 1):
+        if secrets.compare_digest(totp.at(step * 30).encode(), code.encode()):
+            res = await db.users.update_one(
+                {"_id": user["_id"], "$or": [{"totp_last_step": {"$lt": step}}, {"totp_last_step": None}]},
+                {"$set": {"totp_last_step": step}})
+            return res.modified_count == 1
+    return False
 
 def make_qr_data_url(uri: str) -> str:
-    img = qrcode.make(uri)
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathFillImage).save(buf)
+    return "data:image/svg+xml;base64," + base64.b64encode(buf.getvalue()).decode()
 
 def gen_backup_codes(n: int = 8):
     codes = ["-".join([secrets.token_hex(2), secrets.token_hex(2)]) for _ in range(n)]
@@ -120,10 +176,31 @@ def gen_backup_codes(n: int = 8):
     return codes, hashes
 
 def check_backup(code: str, hashes: list):
+    if not re.fullmatch(r"[0-9a-f]{4}-[0-9a-f]{4}", code):
+        return None
     for h in hashes:
         if verify_password(code, h):
             return h
     return None
+
+# ---- Rate limits (in MongoDB, so they hold across restarts and workers) ----
+def client_ip(request: Request) -> str:
+    """The address our own proxy saw. Everything a client puts in X-Forwarded-For itself
+    ends up on the left, so read from the right and skip our internal proxies."""
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    for hop in reversed(hops):
+        if is_public_ip(hop):
+            return hop
+    return hops[-1] if hops else (request.client.host if request.client else "unknown")
+
+async def rate_limit(key: str, limit: int, window: int, detail: str = "Too many attempts, please try again later"):
+    now = datetime.now(timezone.utc)
+    await db.rate_limits.insert_one({"key": key, "expires_at": now + timedelta(seconds=window)})
+    if await db.rate_limits.count_documents({"key": key, "expires_at": {"$gt": now}}) > limit:
+        raise HTTPException(status_code=429, detail=detail)
+
+async def clear_rate_limit(key: str):
+    await db.rate_limits.delete_many({"key": key})
 
 _WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 _MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -150,7 +227,26 @@ def _hhmm(v):
     except Exception:
         return None
 
-async def get_current_user(request: Request) -> dict:
+def security_actions(user: dict) -> List[str]:
+    """What this account has to replace before it can be used (see LEAKED_SHA256)."""
+    out = []
+    if user.get("password_leaked"):
+        out.append("password")
+    if is_leaked(user.get("totp_secret", "")):
+        out.append("2fa")
+    return out
+
+def account_out(user: dict) -> dict:
+    """The account as the app may see it: no hashes and no 2FA secrets."""
+    return {
+        "id": str(user["_id"]), "email": user["email"], "name": user.get("name"),
+        "role": user.get("role", "user"), "avatar": user.get("avatar"),
+        "mfa_enabled": user.get("mfa_enabled", False), "created_at": user.get("created_at"),
+        "backup_codes_count": len(user.get("backup_codes", [])),
+        "security_actions": security_actions(user),
+    }
+
+async def get_session_user(request: Request) -> dict:
     token = request.cookies.get("access_token")
     if not token:
         auth = request.headers.get("Authorization", "")
@@ -160,23 +256,25 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        if payload.get("type") != "access":
-            raise HTTPException(status_code=401, detail="Invalid token type")
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
-        if not user:
-            raise HTTPException(status_code=401, detail="User not found")
-        user["id"] = str(user["_id"])
-        user.pop("_id", None)
-        user.pop("password_hash", None)
-        user.pop("totp_secret", None)
-        user.pop("totp_secret_pending", None)
-        user["backup_codes_count"] = len(user.get("backup_codes", []))
-        user.pop("backup_codes", None)
-        return user
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload.get("type") != "access":
+        raise HTTPException(status_code=401, detail="Invalid token type")
+    user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+    if not user or user.get("disabled"):
+        raise HTTPException(status_code=401, detail="User not found")
+    if payload.get("tv", 0) != user.get("token_version", 0) or (
+            payload.get("jti") and await db.revoked_tokens.find_one({"jti": payload["jti"]})):
+        raise HTTPException(status_code=401, detail="Session ended, please log in again")
+    request.state.token = payload
+    return account_out(user)
+
+async def get_current_user(user: dict = Depends(get_session_user)) -> dict:
+    if user["security_actions"]:
+        raise HTTPException(status_code=403, detail="Renew your password and two-step check in Settings first")
+    return user
 
 async def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user.get("role") != "admin":
@@ -186,11 +284,6 @@ async def require_admin(user: dict = Depends(get_current_user)) -> dict:
 # ---------------------------------------------------------------------------
 # Pydantic models
 # ---------------------------------------------------------------------------
-class RegisterInput(BaseModel):
-    email: EmailStr
-    password: str
-    name: str = "User"
-
 class LoginInput(BaseModel):
     email: EmailStr
     password: str
@@ -213,7 +306,7 @@ class SourceInput(BaseModel):
     name: str
     type: str = "custom"  # custom | builtin_weather | builtin_time
     url: str = ""
-    method: str = "GET"
+    method: Literal["GET", "POST", "HEAD"] = "GET"
     headers: Dict[str, str] = {}
     refresh_interval: int = 30
     fields: List[SourceField] = []
@@ -297,6 +390,9 @@ class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     avatar: Optional[str] = None
 
+class PasswordConfirm(BaseModel):
+    current_password: str
+
 class TwoFAConfirm(BaseModel):
     code: str
 
@@ -304,11 +400,11 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
     name: str = "User"
-    role: str = "user"
+    role: Literal["admin", "user"] = "user"
 
 class UserUpdate(BaseModel):
     name: Optional[str] = None
-    role: Optional[str] = None
+    role: Optional[Literal["admin", "user"]] = None
 
 class WorkspaceInput(BaseModel):
     name: str
@@ -317,119 +413,142 @@ class WorkspaceInput(BaseModel):
 # ---------------------------------------------------------------------------
 # Auth endpoints
 # ---------------------------------------------------------------------------
-@api_router.post("/auth/register")
-async def register(body: RegisterInput):
-    email = body.email.lower()
-    if await db.users.find_one({"email": email}):
-        raise HTTPException(status_code=400, detail="Email already registered")
-    secret = pyotp.random_base32()
-    doc = {
-        "email": email,
-        "password_hash": hash_password(body.password),
-        "name": body.name,
-        "role": "user",
-        "totp_secret": secret,
-        "mfa_enabled": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    await db.users.insert_one(doc)
-    uri = pyotp.TOTP(secret).provisioning_uri(name=email, issuer_name=ISSUER)
-    return {"email": email, "otpauth_url": uri, "secret": secret, "qr": make_qr_data_url(uri)}
+LOGIN_WINDOW = 15 * 60
+
+async def limit_login(request: Request, email: str) -> str:
+    ip = client_ip(request)
+    await rate_limit(f"login-ip:{ip}", 60, LOGIN_WINDOW)
+    key = f"login:{ip}:{email}"
+    await rate_limit(key, 10, LOGIN_WINDOW)
+    return key
+
+async def limit_mfa(user: dict) -> str:
+    """Per account, not per address: whoever gets here already knows the password."""
+    key = f"mfa:{user['_id']}"
+    await rate_limit(key, 10, LOGIN_WINDOW)
+    return key
 
 @api_router.post("/auth/mfa/setup-verify")
-async def setup_verify(body: SetupVerifyInput, response: Response):
+async def setup_verify(body: SetupVerifyInput, request: Request, response: Response):
     email = body.email.lower()
-    user = await db.users.find_one({"email": email})
-    if not user or not verify_password(body.password, user["password_hash"]):
+    key = await limit_login(request, email)
+    user = await check_credentials(email, body.password)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not pyotp.TOTP(user["totp_secret"]).verify(body.code, valid_window=1):
+    if user.get("mfa_enabled"):
+        raise HTTPException(status_code=400, detail="Two-step check is already set up, please log in")
+    mfa_key = await limit_mfa(user)
+    if not await use_totp(user, body.code.strip()):
         raise HTTPException(status_code=401, detail="Invalid authentication code")
-    await db.users.update_one({"_id": user["_id"]}, {"$set": {"mfa_enabled": True}})
-    set_auth_cookies(response, str(user["_id"]), email)
-    return {"id": str(user["_id"]), "email": email, "name": user.get("name"), "role": user.get("role")}
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {
+        "mfa_enabled": True, "password_leaked": is_leaked(body.password)}})
+    await clear_rate_limit(key)
+    await clear_rate_limit(mfa_key)
+    user = await db.users.find_one({"_id": user["_id"]})
+    set_auth_cookies(response, user)
+    return account_out(user)
 
 @api_router.post("/auth/login")
-async def login(body: LoginInput):
+async def login(body: LoginInput, request: Request):
     email = body.email.lower()
-    user = await db.users.find_one({"email": email})
-    if not user or not verify_password(body.password, user["password_hash"]):
+    key = await limit_login(request, email)
+    user = await check_credentials(email, body.password)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    await clear_rate_limit(key)
     if not user.get("mfa_enabled"):
         # Force MFA setup before granting access
         uri = pyotp.TOTP(user["totp_secret"]).provisioning_uri(name=email, issuer_name=ISSUER)
         return {"mfa_setup_required": True, "email": email,
                 "otpauth_url": uri, "secret": user["totp_secret"], "qr": make_qr_data_url(uri)}
-    return {"mfa_required": True, "mfa_ticket": create_mfa_ticket(str(user["_id"]))}
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"password_leaked": is_leaked(body.password)}})
+    return {"mfa_required": True, "mfa_ticket": create_mfa_ticket(user)}
 
 @api_router.post("/auth/mfa/verify")
 async def mfa_verify(body: MfaVerifyInput, response: Response):
     try:
         payload = jwt.decode(body.mfa_ticket, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        if payload.get("type") != "mfa":
-            raise HTTPException(status_code=401, detail="Invalid ticket")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="MFA session expired, please log in again")
+    if payload.get("type") != "mfa":
+        raise HTTPException(status_code=401, detail="Invalid ticket")
     user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
-    if not user:
-        raise HTTPException(status_code=401, detail="User not found")
+    if not user or user.get("disabled") or payload.get("tv", 0) != user.get("token_version", 0):
+        raise HTTPException(status_code=401, detail="MFA session expired, please log in again")
+    key = await limit_mfa(user)
     code = body.code.strip()
-    ok = pyotp.TOTP(user["totp_secret"]).verify(code, valid_window=1)
+    ok = await use_totp(user, code)
     if not ok:
-        h = check_backup(code, user.get("backup_codes", []))
+        h = await asyncio.to_thread(check_backup, code.lower(), user.get("backup_codes", []))
         if h:
-            await db.users.update_one({"_id": user["_id"]}, {"$pull": {"backup_codes": h}})
-            ok = True
+            res = await db.users.update_one({"_id": user["_id"], "backup_codes": h}, {"$pull": {"backup_codes": h}})
+            ok = res.modified_count == 1
     if not ok:
         raise HTTPException(status_code=401, detail="Invalid authentication code")
-    set_auth_cookies(response, str(user["_id"]), user["email"])
-    return {"id": str(user["_id"]), "email": user["email"], "name": user.get("name"), "role": user.get("role")}
+    await clear_rate_limit(key)
+    set_auth_cookies(response, user)
+    return account_out(user)
 
 # ---- Account management ----
-@api_router.post("/auth/change-password")
-async def change_password(body: ChangePassword, user: dict = Depends(get_current_user)):
+async def confirm_password(user: dict, password: str) -> dict:
+    """Ask for the password again before a change that could lock the owner out."""
+    key = f"confirm:{user['id']}"
+    await rate_limit(key, 10, LOGIN_WINDOW)
     doc = await db.users.find_one({"_id": ObjectId(user["id"])})
-    if not verify_password(body.current_password, doc["password_hash"]):
+    if not await asyncio.to_thread(verify_password, password, doc["password_hash"]):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
-    if len(body.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
-    await db.users.update_one({"_id": doc["_id"]}, {"$set": {"password_hash": hash_password(body.new_password)}})
+    await clear_rate_limit(key)
+    return doc
+
+@api_router.post("/auth/change-password")
+async def change_password(body: ChangePassword, response: Response, user: dict = Depends(get_session_user)):
+    doc = await confirm_password(user, body.current_password)
+    check_new_password(body.new_password)
+    await db.users.update_one({"_id": doc["_id"]}, {"$set": {
+        "password_hash": await asyncio.to_thread(hash_password, body.new_password), "password_leaked": False}})
+    await end_other_sessions(doc["_id"], response)
     return {"ok": True}
 
 @api_router.put("/auth/profile")
 async def update_profile(body: ProfileUpdate, user: dict = Depends(get_current_user)):
     upd = {}
     if body.name is not None:
-        upd["name"] = body.name
+        upd["name"] = body.name[:200]
     if body.avatar is not None:
-        upd["avatar"] = body.avatar
+        if body.avatar and not re.match(r"https?://", body.avatar):
+            raise HTTPException(status_code=400, detail="Avatar must be a web address")
+        upd["avatar"] = body.avatar[:2000]
     if upd:
         await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": upd})
     return {**user, **upd}
 
 @api_router.post("/auth/2fa/reset")
-async def reset_2fa(user: dict = Depends(get_current_user)):
+async def reset_2fa(body: PasswordConfirm, user: dict = Depends(get_session_user)):
+    await confirm_password(user, body.current_password)
     secret = pyotp.random_base32()
     await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"totp_secret_pending": secret}})
     uri = pyotp.TOTP(secret).provisioning_uri(name=user["email"], issuer_name=ISSUER)
     return {"otpauth_url": uri, "secret": secret, "qr": make_qr_data_url(uri)}
 
 @api_router.post("/auth/2fa/confirm")
-async def confirm_2fa(body: TwoFAConfirm, user: dict = Depends(get_current_user)):
+async def confirm_2fa(body: TwoFAConfirm, response: Response, user: dict = Depends(get_session_user)):
     doc = await db.users.find_one({"_id": ObjectId(user["id"])})
     pending = doc.get("totp_secret_pending")
     if not pending:
         raise HTTPException(status_code=400, detail="Start a 2FA reset first")
     if not pyotp.TOTP(pending).verify(body.code.strip(), valid_window=1):
         raise HTTPException(status_code=401, detail="Invalid authentication code")
-    codes, hashes = gen_backup_codes()
+    codes, hashes = await asyncio.to_thread(gen_backup_codes)
     await db.users.update_one({"_id": doc["_id"]}, {"$set": {
         "totp_secret": pending, "mfa_enabled": True, "backup_codes": hashes},
-        "$unset": {"totp_secret_pending": ""}})
+        "$unset": {"totp_secret_pending": "", "totp_last_step": ""}})
+    await end_other_sessions(doc["_id"], response)
     return {"ok": True, "backup_codes": codes}
 
 @api_router.post("/auth/2fa/backup-codes")
-async def regen_backup_codes(user: dict = Depends(get_current_user)):
-    codes, hashes = gen_backup_codes()
+async def regen_backup_codes(body: PasswordConfirm, user: dict = Depends(get_current_user)):
+    await confirm_password(user, body.current_password)
+    codes, hashes = await asyncio.to_thread(gen_backup_codes)
     await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"backup_codes": hashes}})
     return {"backup_codes": codes}
 
@@ -441,8 +560,15 @@ async def list_users(admin: dict = Depends(require_admin)):
              "role": d.get("role", "user"), "mfa_enabled": d.get("mfa_enabled", False),
              "created_at": d.get("created_at")} for d in docs]
 
+def user_oid(user_id: str) -> ObjectId:
+    try:
+        return ObjectId(user_id)
+    except InvalidId:
+        raise HTTPException(status_code=404, detail="User not found")
+
 @api_router.post("/users")
 async def create_user(body: UserCreate, admin: dict = Depends(require_admin)):
+    check_new_password(body.password)
     email = body.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -455,26 +581,26 @@ async def create_user(body: UserCreate, admin: dict = Depends(require_admin)):
 @api_router.put("/users/{user_id}")
 async def update_user(user_id: str, body: UserUpdate, admin: dict = Depends(require_admin)):
     if body.role and body.role != "admin":
-        target = await db.users.find_one({"_id": ObjectId(user_id)})
+        target = await db.users.find_one({"_id": user_oid(user_id)})
         if target and target.get("role") == "admin":
             admin_count = await db.users.count_documents({"role": "admin"})
             if admin_count <= 1:
                 raise HTTPException(status_code=400, detail="You cannot demote the last admin")
     upd = {k: v for k, v in {"name": body.name, "role": body.role}.items() if v is not None}
     if upd:
-        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": upd})
+        await db.users.update_one({"_id": user_oid(user_id)}, {"$set": upd})
     return {"ok": True}
 
 @api_router.delete("/users/{user_id}")
 async def delete_user(user_id: str, admin: dict = Depends(require_admin)):
     if user_id == admin["id"]:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
-    target = await db.users.find_one({"_id": ObjectId(user_id)})
+    target = await db.users.find_one({"_id": user_oid(user_id)})
     if target and target.get("role") == "admin":
         admin_count = await db.users.count_documents({"role": "admin"})
         if admin_count <= 1:
             raise HTTPException(status_code=400, detail="You cannot delete the last admin")
-    await db.users.delete_one({"_id": ObjectId(user_id)})
+    await db.users.delete_one({"_id": user_oid(user_id)})
     return {"ok": True}
 
 # ---- Workspaces / environments ----
@@ -520,13 +646,21 @@ async def delete_workspace(ws_id: str, user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 @api_router.post("/auth/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    try:
+        user = await get_session_user(request)
+    except HTTPException:
+        user = None
+    if user and request.state.token.get("jti"):
+        await db.revoked_tokens.insert_one({
+            "jti": request.state.token["jti"],
+            "expires_at": datetime.fromtimestamp(request.state.token["exp"], timezone.utc)})
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     return {"ok": True}
 
 @api_router.get("/auth/me")
-async def me(user: dict = Depends(get_current_user)):
+async def me(user: dict = Depends(get_session_user)):
     return user
 
 # ---------------------------------------------------------------------------
@@ -535,18 +669,21 @@ async def me(user: dict = Depends(get_current_user)):
 ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/svg+xml"}
 ALLOWED_VIDEO_TYPES = {"video/mp4", "video/webm", "video/quicktime", "video/ogg"}
 ALLOWED_UPLOAD_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_VIDEO_TYPES
+_TYPE_EXT = {
+    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif",
+    "image/svg+xml": "svg", "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/ogg": "ogv",
+}
 
 @api_router.post("/uploads")
 async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
     if file.content_type not in ALLOWED_UPLOAD_TYPES:
         raise HTTPException(status_code=400, detail="Only image or video files are allowed")
-    data = await file.read()
     is_video = file.content_type in ALLOWED_VIDEO_TYPES
     limit = 50 * 1024 * 1024 if is_video else 10 * 1024 * 1024
+    data = await file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(status_code=400, detail=f"File too large (max {50 if is_video else 10} MB)")
-    ext = (file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "bin")
-    ext = re.sub(r"[^a-z0-9]", "", ext)[:5] or "bin"
+    ext = _TYPE_EXT[file.content_type]
     key = f"uploads/{user['id']}/{uuid.uuid4().hex}.{ext}"
     try:
         await asyncio.to_thread(
@@ -604,14 +741,13 @@ async def upload_overlay(file: UploadFile = File(...), workspace_id: str = Form(
     is_html = file.content_type in ALLOWED_OVERLAY_HTML or name.endswith((".html", ".htm"))
     if file.content_type not in ALLOWED_OVERLAY_TYPES and not is_html:
         raise HTTPException(status_code=400, detail="Only HTML, video or image files are allowed")
-    data = await file.read()
     is_video = file.content_type in ALLOWED_VIDEO_TYPES
     limit = 50 * 1024 * 1024 if is_video else (5 * 1024 * 1024 if is_html else 10 * 1024 * 1024)
+    data = await file.read(limit + 1)
     if len(data) > limit:
         mb = 50 if is_video else (5 if is_html else 10)
         raise HTTPException(status_code=400, detail=f"File too large (max {mb} MB)")
-    ext = (file.filename.rsplit(".", 1)[-1].lower() if file.filename and "." in file.filename else "bin")
-    ext = re.sub(r"[^a-z0-9]", "", ext)[:5] or "bin"
+    ext = "html" if is_html else _TYPE_EXT[file.content_type]
     content_type = "text/html; charset=utf-8" if is_html else file.content_type
     key = f"overlays/{user['id']}/{uuid.uuid4().hex}.{ext}"
     try:
@@ -670,7 +806,7 @@ async def upload_font(file: UploadFile = File(...), workspace_id: str = Form(...
     ext = re.sub(r"[^a-z0-9]", "", name.rsplit(".", 1)[-1] if "." in name else "")[:5]
     if ext not in _FONT_FORMATS:
         raise HTTPException(status_code=400, detail="Only .ttf, .otf, .woff or .woff2 font files are allowed")
-    data = await file.read()
+    data = await file.read(10 * 1024 * 1024 + 1)
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Font too large (max 10 MB)")
     fam = _font_family_from_name(family or file.filename or "Custom Font")
@@ -769,6 +905,63 @@ def _resolve_path(data: Any, path: str) -> Any:
             return None
     return cur
 
+# Hosts that sources may reach although they are on a private network (comma separated).
+SOURCE_ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("SOURCE_ALLOWED_HOSTS", "").split(",") if h.strip()}
+MAX_SOURCE_BYTES = 5 * 1024 * 1024
+SOURCE_DEADLINE = 30  # seconds
+
+def is_public_ip(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(value.split("%", 1)[0])
+    except ValueError:
+        return False
+    if ip.version == 6:
+        inner = ip.ipv4_mapped or ip.sixtofour
+        if inner is None and ip in ipaddress.ip_network("64:ff9b::/96"):
+            inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if inner is not None:
+            ip = inner
+    return ip.is_global and not ip.is_multicast
+
+class BlockedAddress(Exception):
+    pass
+
+def _connect_public(conn) -> socket.socket:
+    """Look the host up once, refuse internal addresses and connect to exactly the address
+    that was checked. Runs for every connection, so also for redirects."""
+    host = conn._dns_host.strip("[]")
+    infos = socket.getaddrinfo(host, conn.port, type=socket.SOCK_STREAM)
+    if host.lower() not in SOURCE_ALLOWED_HOSTS and not all(is_public_ip(i[4][0]) for i in infos):
+        raise BlockedAddress("This address is on a private network and can't be used as a source")
+    error = OSError("No address found")
+    for info in infos:
+        try:
+            return urllib3.util.connection.create_connection(
+                (info[4][0], conn.port), conn.timeout, source_address=conn.source_address,
+                socket_options=conn.socket_options)
+        except OSError as e:
+            error = e
+    raise urllib3.exceptions.NewConnectionError(conn, f"Failed to connect: {error}")
+
+class _PublicHTTPConnection(urllib3.connection.HTTPConnection):
+    def _new_conn(self):
+        return _connect_public(self)
+
+class _PublicHTTPSConnection(urllib3.connection.HTTPSConnection):
+    def _new_conn(self):
+        return _connect_public(self)
+
+class _PublicHTTPPool(urllib3.HTTPConnectionPool):
+    ConnectionCls = _PublicHTTPConnection
+
+class _PublicHTTPSPool(urllib3.HTTPSConnectionPool):
+    ConnectionCls = _PublicHTTPSConnection
+
+class PublicOnlyAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _PublicHTTPPool, "https": _PublicHTTPSPool}
+
 _http_session = None
 
 def _get_http_session() -> requests.Session:
@@ -777,14 +970,14 @@ def _get_http_session() -> requests.Session:
     global _http_session
     if _http_session is None:
         s = requests.Session()
-        if Retry is not None:
-            retry = Retry(total=2, connect=2, read=2, backoff_factor=0.5,
-                          status_forcelist=[429, 500, 502, 503, 504],
-                          allowed_methods=frozenset(["GET", "POST", "HEAD"]),
-                          raise_on_status=False)
-            adapter = HTTPAdapter(max_retries=retry, pool_connections=20, pool_maxsize=20)
-            s.mount("http://", adapter)
-            s.mount("https://", adapter)
+        s.trust_env = False  # a proxy from the environment would skip the address check
+        retry = Retry(total=2, connect=2, read=2, backoff_factor=0.5,
+                      status_forcelist=[429, 500, 502, 503, 504],
+                      allowed_methods=frozenset(["GET", "POST", "HEAD"]),
+                      raise_on_status=False)
+        adapter = PublicOnlyAdapter(max_retries=retry, pool_connections=20, pool_maxsize=20)
+        s.mount("http://", adapter)
+        s.mount("https://", adapter)
         _http_session = s
     return _http_session
 
@@ -798,23 +991,35 @@ def _fetch_source_sync(url: str, method: str, headers: dict) -> Any:
 
     def _do(u: str) -> Any:
         # (connect, read) timeout — generous read so slow radio/now-playing servers don't false-fail.
-        r = sess.request(method or "GET", u, headers=hdrs, timeout=(6, 20), allow_redirects=True)
-        r.raise_for_status()
-        try:
-            return r.json()
-        except Exception:
-            return {"_text": r.text}
+        started = time.monotonic()
+        with sess.request(method or "GET", u, headers=hdrs, timeout=(6, 20), allow_redirects=True, stream=True) as r:
+            r.raise_for_status()
+            body = b""
+            for chunk in r.iter_content(65536):
+                body += chunk
+                if len(body) > MAX_SOURCE_BYTES:
+                    raise ValueError("The response is too large")
+                if time.monotonic() - started > SOURCE_DEADLINE:
+                    raise ValueError("The response took too long")
+            r._content = body
+            try:
+                return r.json()
+            except Exception:
+                return {"_text": r.text}
 
     try:
         return _do(url)
+    except BlockedAddress:
+        raise
     except Exception:
         # Transparently try the alternate scheme once (http<->https). Handles endpoints that
-        # only serve over HTTPS, odd redirects, or a flaky scheme on a given network.
+        # only serve over HTTPS, odd redirects, or a flaky scheme on a given network. Never
+        # from https to http when there are custom headers: those often hold an API key.
         alt = None
         if isinstance(url, str):
             if url.startswith("http://"):
                 alt = "https://" + url[len("http://"):]
-            elif url.startswith("https://"):
+            elif url.startswith("https://") and not headers:
                 alt = "http://" + url[len("https://"):]
         if alt:
             return _do(alt)
@@ -859,7 +1064,7 @@ async def resolve_source_values(source: dict) -> Dict[str, Any]:
         return {"title": live.get("title", ""), "artist": live.get("artist", ""),
                 "text": live.get("text", ""), "artwork": live.get("artwork", "")}
     now = datetime.now(timezone.utc)
-    interval = int(source.get("refresh_interval", 30))
+    interval = max(2, int(source.get("refresh_interval") or 30))
     last = source.get("last_fetched")
     raw = source.get("last_raw")
     stale = True
@@ -1398,22 +1603,31 @@ async def resume_flow(fid: str, user: dict = Depends(get_current_user)):
     await db.flows.update_one({"id": fid}, {"$set": {"paused": False}})
     return {"ok": True, "paused": False}
 
+async def find_owned(coll: str, owner: Optional[str], item_id: Any) -> Optional[dict]:
+    """An item that a scene refers to, only if it belongs to the owner of that scene. The id
+    comes from the free-form scene JSON, so anything but a string would be a query operator."""
+    if not owner or not isinstance(item_id, str) or not item_id:
+        return None
+    return await db[coll].find_one({"id": item_id, "user_id": owner}, {"_id": 0})
+
+def without_owner(doc: Optional[dict]) -> Optional[dict]:
+    return {k: v for k, v in doc.items() if k != "user_id"} if doc else doc
+
 async def expand_scene_flows(scene: dict) -> dict:
     """Attach resolved flow + pancarte docs to each scene flow placement (for the overlay)."""
+    owner = scene.get("user_id")
     for pl in scene.get("flows", []):
-        flow = None
-        if pl.get("flow_id"):
-            flow = await db.flows.find_one({"id": pl["flow_id"]}, {"_id": 0})
-        pl["_flow"] = flow
+        flow = await find_owned("flows", owner, pl.get("flow_id"))
+        pl["_flow"] = without_owner(flow)
         pans = []
         disabled = set(pl.get("disabledPancartes") or [])
         if flow and pl.get("enabled", True) is not False:
             for pid in flow.get("pancarte_ids", []):
                 if pid in disabled:
                     continue
-                pan = await db.pancartes.find_one({"id": pid}, {"_id": 0})
+                pan = await find_owned("pancartes", owner, pid)
                 if pan:
-                    pans.append(pan)
+                    pans.append(without_owner(pan))
         pl["_pancartes"] = pans
     return scene
 
@@ -1429,6 +1643,16 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     # cache source resolution to avoid duplicate fetches
     source_cache: Dict[str, Dict[str, Any]] = {}
+
+    async def source_value(sid, field_key):
+        if not isinstance(sid, str) or not isinstance(field_key, str):
+            return ""
+        if sid not in source_cache:
+            src = await find_owned("sources", scene.get("user_id"), sid)
+            source_cache[sid] = await resolve_source_values(src) if src else {}
+        val = source_cache[sid].get(field_key)
+        return val if val is not None else ""
+
     for el in scene.get("elements", []):
         etype = el.get("type")
         props = el.get("props", {})
@@ -1437,23 +1661,11 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
             out[name] = props.get("text", "")
         elif etype == "clock":
             out[name] = datetime.now(timezone.utc).isoformat()
-        elif etype == "api_field":
-            sid = props.get("sourceId")
-            if sid and sid not in source_cache:
-                src = await db.sources.find_one({"id": sid})
-                source_cache[sid] = await resolve_source_values(src) if src else {}
-            val = source_cache.get(sid, {}).get(props.get("fieldKey"))
-            out[name] = val if val is not None else ""
-        elif etype == "image" and props.get("sourceId") and props.get("fieldKey"):
-            sid = props.get("sourceId")
-            if sid not in source_cache:
-                src = await db.sources.find_one({"id": sid})
-                source_cache[sid] = await resolve_source_values(src) if src else {}
-            val = source_cache.get(sid, {}).get(props.get("fieldKey"))
-            out[name] = val if val is not None else ""
+        elif etype == "api_field" or (etype == "image" and props.get("sourceId") and props.get("fieldKey")):
+            out[name] = await source_value(props.get("sourceId"), props.get("fieldKey"))
     return out
 
-async def resolve_element_value(el: dict) -> str:
+async def resolve_element_value(el: dict, owner: Optional[str]) -> str:
     p = el.get("props", {})
     t = el.get("type")
     if t == "text":
@@ -1478,7 +1690,7 @@ async def resolve_element_value(el: dict) -> str:
         vis = (sm <= n <= em) if sm <= em else (n >= sm or n <= em)
         return text if vis else ""
     if t == "api_field":
-        src = await db.sources.find_one({"id": p.get("sourceId")})
+        src = await find_owned("sources", owner, p.get("sourceId"))
         vals = await resolve_source_values(src) if src else {}
         v = vals.get(p.get("fieldKey"))
         return (p.get("prefix", "") + (str(v) if v is not None else "") + p.get("suffix", ""))
@@ -1546,35 +1758,41 @@ async def _get_public_overlay_scene(token: str) -> dict:
     return _pancarte_as_scene(pan)
 
 async def _render_overlay_html(scene: dict, token: str, pubkind: str) -> str:
-    scene = await expand_scene_flows(scene)
-    import json as _json
-    scene_json = _json.dumps(scene)
+    owner = scene.get("user_id")
+    scene = without_owner(await expand_scene_flows(scene))
+    # Escaped, so no text in a scene can close the <script> tag it is written into.
+    scene_json = (json.dumps(scene).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     backend = os.environ.get("FRONTEND_URL", "")
-    fonts = await db.fonts.find({"workspace_id": scene.get("workspace_id")}, {"_id": 0}).to_list(200)
+    fonts = await db.fonts.find({"user_id": owner, "workspace_id": scene.get("workspace_id")}, {"_id": 0}).to_list(200)
     return (OVERLAY_HTML
             .replace("__FONTFACES__", _font_faces_css(fonts, backend))
             .replace("__PUBKIND__", pubkind)
             .replace("__SCENE__", scene_json).replace("__TOKEN__", token).replace("__BACKEND__", backend))
 
+OVERLAY_HEADERS = {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache",
+    "Content-Security-Policy": "script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'",
+}
+
 @api_router.get("/public/scene/{token}/overlay", response_class=HTMLResponse)
 async def public_overlay(token: str):
     scene = await _get_public_scene(token)
     html = await _render_overlay_html(scene, token, "scene")
-    return HTMLResponse(html, headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"})
+    return HTMLResponse(html, headers=OVERLAY_HEADERS)
 
 # ---- Standalone per-overlay (design) public endpoints — individually selectable in vMix ----
 @api_router.get("/public/overlay/{token}/overlay", response_class=HTMLResponse)
 async def public_overlay_single(token: str):
     scene = await _get_public_overlay_scene(token)
     html = await _render_overlay_html(scene, token, "overlay")
-    return HTMLResponse(html, headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"})
+    return HTMLResponse(html, headers=OVERLAY_HEADERS)
 
 # ---------------------------------------------------------------------------
 # Overlay HTML/JS renderer (self-contained, loaded by vMix Web Browser input)
 # ---------------------------------------------------------------------------
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+<script src="/vendor/hls-1.7.5.min.js"></script>
 <style>
   __FONTFACES__
   html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans',Arial,sans-serif;}
@@ -1603,6 +1821,9 @@ OVERLAY_HTML = r"""<!DOCTYPE html>
   @keyframes clara-ticker{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 </style></head>
 <script>
+function safeUrl(u){
+  try{ var x=new URL(u, location.href); return (x.protocol==='http:'||x.protocol==='https:') ? x.href : 'about:blank'; }catch(e){ return 'about:blank'; }
+}
 function applyAnim(node, p){
   var a = p.animation; if(!a || a==='none') return;
   var dur = p.animationDuration || 2;
@@ -1811,7 +2032,7 @@ function buildElementNode(el){
     }
   } else if(el.type==='overlay'){
     var ok = p.kind||''; var ofit = (el.style&&el.style.objectFit)||'contain';
-    if(ok==='html' && p.url){ var fr=document.createElement('iframe'); fr.src=p.url; fr.setAttribute('scrolling','no');
+    if(ok==='html' && p.url){ var fr=document.createElement('iframe'); fr.src=safeUrl(p.url); fr.setAttribute('scrolling','no');
       fr.setAttribute('allowtransparency','true'); fr.style.width='100%'; fr.style.height='100%'; fr.style.border='0'; fr.style.background='transparent'; inner.appendChild(fr); }
     else if(ok==='video' && p.url){ var vo=document.createElement('video'); vo.src=p.url; vo.autoplay=true; vo.loop=true; vo.muted=true;
       vo.setAttribute('playsinline',''); vo.setAttribute('muted',''); vo.style.width='100%'; vo.style.height='100%'; vo.style.objectFit=ofit; inner.appendChild(vo); }
@@ -1918,7 +2139,7 @@ function buildOverlayNode(ov){
   var wrap=document.createElement('div');
   wrap.style.position='absolute'; wrap.style.top=0; wrap.style.left=0; wrap.style.width='100%'; wrap.style.height='100%'; wrap.style.display='none';
   var k=ov.kind||''; var fit=ov.fit||'contain'; var node;
-  if(k==='html'){ node=document.createElement('iframe'); node.src=ov.url; node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.style.border='0'; node.style.background='transparent'; }
+  if(k==='html'){ node=document.createElement('iframe'); node.src=safeUrl(ov.url); node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.style.border='0'; node.style.background='transparent'; }
   else if(k==='video'){ node=document.createElement('video'); node.src=ov.url; node.autoplay=true; node.loop=true; node.muted=true; node.setAttribute('playsinline',''); node.setAttribute('muted',''); node.style.objectFit=fit; }
   else { node=document.createElement('img'); node.src=ov.url; node.style.objectFit=fit; }
   node.style.width='100%'; node.style.height='100%';
@@ -2227,12 +2448,13 @@ async def _scene_control(scene: dict):
     stamps = [scene.get("updated_at") or ""]
     seen = set()
     pan_ids = set()
+    owner = scene.get("user_id")
     for pl in scene.get("flows", []):
         fid = pl.get("flow_id")
-        if not fid or fid in seen:
+        if not isinstance(fid, str) or fid in seen:
             continue
         seen.add(fid)
-        flow = await db.flows.find_one({"id": fid}, {"manual_trigger": 1, "manual_stop": 1, "paused": 1, "updated_at": 1, "pancarte_ids": 1})
+        flow = await find_owned("flows", owner, fid)
         if not flow:
             continue
         if flow.get("manual_trigger"):
@@ -2246,7 +2468,7 @@ async def _scene_control(scene: dict):
         for pid in (flow.get("pancarte_ids") or []):
             pan_ids.add(pid)
     for pid in pan_ids:
-        pan = await db.pancartes.find_one({"id": pid}, {"updated_at": 1})
+        pan = await find_owned("pancartes", owner, pid)
         if pan and pan.get("updated_at"):
             stamps.append(pan["updated_at"])
     v = max(stamps) if stamps else ""
@@ -2267,12 +2489,13 @@ async def public_overlay_version(token: str):
 async def _scene_values(scene: dict) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     cache: Dict[str, Dict[str, Any]] = {}
+    owner = scene.get("user_id")
 
     async def add_key(sid, fk):
-        if not sid or not fk:
+        if not (isinstance(sid, str) and isinstance(fk, str) and sid and fk):
             return
         if sid not in cache:
-            src_doc = await db.sources.find_one({"id": sid})
+            src_doc = await find_owned("sources", owner, sid)
             cache[sid] = await resolve_source_values(src_doc) if src_doc else {}
         out[f"{sid}:{fk}"] = cache.get(sid, {}).get(fk, "")
 
@@ -2287,13 +2510,11 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
     for el in scene.get("elements", []):
         await add_el(el)
     for pl in scene.get("flows", []):
-        if not pl.get("flow_id"):
-            continue
-        flow = await db.flows.find_one({"id": pl["flow_id"]})
+        flow = await find_owned("flows", owner, pl.get("flow_id"))
         if not flow:
             continue
         for pid in flow.get("pancarte_ids", []):
-            pan = await db.pancartes.find_one({"id": pid})
+            pan = await find_owned("pancartes", owner, pid)
             if not pan:
                 continue
             for el in pan.get("elements", []):
@@ -2317,7 +2538,7 @@ async def public_element_txt(token: str, element_id: str):
     el = next((e for e in scene.get("elements", []) if e.get("id") == element_id), None)
     if not el:
         raise HTTPException(status_code=404, detail="Element not found")
-    return PlainTextResponse(str(await resolve_element_value(el)))
+    return PlainTextResponse(str(await resolve_element_value(el, scene.get("user_id"))))
 
 @api_router.get("/public/scene/{token}/element/{element_id}.json")
 async def public_element_json(token: str, element_id: str):
@@ -2327,7 +2548,7 @@ async def public_element_json(token: str, element_id: str):
         raise HTTPException(status_code=404, detail="Element not found")
     p = el.get("props", {})
     return JSONResponse({"id": element_id, "name": p.get("name"), "type": el.get("type"),
-                         "value": await resolve_element_value(el)})
+                         "value": await resolve_element_value(el, scene.get("user_id"))})
 
 # ---------------------------------------------------------------------------
 # Forms (website form builder) + Submissions (messages)
@@ -2467,44 +2688,63 @@ async def form_ticker_items(fid: str, fields: Optional[str] = None, user: dict =
     form = await db.forms.find_one({"id": fid, "user_id": user["id"]})
     return {"items": await _ticker_items_for_form(form, _parse_keys(fields))}
 
+async def _public_ticker(scene: dict, form_id: str, requested: Optional[list]) -> dict:
+    """Ticker items for a public link: only of forms that a ticker in this scene shows, and
+    only the fields chosen there. Other answers (phone numbers, e-mail) stay private."""
+    owner = scene.get("user_id")
+    elements = list(scene.get("elements") or [])
+    for pl in scene.get("flows") or []:
+        flow = await find_owned("flows", owner, pl.get("flow_id"))
+        for pid in (flow or {}).get("pancarte_ids") or []:
+            elements += (await find_owned("pancartes", owner, pid) or {}).get("elements") or []
+    chosen = [(e.get("props") or {}).get("fields") or [] for e in elements
+              if e.get("type") == "ticker" and (e.get("props") or {}).get("formId") == form_id]
+    form = await find_owned("forms", owner, form_id) if chosen else None
+    if not form:
+        return {"items": []}
+    if all(chosen):  # a ticker without chosen fields shows them all
+        allowed = [k for fields in chosen for k in fields]
+        requested = [k for k in requested if k in allowed] if requested else allowed
+        if not requested:
+            return {"items": []}
+    return {"items": await _ticker_items_for_form(form, requested)}
+
 @api_router.get("/public/scene/{token}/ticker/{form_id}")
 async def public_ticker_items(token: str, form_id: str, fields: Optional[str] = None):
-    scene = await db.scenes.find_one({"public_token": token})
-    if not scene:
-        raise HTTPException(status_code=404, detail="Scene not found")
-    form = await db.forms.find_one({"id": form_id, "user_id": scene.get("user_id")})
-    return {"items": await _ticker_items_for_form(form, _parse_keys(fields))}
+    return await _public_ticker(await _get_public_scene(token), form_id, _parse_keys(fields))
 
 @api_router.get("/public/overlay/{token}/ticker/{form_id}")
 async def public_overlay_ticker_items(token: str, form_id: str, fields: Optional[str] = None):
-    pan = await db.pancartes.find_one({"public_token": token})
-    if not pan:
-        raise HTTPException(status_code=404, detail="Overlay not found")
-    form = await db.forms.find_one({"id": form_id, "user_id": pan.get("user_id")})
-    return {"items": await _ticker_items_for_form(form, _parse_keys(fields))}
+    return await _public_ticker(await _get_public_overlay_scene(token), form_id, _parse_keys(fields))
 
 # ---- Public form endpoints (consumed by external websites, permissive CORS) ----
 HONEYPOT_FIELD = "_gotcha"
 RATE_LIMIT_MAX = 8            # max submissions ...
 RATE_LIMIT_WINDOW = 60       # ... per this many seconds, per IP + form
-_submit_hits: Dict[str, List[float]] = {}
+MAX_FORM_KEYS = 100
+MAX_FORM_TEXT = 5000
+_SONG_KEYS = {"id", "title", "artist", "album", "artwork", "preview", "name", "trackId", "trackName", "artistName",
+              "collectionName", "artworkUrl", "artworkUrl60", "artworkUrl100", "previewUrl"}
+_SONG_URLS = {"artwork", "preview", "artworkUrl", "artworkUrl60", "artworkUrl100", "previewUrl"}
 
-def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+def _clean_text(v: Any) -> Any:
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    if isinstance(v, str) and len(v) <= MAX_FORM_TEXT:
+        return v
+    raise HTTPException(status_code=422, detail="A field has an invalid or too long value")
 
-def _rate_limited(key: str) -> bool:
-    import time as _t
-    now = _t.monotonic()
-    hits = [t for t in _submit_hits.get(key, []) if now - t < RATE_LIMIT_WINDOW]
-    if len(hits) >= RATE_LIMIT_MAX:
-        _submit_hits[key] = hits
-        return True
-    hits.append(now)
-    _submit_hits[key] = hits
-    return False
+def _clean_song(song: Any) -> Any:
+    if not isinstance(song, dict):
+        return _clean_text(song)
+    out = {k: _clean_text(v) for k, v in song.items() if k in _SONG_KEYS}
+    return {k: v for k, v in out.items() if k not in _SONG_URLS or re.match(r"https?://", str(v or ""))}
+
+def _clean_value(v: Any, song: bool) -> Any:
+    """Visitors can send any JSON; keep plain values and lists of plain values or songs."""
+    if isinstance(v, list):
+        return [_clean_song(x) if song else _clean_text(x) for x in v[:50]]
+    return _clean_text(v)
 
 @api_router.get("/public/form/{token}")
 async def public_get_form(token: str):
@@ -2532,11 +2772,12 @@ async def public_get_form(token: str):
     }
 
 @api_router.get("/public/itunes/search")
-async def public_itunes_search(term: str = "", limit: int = 12):
+async def public_itunes_search(request: Request, term: str = "", limit: int = 12):
     """Live song search proxy (iTunes). Returns cover + 30s preview per track. Open CORS."""
-    term = (term or "").strip()
+    term = (term or "").strip()[:200]
     if not term:
         return JSONResponse([])
+    await rate_limit(f"itunes:{client_ip(request)}", 120, 60, "Too many searches, please try again later")
     limit = max(1, min(int(limit or 12), 25))
     url = "https://itunes.apple.com/search"
     params = {"term": term, "media": "music", "entity": "song", "limit": limit}
@@ -2571,10 +2812,12 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
     if data.get(HONEYPOT_FIELD):
         return {"ok": True, "id": None}
     # Simple rate limit per IP + form.
-    if _rate_limited(f"{_client_ip(request)}:{token}"):
-        raise HTTPException(status_code=429, detail="Too many submissions, please try again later")
+    await rate_limit(f"form:{client_ip(request)}:{token}", RATE_LIMIT_MAX, RATE_LIMIT_WINDOW,
+                     "Too many submissions, please try again later")
     # Drop internal/honeypot keys (real field keys never start with "_").
-    data = {k: v for k, v in data.items() if not str(k).startswith("_")}
+    data = {k: v for k, v in data.items() if not k.startswith(("_", "$")) and len(k) <= 200}
+    if len(data) > MAX_FORM_KEYS:
+        raise HTTPException(status_code=422, detail="Too many fields")
     for f in form.get("fields", []):
         key = f.get("key")
         # Normalize song_pick values so stored data is always a clean array (be tolerant
@@ -2583,8 +2826,7 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
             v = data.get(key)
             if isinstance(v, str) and v.strip().startswith(("[", "{")):
                 try:
-                    import json as _j
-                    v = _j.loads(v)
+                    v = json.loads(v)
                 except Exception:
                     pass
             if isinstance(v, dict):
@@ -2595,6 +2837,8 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
             v = data.get(key)
             if v is None or v == "" or v == []:
                 raise HTTPException(status_code=422, detail=f"Missing required field: {f.get('label') or key}")
+    songs = {f.get("key") for f in form.get("fields", []) if f.get("type") == "song_pick"}
+    data = {k: _clean_value(v, k in songs) for k, v in data.items()}
     sub = {
         "id": str(uuid.uuid4()), "form_id": form["id"], "user_id": form["user_id"],
         "workspace_id": form.get("workspace_id"), "data": data, "read": False,
@@ -2610,70 +2854,114 @@ async def root():
 # ---------------------------------------------------------------------------
 # Startup
 # ---------------------------------------------------------------------------
-@app.on_event("startup")
+async def seed_admin():
+    """First start only: make the admin from ADMIN_EMAIL and ADMIN_PASSWORD. Existing accounts are
+    never touched, so a password or authenticator changed in the app stays changed."""
+    admins = {"role": "admin", "disabled": {"$ne": True}}
+    email = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    password = os.environ.get("ADMIN_PASSWORD", "")
+    if not await db.users.count_documents(admins):
+        if not email or len(password) < MIN_PASSWORD_LENGTH or is_leaked(password):
+            logger.warning("There is no admin yet: set ADMIN_EMAIL and a strong ADMIN_PASSWORD (min. %s characters)",
+                           MIN_PASSWORD_LENGTH)
+        elif not await db.users.find_one({"email": email}):
+            await db.users.insert_one({
+                "email": email, "password_hash": hash_password(password), "name": "Admin", "role": "admin",
+                # The first login asks to scan a QR code with an authenticator app.
+                "totp_secret": pyotp.random_base32(), "mfa_enabled": False,
+                "created_at": datetime.now(timezone.utc).isoformat()})
+    # Older versions always made this admin with a password that is in the source code.
+    if await db.users.count_documents({**admins, "email": {"$ne": "admin@example.com"}}):
+        await db.users.update_one({"email": "admin@example.com"}, {"$set": {"disabled": True, "role": "user"}})
+
 async def startup():
+    if len(JWT_SECRET) < 32:
+        logger.warning("JWT_SECRET is short: use at least 32 random characters")
     await db.users.create_index("email", unique=True)
     await db.sources.create_index("user_id")
     await db.scenes.create_index("public_token", unique=True)
     await db.workspaces.create_index("user_id")
     await db.forms.create_index("public_token")
     await db.submissions.create_index([("user_id", 1), ("workspace_id", 1), ("read", 1)])
-    # seed admin with MFA enabled + known secret (for automated testing)
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
-    admin_secret = os.environ.get("ADMIN_TOTP_SECRET", pyotp.random_base32())
-    existing = await db.users.find_one({"email": admin_email})
-    if not existing:
-        await db.users.insert_one({
-            "email": admin_email, "password_hash": hash_password(admin_password),
-            "name": "Admin", "role": "admin", "totp_secret": admin_secret,
-            "mfa_enabled": True, "created_at": datetime.now(timezone.utc).isoformat()})
-    else:
-        upd = {"totp_secret": admin_secret, "mfa_enabled": True}
-        if not verify_password(admin_password, existing["password_hash"]):
-            upd["password_hash"] = hash_password(admin_password)
-        await db.users.update_one({"email": admin_email}, {"$set": upd})
-
-    # seed permanent admin (Yannick): create-if-missing, always keep admin role.
-    # mfa_enabled=False -> first login forces the user to set up their own authenticator (QR).
-    yannick_email = "yannick.gijbels@koodh.com"
-    existing_y = await db.users.find_one({"email": yannick_email})
-    if not existing_y:
-        await db.users.insert_one({
-            "email": yannick_email, "password_hash": hash_password("KYLovie13monx"),
-            "name": "Yannick Gijbels", "role": "admin", "totp_secret": pyotp.random_base32(),
-            "mfa_enabled": False, "created_at": datetime.now(timezone.utc).isoformat()})
-    elif existing_y.get("role") != "admin":
-        await db.users.update_one({"email": yannick_email}, {"$set": {"role": "admin"}})
+    await db.rate_limits.create_index("key")
+    await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
+    await db.revoked_tokens.create_index("jti")
+    await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
+    await seed_admin()
 
 app.include_router(api_router)
+
+ALLOWED_ORIGINS = [os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")]
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=[os.environ.get("FRONTEND_URL", "http://localhost:3000"), "http://localhost:3000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+PUBLIC_PREFIX = "/api/public/"
+MAX_BODY = 10 * 1024 * 1024
+MAX_PUBLIC_BODY = 256 * 1024
+MAX_UPLOAD_BODY = 55 * 1024 * 1024
 
-class PublicFormCORSMiddleware(BaseHTTPMiddleware):
-    """Allow any website to fetch/submit public forms (no credentials)."""
-    async def dispatch(self, request, call_next):
-        if request.url.path.startswith("/api/public/"):
-            if request.method == "OPTIONS":
-                return Response(status_code=200, headers={
-                    "Access-Control-Allow-Origin": "*",
-                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-                    "Access-Control-Allow-Headers": "*",
-                    "Access-Control-Max-Age": "86400",
-                })
-            response = await call_next(request)
-            response.headers["Access-Control-Allow-Origin"] = "*"
-            return response
-        return await call_next(request)
+def _max_body(path: str) -> int:
+    if path.startswith(PUBLIC_PREFIX):
+        return MAX_PUBLIC_BODY
+    return MAX_UPLOAD_BODY if path in ("/api/uploads", "/api/overlays/upload", "/api/fonts/upload") else MAX_BODY
 
-app.add_middleware(PublicFormCORSMiddleware)
+class GuardMiddleware:
+    """Everything that holds for all requests: size limits, no writes from other websites,
+    open CORS (without cookies) for the public endpoints, and security headers."""
+    def __init__(self, app):
+        self.app = app
 
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path, headers = scope["path"], Headers(scope=scope)
+        public = path.startswith(PUBLIC_PREFIX)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                h = MutableHeaders(scope=message)
+                h.setdefault("X-Content-Type-Options", "nosniff")
+                h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+                h.setdefault("Strict-Transport-Security", "max-age=31536000")
+                if public:
+                    h["Access-Control-Allow-Origin"] = "*"
+                    del h["Access-Control-Allow-Credentials"]
+                else:
+                    h.setdefault("Cache-Control", "no-store")
+                    h.setdefault("X-Frame-Options", "DENY")
+            await send(message)
+
+        async def refuse(status: int, detail: str):
+            await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send_with_headers)
+
+        if public and scope["method"] == "OPTIONS":
+            return await Response(status_code=200, headers={
+                "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                "Access-Control-Allow-Headers": "*",
+                "Access-Control-Max-Age": "86400",
+            })(scope, receive, send_with_headers)
+        if (not public and scope["method"] not in ("GET", "HEAD", "OPTIONS")
+                and headers.get("sec-fetch-site") == "cross-site" and headers.get("origin") not in ALLOWED_ORIGINS):
+            return await refuse(403, "Requests from other websites are not allowed")
+
+        limit = _max_body(path)
+        if headers.get("content-length", "").isdigit() and int(headers["content-length"]) > limit:
+            return await refuse(413, "The request is too large")
+        size = 0
+
+        async def limited_receive():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > limit:  # sent without (or with a wrong) Content-Length
+                raise HTTPException(status_code=413, detail="The request is too large")
+            return message
+
+        await self.app(scope, limited_receive, send_with_headers)
+
+app.add_middleware(GuardMiddleware)

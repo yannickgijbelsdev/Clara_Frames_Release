@@ -7,8 +7,8 @@ import requests
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL').rstrip('/')
 API = BASE_URL + '/api'
 EMAIL = 'yannick.gijbels@koodh.com'
-PASSWORD = 'KYLovie13monx'
-TOTP_SECRET = 'NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY'
+PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 
 def _login_session():

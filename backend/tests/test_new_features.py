@@ -11,8 +11,8 @@ BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://overlay-settings-hub
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "admin@example.com"
-ADMIN_PASSWORD = "admin123"
-ADMIN_TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+ADMIN_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+ADMIN_TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 
 def _totp(secret=ADMIN_TOTP_SECRET):
@@ -31,12 +31,13 @@ def admin_session():
 
 
 @pytest.fixture(scope="module")
-def fresh_user():
-    """Register + setup a fresh user, MFA-enabled, returns (session, email, password, secret)."""
+def fresh_user(admin_session):
+    """Create (as admin) + set up a fresh user, MFA-enabled, returns (session, email, password, secret)."""
     email = f"test_{uuid.uuid4().hex[:8]}@example.com"
-    password = "Pass1234!"
-    r = requests.post(f"{API}/auth/register", json={"email": email, "password": password, "name": "T"}, timeout=15)
+    password = "Pass1234!Pass"
+    r = admin_session.post(f"{API}/users", json={"email": email, "password": password, "name": "T"}, timeout=15)
     assert r.status_code == 200, r.text
+    r = requests.post(f"{API}/auth/login", json={"email": email, "password": password}, timeout=15)
     secret = r.json()["secret"]
     s = requests.Session()
     code = pyotp.TOTP(secret).now()
@@ -197,10 +198,10 @@ class TestAccountSettings:
 
     def test_2fa_reset_then_confirm_returns_backup_codes(self, fresh_user):
         s = fresh_user["session"]
-        r = s.post(f"{API}/auth/2fa/reset", timeout=10)
+        r = s.post(f"{API}/auth/2fa/reset", json={"current_password": fresh_user["password"]}, timeout=10)
         assert r.status_code == 200
         d = r.json()
-        assert "secret" in d and "qr" in d and d["qr"].startswith("data:image/png")
+        assert "secret" in d and "qr" in d and d["qr"].startswith("data:image/")
         new_secret = d["secret"]
         # confirm with wrong code
         rw = s.post(f"{API}/auth/2fa/confirm", json={"code": "000000"}, timeout=10)
@@ -217,7 +218,7 @@ class TestAccountSettings:
 
     def test_regen_backup_codes(self, fresh_user):
         s = fresh_user["session"]
-        r = s.post(f"{API}/auth/2fa/backup-codes", timeout=10)
+        r = s.post(f"{API}/auth/2fa/backup-codes", json={"current_password": fresh_user["password"]}, timeout=10)
         assert r.status_code == 200
         codes = r.json()["backup_codes"]
         assert len(codes) == 8
@@ -265,7 +266,7 @@ class TestUserManagement:
 
     def test_create_user(self, admin_session):
         email = f"test_admin_created_{uuid.uuid4().hex[:6]}@example.com"
-        r = admin_session.post(f"{API}/users", json={"email": email, "password": "Pass1234!", "name": "Test Created", "role": "user"}, timeout=10)
+        r = admin_session.post(f"{API}/users", json={"email": email, "password": "Pass1234!Pass", "name": "Test Created", "role": "user"}, timeout=10)
         assert r.status_code == 200
         d = r.json()
         assert d["email"] == email
@@ -295,5 +296,5 @@ class TestUserManagement:
         assert not any(u["id"] == uid for u in users)
 
     def test_create_duplicate_user(self, admin_session):
-        r = admin_session.post(f"{API}/users", json={"email": ADMIN_EMAIL, "password": "x", "name": "n", "role": "user"}, timeout=10)
+        r = admin_session.post(f"{API}/users", json={"email": ADMIN_EMAIL, "password": "Pass1234!Pass", "name": "n", "role": "user"}, timeout=10)
         assert r.status_code == 400

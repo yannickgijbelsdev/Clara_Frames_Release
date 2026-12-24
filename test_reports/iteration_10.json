@@ -21,7 +21,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_forms_messages.py"],
   "success_rate": {"backend": "100%", "frontend": "100% (with 1 minor UX bug)"},
-  "test_credentials": "admin@example.com / admin123 + TOTP JBSWY3DPEHPK3PXP (used).",
+  "test_credentials": "admin@example.com / <removed> + TOTP <removed> (used).",
   "seed_data_creation": "Created/deleted a TEST form + one submission via public API during testing; cleaned up.",
   "retest_needed": false,
   "should_main_agent_self_test": true,

@@ -20,8 +20,8 @@ assert BASE_URL, "REACT_APP_BACKEND_URL not available"
 API = f"{BASE_URL}/api"
 
 ADMIN_EMAIL = "yannick.gijbels@koodh.com"
-ADMIN_PASSWORD = "KYLovie13monx"
-TOTP_SECRET = "NKSPU7UH4M5BJ3X3353DNTNA54YNIJSY"
+ADMIN_PASSWORD = os.environ["FRAMES_TEST_PASSWORD"]
+TOTP_SECRET = os.environ["FRAMES_TEST_TOTP_SECRET"]
 
 
 @pytest.fixture(scope="module")

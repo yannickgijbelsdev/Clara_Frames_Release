@@ -11,13 +11,13 @@ if not BASE_URL:
             if line.startswith("REACT_APP_BACKEND_URL="):
                 BASE_URL = line.split("=", 1)[1].strip().rstrip("/")
 
-TOTP = pyotp.TOTP("JBSWY3DPEHPK3PXP")
+TOTP = pyotp.TOTP(os.environ["FRAMES_TEST_TOTP_SECRET"])
 
 
 @pytest.fixture(scope="module")
 def client():
     s = requests.Session()
-    r = s.post(f"{BASE_URL}/api/auth/login", json={"email": "admin@example.com", "password": "admin123"})
+    r = s.post(f"{BASE_URL}/api/auth/login", json={"email": "admin@example.com", "password": os.environ["FRAMES_TEST_PASSWORD"]})
     assert r.status_code == 200, r.text
     ticket = r.json()["mfa_ticket"]
     r = s.post(f"{BASE_URL}/api/auth/mfa/verify", json={"mfa_ticket": ticket, "code": TOTP.now()})

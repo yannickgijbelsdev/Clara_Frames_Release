@@ -11,7 +11,7 @@
   ],
   "updated_files": ["/app/backend/tests/test_public_form_page.py", "/app/test_reports/iteration_13.json"],
   "success_rate": {"backend": "100% (5/5)", "frontend": "100%"},
-  "test_credentials": "admin@example.com / admin123 + TOTP JBSWY3DPEHPK3PXP",
+  "test_credentials": "admin@example.com / <removed> + TOTP <removed>",
   "seed_data_creation": "Created TEST_HostedFormPage_UI + TEST_PublicFormPage + TEST_ScalarRegression forms and their submissions during the run; all deleted afterwards.",
   "retest_needed": false,
   "should_main_agent_self_test": true,
