@@ -5,6 +5,7 @@ import AppLayout from "@/components/AppLayout";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { MODES } from "@/lib/modes";
 import { useAuth } from "@/context/AuthContext";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,14 +14,29 @@ import { toast } from "sonner";
 import { Trash2, ShieldCheck, ShieldOff, UserPlus } from "lucide-react";
 
 const ROLES = [
-  { id: "admin", label: "Admin", hint: "Can do everything, manages the users and switches between the modes. Has environments of their own." },
-  ...Object.entries(MODES).map(([id, m]) => ({ id, label: m.label, hint: `${m.hint} Works in your environments.` })),
-  { id: "user", label: "Own account", hint: "Can do everything, but in environments of their own. Does not see yours." },
+  { id: "admin", label: "Admin", hint: "Can do everything, manages the users and switches between the modes. Has customers and projects of their own." },
+  ...Object.entries(MODES).map(([id, m]) => ({ id, label: m.label, hint: `${m.hint} Works in your projects, or only in those of one customer.` })),
+  { id: "user", label: "Own account", hint: "Can do everything, but with customers and projects of their own. Does not see yours." },
 ];
-const EMPTY = { email: "", password: "", name: "", role: "presenter" };
+const EMPTY = { email: "", password: "", name: "", role: "presenter", customer_id: null };
+const ALL = "all";
+
+/** Which projects an operator, editor or presenter sees. */
+function CustomerSelect({ value, customers, onChange, ...props }) {
+  return (
+    <Select value={value || ALL} onValueChange={(v) => v && onChange(v === ALL ? null : v)}>
+      <SelectTrigger {...props}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>All projects</SelectItem>
+        {customers.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
 
 export default function Users() {
   const { user } = useAuth();
+  const { customers } = useWorkspace();
   const [users, setUsers] = useState([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
@@ -30,11 +46,15 @@ export default function Users() {
 
   const create = async () => {
     if (!form.email || !form.password) { toast.error("Email and password required"); return; }
-    try { await api.post("/users", form); toast.success("User created"); setOpen(false); setForm(EMPTY); load(); }
+    try { await api.post("/users", { ...form, customer_id: MODES[form.role] ? form.customer_id : null }); toast.success("User created"); setOpen(false); setForm(EMPTY); load(); }
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
   };
   const changeRole = async (id, role) => {
     try { await api.put(`/users/${id}`, { role }); toast.success("Role changed"); load(); }
+    catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
+  };
+  const changeCustomer = async (id, customer_id) => {
+    try { await api.put(`/users/${id}`, { customer_id }); toast.success("Access changed"); load(); }
     catch (e) { toast.error(apiErr(e.response?.data?.detail)); }
   };
   const remove = async (id) => {
@@ -59,8 +79,10 @@ export default function Users() {
                   {u.mfa_enabled ? <ShieldCheck className="h-3 w-3" /> : <ShieldOff className="h-3 w-3" />}{u.mfa_enabled ? "2FA on" : "2FA pending"}
                 </span>
               </div>
-              <div className="text-sm text-zinc-500 truncate">{u.email}{u.works_for && `, works in the environments of ${u.works_for}`}</div>
+              <div className="text-sm text-zinc-500 truncate">{u.email}{u.works_for && `, works in ${u.customer ? `the projects of ${u.customer}` : `all projects of ${u.works_for}`}`}</div>
             </div>
+            {u.mine && MODES[u.role] && customers.length > 0 && <CustomerSelect value={u.customer_id} customers={customers} onChange={(v) => changeCustomer(u.id, v)}
+              data-testid={`customer-of-${u.id}`} className="rounded-xl w-40 shrink-0 ml-auto" aria-label={`Customer of ${u.name || u.email}`} />}
             <Select value={u.role} onValueChange={(v) => changeRole(u.id, v)}>
               <SelectTrigger data-testid={`role-${u.id}`} className="rounded-xl w-40 shrink-0 ml-auto" aria-label={`Role of ${u.name || u.email}`}><SelectValue /></SelectTrigger>
               <SelectContent>{ROLES.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
@@ -94,6 +116,9 @@ export default function Users() {
                 <SelectContent>{ROLES.map((a) => <SelectItem key={a.id} value={a.id}>{a.label}</SelectItem>)}</SelectContent>
               </Select>
               <p className="text-xs text-zinc-500">{ROLES.find((a) => a.id === form.role).hint}</p></div>
+            {MODES[form.role] && customers.length > 0 && <div className="space-y-1.5"><Label>Customer</Label>
+              <CustomerSelect data-testid="user-customer" aria-label="Customer" value={form.customer_id} customers={customers} onChange={(customer_id) => setForm({ ...form, customer_id })} />
+              <p className="text-xs text-zinc-500">{form.customer_id ? "Sees only the projects of this customer." : "Sees the projects of all your customers."}</p></div>}
             <p className="text-xs text-zinc-400">The user sets up their authenticator app (2FA) on first login.</p>
             <div className="flex justify-end gap-2 pt-1">
               <SecondaryButton onClick={() => setOpen(false)}>Cancel</SecondaryButton>

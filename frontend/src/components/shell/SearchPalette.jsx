@@ -14,7 +14,7 @@ const KINDS = [
   { id: "forms", label: "Forms", icon: FileText, api: "/forms", route: "/forms" },
 ];
 
-/** Finds scenes, overlays, now playing designs, screens, flows and forms by name in this environment. */
+/** Finds scenes, overlays, now playing designs, screens, flows and forms by name in this project. */
 export default function SearchPalette({ onClose }) {
   const nav = useNavigate();
   const { current, currentWs } = useWorkspace();
@@ -57,7 +57,7 @@ export default function SearchPalette({ onClose }) {
           <div className="flex items-center gap-3 px-5 py-4 border-b border-zinc-100">
             <Search className="w-5 h-5 text-zinc-400 shrink-0" />
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} data-testid="global-search-input"
-              placeholder={`Search ${currentWs?.name || "this environment"}…`}
+              placeholder={`Search ${currentWs?.name || "this project"}…`}
               className="flex-1 min-w-0 bg-transparent border-0 text-[15px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none" />
             <button type="button" onClick={onClose} className="px-2 py-0.5 text-[11px] font-medium text-zinc-500 bg-zinc-100 rounded-md border border-zinc-200 shrink-0">esc</button>
           </div>

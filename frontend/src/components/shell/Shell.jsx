@@ -7,18 +7,16 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import FloatingRail from "@/components/shell/FloatingRail";
 import ProfileDock from "@/components/shell/ProfileDock";
 import SearchPalette from "@/components/shell/SearchPalette";
-import { MenuSwitcher, RailSwitcher } from "@/components/shell/EnvironmentMenu";
+import { MenuSwitcher, RailSwitcher } from "@/components/shell/ProjectMenu";
+import { EmptyState } from "@/components/shell/Overview";
+import { ProjectDialog } from "@/components/ProjectDialogs";
 import { isActivePath, navGroups, navTestId } from "@/components/shell/nav";
 import ModeSwitch from "@/components/shell/ModeSwitch";
 import { brandColors, useBranding } from "@/lib/branding";
 import { useMode } from "@/lib/modes";
 import { LogoLockup } from "@/components/Logo";
 import { TopLoadingBar } from "@/components/TopLoadingBar";
-import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 const roundButton = "relative w-12 h-12 shrink-0 rounded-full bg-white clara-soft flex items-center justify-center text-zinc-500 transition-transform hover:scale-105";
 
@@ -43,13 +41,12 @@ export default function Shell() {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const mode = useMode();
-  const { current, createWs } = useWorkspace();
+  const { current, currentWs, list, loaded } = useWorkspace();
   const branding = useBranding();
   const unread = useUnread(current, pathname);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [newEnvOpen, setNewEnvOpen] = useState(false);
-  const [envName, setEnvName] = useState("");
+  const [adding, setAdding] = useState(false); // a project
 
   const groups = useMemo(() => navGroups(user, mode).map((g) => g.map((item) => ({
     ...item,
@@ -71,12 +68,8 @@ export default function Shell() {
   }, []);
 
   const canSearch = mode.can("edit");
-  const newEnv = canSearch ? () => setNewEnvOpen(true) : null;
-  const submitEnv = async () => {
-    if (!envName.trim()) return;
-    await createWs(envName.trim());
-    setEnvName(""); setNewEnvOpen(false);
-  };
+  const newProject = mode.can("manage") ? () => setAdding(true) : null;
+  const nothing = loaded && list.length === 0 && pathname !== "/settings"; // somebody of a customer without projects
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -116,13 +109,13 @@ export default function Shell() {
           </div>
         </header>
 
-        <FloatingRail layoutId="frames-rail-active" groups={groups} top={<RailSwitcher onNew={newEnv} />} className="z-40" />
+        <FloatingRail layoutId="frames-rail-active" groups={groups} top={<RailSwitcher onNew={newProject} />} className="z-40" />
         <ProfileDock />
 
         {/* A fresh scroll area per page, so every page opens at the top */}
         <main key={pathname} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden panel-scroll clara-page-in" data-testid="main-content-panel">
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pt-2 pb-32">
-            <Outlet />
+            {nothing ? <EmptyState title="No project yet" hint="Ask the person who gave you access to add a project for you." /> : <Outlet />}
           </div>
         </main>
       </div>
@@ -132,7 +125,7 @@ export default function Shell() {
       <aside inert={!menuOpen}
         className={`lg:hidden fixed top-0 left-0 h-full z-50 w-72 max-w-[85vw] bg-white border-r border-zinc-200 p-5 flex flex-col transition-transform duration-300 ease-in-out ${menuOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex justify-between items-center mb-6">
-          <MenuSwitcher onNew={newEnv} />
+          <MenuSwitcher onNew={newProject} />
           <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="w-9 h-9 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"><X className="w-5 h-5" /></button>
         </div>
         <nav className="flex-1 overflow-y-auto panel-scroll space-y-0.5">
@@ -147,19 +140,7 @@ export default function Shell() {
 
       {searching && canSearch && <SearchPalette onClose={() => setSearching(false)} />}
 
-      <Dialog open={newEnvOpen} onOpenChange={setNewEnvOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>New environment</DialogTitle></DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5"><Label>Environment name</Label>
-              <Input data-testid="env-name-input" value={envName} onChange={(e) => setEnvName(e.target.value)} placeholder="e.g. Sports Show 2026" autoFocus onKeyDown={(e) => e.key === "Enter" && submitEnv()} /></div>
-            <div className="flex justify-end gap-2 pt-1">
-              <SecondaryButton onClick={() => setNewEnvOpen(false)}>Cancel</SecondaryButton>
-              <PrimaryButton data-testid="create-env-confirm" onClick={submitEnv}>Create</PrimaryButton>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {adding && <ProjectDialog customerId={currentWs?.customer_id} onClose={() => setAdding(false)} />}
     </TooltipProvider>
   );
 }

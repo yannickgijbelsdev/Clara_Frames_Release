@@ -5,7 +5,7 @@ import api, { apiErr } from "@/lib/api";
 const EMPTY = { scenes: [], overlays: [], designs: [], walls: [], flows: [], sources: [], fonts: [], studio: { studios: [], old: [] }, values: {} };
 const LISTS = { scenes: "/scenes", overlays: "/pancartes", designs: "/now-playing", walls: "/screens", flows: "/flows", sources: "/sources", fonts: "/fonts" };
 
-/** Everything a block can use in this environment, kept fresh. */
+/** Everything a block can use in this project, kept fresh. */
 export function useShowLibrary(workspace) {
   const [lib, setLib] = useState(EMPTY);
   useEffect(() => {

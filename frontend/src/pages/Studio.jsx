@@ -633,7 +633,8 @@ function Install() {
 function useLiveLink(state, send) {
   const { user } = useAuth();
   const asked = useRef(0);
-  const linked = !state || state.frames === undefined || state.frames === user.account_id; // undefined: an older Studio
+  const account = user.customer_id ? `${user.account_id}:${user.customer_id}` : user.account_id;
+  const linked = !state || state.frames === undefined || state.frames === account; // undefined: an older Studio
   useEffect(() => {
     if (linked || Date.now() - asked.current < 30000) return;
     asked.current = Date.now();

@@ -1,5 +1,5 @@
 import {
-  Activity, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
+  Activity, Building2, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
   Package, Palette, PanelTop, RadioTower, Tv, Type, Users, Workflow,
 } from "lucide-react";
 
@@ -40,6 +40,7 @@ const allGroups = (user) => [
     { to: "/media", label: "Media", icon: ImageIcon },
   ],
   [
+    { to: "/customers", label: "Customers", icon: Building2 },
     { to: "/help", label: "vMix Help", icon: CircleHelp },
     ...(user?.role === "admin" ? [{ to: "/users", label: "Users", icon: Users }] : []),
   ],

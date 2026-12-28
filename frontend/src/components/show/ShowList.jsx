@@ -16,7 +16,7 @@ export function useShows(workspace) {
   return { shows, reload };
 }
 
-/** The drawn shows of an environment. With `onRemove` they can also be copied and deleted. */
+/** The drawn shows of a project. With `onRemove` they can also be copied and deleted. */
 export default function ShowList({ shows, reload, onRemove }) {
   const nav = useNavigate();
   const controls = useShowControls(() => setTimeout(reload, 600));

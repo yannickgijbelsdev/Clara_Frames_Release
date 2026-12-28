@@ -25,7 +25,7 @@ const FLOW_LIVE = /^\/flows\/[^/]+\/live$/;
 const under = (pathname, page) => pathname === page || pathname.startsWith(`${page}/`);
 
 /**
- * The mode that decides what is on screen. Admins and people with their own environments can do
+ * The mode that decides what is on screen. Admins and people with their own projects can do
  * everything and switch between the modes; for others the admin chose the mode.
  */
 export function useMode() {

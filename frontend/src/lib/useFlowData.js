@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
 
-/** Everything around flows in one environment: flows, scenes, overlays, sources and their live values. */
+/** Everything around flows in one project: flows, scenes, overlays, sources and their live values. */
 export function useFlowData(workspaceId) {
   const [lists, setLists] = useState({ flows: [], scenes: [], pancartes: [], sources: [] });
   const [loaded, setLoaded] = useState(false);

@@ -20,6 +20,7 @@ import time
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from zoneinfo import ZoneInfo
 from datetime import date, datetime, timezone, timedelta
 from typing import Annotated, List, Literal, Optional, Any, Dict, Union
@@ -44,10 +45,11 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, StringConstraints
 from pymongo.errors import DuplicateKeyError
 
 import cloud
+import scope
 import shows
 from studio.clara_studio.clara_link import ClaraError, call as call_clara
 
@@ -56,7 +58,8 @@ from studio.clara_studio.clara_link import ClaraError, call as call_clara
 # ---------------------------------------------------------------------------
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+everything = client[os.environ['DB_NAME']]
+db = scope.Database(everything)  # what the person of this request may see; use `everything` only for what goes over customers
 
 JWT_SECRET = os.environ['JWT_SECRET']
 JWT_ALGORITHM = "HS256"
@@ -252,7 +255,7 @@ def account_out(user: dict) -> dict:
     """The account as the app may see it: no hashes and no 2FA secrets."""
     return {
         "id": str(user["_id"]), "email": user["email"], "name": user.get("name"),
-        "role": user.get("role", "user"), "account_id": user.get("account_id") or str(user["_id"]), "avatar": user.get("avatar"),
+        "role": user.get("role", "user"), "account_id": user.get("account_id") or str(user["_id"]), "customer_id": user.get("customer_id"), "avatar": user.get("avatar"),
         "mfa_enabled": user.get("mfa_enabled", False), "created_at": user.get("created_at"),
         "backup_codes_count": len(user.get("backup_codes", [])),
         "security_actions": security_actions(user),
@@ -286,11 +289,26 @@ async def get_session_user(request: Request) -> dict:
 async def get_current_user(user: dict = Depends(get_session_user)) -> dict:
     if user["security_actions"]:
         raise HTTPException(status_code=403, detail="Renew your password and two-step check in Settings first")
+    scope.enter(await scope_of(user))
+    return user
+
+async def scope_of(user: dict) -> scope.Scope:
+    """Somebody with a customer sees the projects of that customer and nothing else of the account."""
+    customer = user["customer_id"]
+    if not customer:
+        return scope.Scope()
+    mine = everything.workspaces.find({"user_id": user["account_id"], "customer_id": customer}, {"id": 1})
+    return scope.Scope(customer, tuple([w["id"] async for w in mine]), True)
+
+async def equipment_user(user: dict) -> dict:
+    """The Studio and the Stream Deck of somebody without a customer keep away from those of the customers."""
+    user = as_account(await get_current_user(account_out(user)), "studio")
+    scope.enter(replace(scope.here(), own_equipment=True))
     return user
 
 # What each kind of account may do. An admin and a "user" have their own scenes, overlays and
 # messages; an operator, editor or presenter works in those of the admin who gave them access.
-FULL_RIGHTS = {"messages", "view", "air", "studio", "edit"}
+FULL_RIGHTS = {"messages", "view", "air", "studio", "edit", "manage"}  # manage: customers and their projects
 MEMBER_RIGHTS = {
     "operator": {"messages", "view", "air", "studio"},  # runs the broadcast, changes no designs
     "editor": {"messages", "view", "air", "edit"},      # makes everything that comes on screen
@@ -594,21 +612,35 @@ class UserCreate(BaseModel):
     password: str
     name: str = "User"
     role: Role = "user"
+    customer_id: Optional[str] = Field(None, max_length=64)  # sees only the projects of this customer
 
 class UserUpdate(BaseModel):
     name: Optional[str] = None
     role: Optional[Role] = None
+    customer_id: Optional[str] = Field(None, max_length=64)
+
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+DotColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 
 class WorkspaceInput(BaseModel):
-    name: str
-    color: str = "#5f6da6"
+    """A project. Its customer only changes when the request names one, or null."""
+    name: ShortName
+    color: DotColor = "#5f6da6"
+    customer_id: Optional[str] = Field(None, max_length=64)
+
+class CustomerInput(BaseModel):
+    name: ShortName
+    color: DotColor = "#5f6da6"
+
+class CustomerCreate(CustomerInput):
+    project: ShortName = "Main project"
 
 BrandColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 BrandLogo = Annotated[str, Field(max_length=2000, pattern=r"^(https?://[^\s\"'<>\\]+)?$")]
 BrandFont = Annotated[str, Field(max_length=200, pattern=r"^[^;{}<>\\]*$")]
 
 class BrandingInput(BaseModel):
-    """The colours, logo and fonts of an environment. frontend/src/lib/branding.js puts them in what is new."""
+    """The colours, logo and fonts of a project. frontend/src/lib/branding.js puts them in what is new."""
     background: BrandColor
     main: BrandColor
     accent: BrandColor
@@ -794,9 +826,12 @@ async def regen_backup_codes(body: PasswordConfirm, user: dict = Depends(get_cur
 async def list_users(admin: dict = Depends(require_admin)):
     docs = await db.users.find({}).to_list(500)
     names = {str(d["_id"]): d.get("name") or d["email"] for d in docs}
+    customers = {c["id"]: c["name"] async for c in db.customers.find({}, {"id": 1, "name": 1})}
     return [{"id": str(d["_id"]), "email": d["email"], "name": d.get("name"),
              "role": d.get("role", "user"), "mfa_enabled": d.get("mfa_enabled", False),
-             "created_at": d.get("created_at"), "works_for": names.get(d.get("account_id"))} for d in docs]
+             "created_at": d.get("created_at"), "works_for": names.get(d.get("account_id")),
+             "customer_id": d.get("customer_id"), "customer": customers.get(d.get("customer_id")),
+             "mine": d.get("account_id") == admin["id"]} for d in docs]
 
 def user_oid(user_id: str) -> ObjectId:
     try:
@@ -815,16 +850,19 @@ async def create_user(body: UserCreate, admin: dict = Depends(require_admin)):
            "created_at": datetime.now(timezone.utc).isoformat()}
     if body.role in MEMBER_RIGHTS:
         doc["account_id"] = admin["id"]
+        doc["customer_id"] = await check_customer(body.customer_id, admin["id"])
     res = await db.users.insert_one(doc)
     return {"id": str(res.inserted_id), "email": email, "name": body.name, "role": body.role, "mfa_enabled": False}
 
 async def check_no_members(user_id: str):
     if await db.users.count_documents({"account_id": user_id}):
-        raise HTTPException(status_code=400, detail="Other people work in the environments of this user. Change their access first")
+        raise HTTPException(status_code=400, detail="Other people work in the projects of this user. Change their access first")
 
 @api_router.put("/users/{user_id}")
 async def update_user(user_id: str, body: UserUpdate, admin: dict = Depends(require_admin)):
     target = await db.users.find_one({"_id": user_oid(user_id)})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
     if body.role and body.role != "admin":
         if target and target.get("role") == "admin":
             admin_count = await db.users.count_documents({"role": "admin"})
@@ -837,7 +875,9 @@ async def update_user(user_id: str, body: UserUpdate, admin: dict = Depends(requ
         await check_no_members(user_id)
         upd["account_id"] = (target or {}).get("account_id") or admin["id"]
     elif body.role:
-        upd["account_id"] = None  # back to their own scenes and messages
+        upd["account_id"] = upd["customer_id"] = None  # back to their own scenes and messages
+    if "customer_id" in body.model_fields_set and (body.role or target.get("role")) in MEMBER_RIGHTS:
+        upd["customer_id"] = await check_customer(body.customer_id, upd.get("account_id") or target.get("account_id"))
     if upd:
         await db.users.update_one({"_id": user_oid(user_id)}, {"$set": upd})
     return {"ok": True}
@@ -855,39 +895,85 @@ async def delete_user(user_id: str, admin: dict = Depends(require_admin)):
     await db.users.delete_one({"_id": user_oid(user_id)})
     return {"ok": True}
 
-# ---- Workspaces / environments ----
-async def ensure_default_workspace(user_id: str) -> str:
-    ws = await db.workspaces.find_one({"user_id": user_id})
-    if not ws:
-        doc = {"id": str(uuid.uuid4()), "user_id": user_id, "name": "My Project",
-               "color": "#5f6da6", "created_at": datetime.now(timezone.utc).isoformat()}
-        await db.workspaces.insert_one(doc)
-        return doc["id"]
-    return ws["id"]
+# ---- Customers, and their projects (called workspaces here) ----
+async def check_customer(customer_id: Optional[str], account: str) -> Optional[str]:
+    if customer_id and not await db.customers.find_one({"id": customer_id, "user_id": account}):
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return customer_id or None
+
+@api_router.get("/customers")
+async def list_customers(user: dict = Depends(allow("messages"))):
+    """With who works for them, for those who manage them."""
+    docs = await db.customers.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("name", 1).to_list(1000)
+    if may(user, "manage"):
+        people = await db.users.find({"account_id": user["id"], "customer_id": {"$ne": None}}).to_list(1000)
+        for c in docs:
+            c["people"] = [{"id": str(p["_id"]), "name": p.get("name") or p["email"], "role": p.get("role")} for p in people if p["customer_id"] == c["id"]]
+    return docs
+
+def _new_project(account: str, name: str, color: str = "#5f6da6", customer_id: Optional[str] = None) -> dict:
+    return {"id": str(uuid.uuid4()), "user_id": account, "name": name, "color": color, "customer_id": customer_id,
+            "created_at": datetime.now(timezone.utc).isoformat()}
+
+@api_router.post("/customers")
+async def create_customer(body: CustomerCreate, user: dict = Depends(allow("manage"))):
+    """A customer starts with a first project, so there is something to open."""
+    customer = {"id": str(uuid.uuid4()), "user_id": user["id"], "name": body.name, "color": body.color,
+                "created_at": datetime.now(timezone.utc).isoformat()}
+    project = _new_project(user["id"], body.project, body.color, customer["id"])
+    await db.customers.insert_one(dict(customer))
+    await db.workspaces.insert_one(dict(project))
+    customer.pop("user_id")
+    return {"customer": {**customer, "people": []}, "project": project}
+
+@api_router.put("/customers/{customer_id}")
+async def update_customer(customer_id: str, body: CustomerInput, user: dict = Depends(allow("manage"))):
+    r = await db.customers.update_one({"id": customer_id, "user_id": user["id"]}, {"$set": body.model_dump()})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return {"ok": True}
+
+@api_router.delete("/customers/{customer_id}")
+async def delete_customer(customer_id: str, user: dict = Depends(allow("manage"))):
+    """Only an empty one, so nobody loses the work of a customer with one click."""
+    await check_customer(customer_id, user["id"])
+    if await db.workspaces.count_documents({"user_id": user["id"], "customer_id": customer_id}):
+        raise HTTPException(status_code=409, detail="Move or delete the projects of this customer first")
+    if await db.users.count_documents({"customer_id": customer_id}):
+        raise HTTPException(status_code=409, detail="People still work for this customer. Change their access under Users first")
+    await db.customers.delete_one({"id": customer_id, "user_id": user["id"]})
+    return {"ok": True}
+
+async def ensure_default_workspace(user_id: str):
+    if not await db.workspaces.find_one({"user_id": user_id}):
+        await db.workspaces.insert_one(_new_project(user_id, "My Project"))
 
 @api_router.get("/workspaces")
 async def list_workspaces(user: dict = Depends(allow("messages"))):
-    await ensure_default_workspace(user["id"])
-    docs = await db.workspaces.find({"user_id": user["id"]}, {"_id": 0}).to_list(200)
-    return docs
+    if not scope.here().limited:
+        await ensure_default_workspace(user["id"])
+    return await db.workspaces.find({"user_id": user["id"]}, {"_id": 0}).to_list(1000)
 
 @api_router.post("/workspaces")
-async def create_workspace(body: WorkspaceInput, user: dict = Depends(allow("edit"))):
-    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "name": body.name,
-           "color": body.color, "created_at": datetime.now(timezone.utc).isoformat()}
-    await db.workspaces.insert_one(doc)
-    doc.pop("_id", None)
+async def create_workspace(body: WorkspaceInput, user: dict = Depends(allow("manage"))):
+    doc = _new_project(user["id"], body.name, body.color, await check_customer(body.customer_id, user["id"]))
+    await db.workspaces.insert_one(dict(doc))
     return doc
 
 @api_router.put("/workspaces/{ws_id}")
-async def update_workspace(ws_id: str, body: WorkspaceInput, user: dict = Depends(allow("edit"))):
-    await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, {"$set": {"name": body.name, "color": body.color}})
+async def update_workspace(ws_id: str, body: WorkspaceInput, user: dict = Depends(allow("manage"))):
+    change = body.model_dump(exclude_unset=True)
+    if "customer_id" in change:
+        change["customer_id"] = await check_customer(body.customer_id, user["id"])
+    r = await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, {"$set": change})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Project not found")
     return {"ok": True}
 
 async def _save_branding(ws_id: str, user: dict, change: dict):
     done = await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, change)
     if not done.matched_count:
-        raise HTTPException(status_code=404, detail="Environment not found")
+        raise HTTPException(status_code=404, detail="Project not found")
 
 @api_router.put("/workspaces/{ws_id}/branding")
 async def set_branding(ws_id: str, body: BrandingInput, user: dict = Depends(allow("edit"))):
@@ -900,20 +986,22 @@ async def remove_branding(ws_id: str, user: dict = Depends(allow("edit"))):
     return {"ok": True}
 
 @api_router.delete("/workspaces/{ws_id}")
-async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
+async def delete_workspace(ws_id: str, user: dict = Depends(allow("manage"))):
+    """With everything in it. The files of the media library stay: other projects may use them."""
     existing = await db.workspaces.find_one({"id": ws_id, "user_id": user["id"]})
     if not existing:
-        raise HTTPException(status_code=404, detail="Environment not found")
-    count = await db.workspaces.count_documents({"user_id": user["id"]})
-    if count <= 1:
-        raise HTTPException(status_code=400, detail="You need at least one environment")
+        raise HTTPException(status_code=404, detail="Project not found")
+    if await db.workspaces.count_documents({"user_id": user["id"]}) <= 1:
+        raise HTTPException(status_code=400, detail="You need at least one project")
+    inside = {"user_id": user["id"], "workspace_id": ws_id}
+    if await db.cloud_streams.find_one({**inside, "on": True}):
+        raise HTTPException(status_code=409, detail="A broadcast from this project is on air. Stop it first")
+    if await db.shows.find_one({**inside, "run": {"$ne": None}}):
+        raise HTTPException(status_code=409, detail="A show of this project is running. Stop it first")
     await db.workspaces.delete_one({"id": ws_id, "user_id": user["id"]})
-    await db.scenes.delete_many({"user_id": user["id"], "workspace_id": ws_id})
-    await db.sources.delete_many({"user_id": user["id"], "workspace_id": ws_id})
-    await db.now_playing.delete_many({"user_id": user["id"], "workspace_id": ws_id})
-    await db.screens.delete_many({"user_id": user["id"], "workspace_id": ws_id})
-    await db.screen_templates.delete_many({"user_id": user["id"], "workspace_id": ws_id})
-    await db.shows.delete_many({"user_id": user["id"], "workspace_id": ws_id})
+    for name in sorted(scope.PROJECT - {"media"}):
+        await db[name].delete_many(inside)
+    await db.media.update_many(inside, {"$set": {"workspace_id": None}})
     return {"ok": True}
 
 @api_router.post("/auth/logout")
@@ -946,7 +1034,7 @@ _TYPE_EXT = {
 }
 
 @api_router.post("/uploads")
-async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+async def upload_file(file: UploadFile = File(...), workspace_id: Optional[str] = Query(None, max_length=64), user: dict = Depends(get_current_user)):
     if file.content_type not in ALLOWED_UPLOAD_TYPES:
         raise HTTPException(status_code=400, detail="Only image or video files are allowed")
     is_video = file.content_type in ALLOWED_VIDEO_TYPES
@@ -956,7 +1044,14 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_cur
         raise HTTPException(status_code=400, detail=f"File too large (max {50 if is_video else 10} MB)")
     ext = _TYPE_EXT[file.content_type]
     # Everyone may upload a profile photo. Only who edits puts files in the shared library.
-    owner = user["account_id"] if may(user, "edit") else user["id"]
+    shared = may(user, "edit")
+    owner = user["account_id"] if shared else user["id"]
+    if shared:
+        # The project says which customer may find the file in the library.
+        project = await db.workspaces.find_one({"user_id": owner, **({"id": workspace_id} if workspace_id else {})}) if workspace_id or scope.here().limited else None
+        if scope.here().limited and not project:
+            scope.refuse()
+        workspace_id = project and project["id"]
     key = f"uploads/{owner}/{uuid.uuid4().hex}.{ext}"
     try:
         await asyncio.to_thread(
@@ -969,12 +1064,12 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(get_cur
         raise HTTPException(status_code=502, detail="Upload to storage failed")
     url = f"{S3_ENDPOINT.rstrip('/')}/{S3_BUCKET}/{key}"
     media = {
-        "id": str(uuid.uuid4()), "user_id": owner, "key": key, "url": url,
+        "id": str(uuid.uuid4()), "user_id": owner, "workspace_id": workspace_id if shared else None, "key": key, "url": url,
         "content_type": file.content_type, "size": len(data),
         "name": file.filename or key.split("/")[-1], "is_video": is_video,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await db.media.insert_one(media)
+    await (db if shared else everything).media.insert_one(media)
     return {"url": url, "key": key, "id": media["id"]}
 
 @api_router.get("/media")
@@ -3359,24 +3454,34 @@ async def public_version(token: str):
     v, trig, stops, paused = await _scene_control(scene)
     return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
+def _equipment_for(customer: Optional[str]) -> dict:
+    """A project can use the studios of its customer and those of the account itself, never those of another customer."""
+    return {"customer_id": {"$in": [customer, None]}}
+
+async def _customer_of(owner: str, workspace_id: Optional[str]) -> Optional[str]:
+    ws = await everything.workspaces.find_one({"id": workspace_id, "user_id": owner}, {"customer_id": 1}) if workspace_id else None
+    return (ws or {}).get("customer_id")
+
 async def _auto_hold(owner: str, workspace_id: Optional[str]) -> dict:
     """Why flows may not start by themselves now: somebody pressed hold, a Studio hears somebody speak,
     or somebody cut by hand not long ago."""
-    ws = await db.workspaces.find_one({"id": workspace_id, "user_id": owner}, {"_id": 0, "hold": 1}) if workspace_id else None
-    studios = await db.studio_live.find({"user_id": owner, "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}, {"_id": 0, "talking": 1, "hands_on": 1}).to_list(20)
+    ws = await db.workspaces.find_one({"id": workspace_id, "user_id": owner}, {"_id": 0, "hold": 1, "customer_id": 1}) if workspace_id else None
+    studios = await everything.studio_live.find({"user_id": owner, **_equipment_for((ws or {}).get("customer_id")), "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}, {"_id": 0, "talking": 1, "hands_on": 1}).to_list(20)
     heard = [s["talking"] for s in studios if s.get("talking") is not None]
     return {"held": bool((ws or {}).get("hold")), "talking": any(heard), "listening": bool(heard), "cutting": any(s.get("hands_on") for s in studios)}
 
 @api_router.get("/hold")
 async def get_hold(workspace_id: str, user: dict = Depends(allow("view"))):
+    if scope.here().limited and workspace_id not in scope.here().projects:
+        scope.refuse()
     return await _auto_hold(user["id"], workspace_id)
 
 @api_router.post("/hold")
 async def set_hold(body: HoldInput, user: dict = Depends(allow("air"))):
-    """Automatic starts wait in this environment until it is turned off. Playing by hand still works."""
+    """Automatic starts wait in this project until it is turned off. Playing by hand still works."""
     r = await db.workspaces.update_one({"id": body.workspace_id, "user_id": user["id"]}, {"$set": {"hold": body.on}})
     if not r.matched_count:
-        raise HTTPException(status_code=404, detail="Environment not found")
+        raise HTTPException(status_code=404, detail="Project not found")
     return await _auto_hold(user["id"], body.workspace_id)
 
 @api_router.get("/public/scene/{token}/control")
@@ -3925,7 +4030,7 @@ async def link_studio(user: dict = Depends(allow("studio"))):
     await db.studio_keys.insert_one({
         "id": str(uuid.uuid4()), **mine, "tv": await _token_version(user["self_id"]), "hash": sha256_hex(key),
         "created_at": datetime.now(timezone.utc).isoformat()})
-    return {"key": key, "account": user["id"]}
+    return {"key": key, "account": f"{user['id']}:{user['customer_id']}" if user["customer_id"] else user["id"]}
 
 async def get_studio_user(request: Request) -> dict:
     refused = HTTPException(status_code=401, detail="This Studio is not connected with Clara Frames")
@@ -3934,7 +4039,7 @@ async def get_studio_user(request: Request) -> dict:
     user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
     if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
         raise refused
-    return as_account(await get_current_user(account_out(user)), "studio")
+    return await equipment_user(user)
 
 def _seconds_ago(seconds: float) -> datetime:
     return datetime.now(timezone.utc) - timedelta(seconds=seconds)
@@ -3963,7 +4068,7 @@ async def _remember_studio(owner: str, computer: str, can: dict):
 @api_router.get("/studio/live")
 async def get_studio_live(user: dict = Depends(allow("messages"))):
     return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}},
-                                     {"_id": 0, "user_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0, "shows": 0}).sort("computer", 1).to_list(20)
+                                     {"_id": 0, "user_id": 0, "customer_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0, "shows": 0}).sort("computer", 1).to_list(20)
 
 MAX_LIVE_PICTURE = 200 * 1024
 Computer = Annotated[str, Query(max_length=200)]
@@ -4109,7 +4214,7 @@ async def get_deck_user(request: Request) -> dict:
     version = version if re.fullmatch(r"[0-9.]{1,20}", version) else None
     if (doc.get("last_used_at") or "") < (now - timedelta(minutes=1)).isoformat() or version != doc.get("version"):
         await db.streamdeck_keys.update_one({"id": doc["id"]}, {"$set": {"last_used_at": now.isoformat(), "version": version}})
-    return {**as_account(await get_current_user(account_out(user)), "studio"), "deck_key_id": doc["id"]}
+    return {**await equipment_user(user), "deck_key_id": doc["id"]}
 
 def flow_loops(flow: dict) -> bool:
     """The same as flowAfter(flow) === "loop" in frontend/src/lib/flow.js."""
@@ -4167,7 +4272,7 @@ async def list_deck_devices(user: dict = Depends(allow("studio"))):
     """For the Stream Deck page. While someone looks at it, the plugin looks for changes more often."""
     now = datetime.now(timezone.utc)
     await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"deck_page_at": now.isoformat()}})
-    docs = await db.streamdeck_devices.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("created_at", 1).to_list(MAX_DECK_DEVICES)
+    docs = await db.streamdeck_devices.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0, "customer_id": 0}).sort("created_at", 1).to_list(MAX_DECK_DEVICES)
     for d in docs:
         d["online"] = d["seen_at"] > (now - timedelta(seconds=20)).isoformat()
     return {"devices": docs, "flows": await deck_flows(user)}
@@ -4347,6 +4452,7 @@ async def pair_tv(wall_id: str, body: TvPairInput, user: dict = Depends(allow("a
 
 @api_router.delete("/screens/{wall_id}/tvs/{tv_id}")
 async def unpair_tv(wall_id: str, tv_id: str, user: dict = Depends(allow("air"))):
+    await _own_wall(wall_id, user)
     await db.tvs.update_one({"id": tv_id, "wall_id": wall_id, "user_id": user["id"]}, {"$set": _loose_tv()})
     return {"ok": True}
 
@@ -4591,12 +4697,13 @@ async def _own_show(sid: str, user: dict) -> dict:
 async def _show_problems(show: dict) -> Dict[str, str]:
     """What is not filled in, or no longer exists: { block id: text }."""
     owner, out = show["user_id"], {}
+    customer = await _customer_of(owner, show.get("workspace_id"))
     lengths = {}
     for b in show["blocks"]:
         if b["type"] == "flow" and b["flow_id"]:
             lengths[b["flow_id"]] = shows.flow_seconds(await find_owned("flows", owner, b["flow_id"]))
         try:
-            await _check_block(b, owner)
+            await _check_block(b, owner, customer)
         except shows.Problem as e:
             out[b["id"]] = str(e)
     for bid in shows.endless(show, lengths):
@@ -4607,7 +4714,9 @@ async def _show_problems(show: dict) -> Dict[str, str]:
             out.setdefault(b["id"], "Nothing leads to this block yet")
     return out
 
-async def _check_block(b: dict, owner: str) -> dict:
+OWN_FIRST = [("customer_id", -1)]  # a studio of the customer goes before one of the account with the same name
+
+async def _check_block(b: dict, owner: str, customer: Optional[str]) -> dict:
     """The things that a block uses. Raises shows.Problem when one is missing."""
     kind, do, got = b["type"], b["do"], {}
 
@@ -4635,7 +4744,7 @@ async def _check_block(b: dict, owner: str) -> dict:
             raise shows.Problem("Choose a studio computer" if whole else {"camera": "Choose a camera", "sound": "Choose a microphone or other sound",
                                                                           "broadcast": "Choose what to start or stop"}[kind])
         if not whole:
-            known = await db.studio_inputs.find_one({"user_id": owner, "computer": b["computer"]}) or {}
+            known = await everything.studio_inputs.find_one({"user_id": owner, "computer": b["computer"], **_equipment_for(customer)}, sort=OWN_FIRST) or {}
             here = known.get("vmix" if b["vmix"] else "outputs" if kind == "broadcast" else "inputs") or []
             if not (b["vmix"] and kind == "broadcast") and not any(i["id"] == b["target"] for i in here):
                 raise shows.Problem(f"{b['target_name'] or 'This input'} is no longer there")
@@ -4683,6 +4792,7 @@ async def create_show(body: ShowInput, user: dict = Depends(allow("edit"))):
     now = datetime.now(timezone.utc).isoformat()
     show = {"id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id, **_show_fields(body),
             "on": False, "run": None, "created_at": now, "updated_at": now}
+    await _check_studios(show["blocks"], [])
     await db.shows.insert_one(dict(show))
     return await _show_out(show)
 
@@ -4695,11 +4805,21 @@ async def update_show(sid: str, body: ShowInput, user: dict = Depends(allow("edi
     """A show that is running goes on as it was. Who may not use the Studio can draw a show for it, but
     not leave one behind that starts by itself."""
     show = await _own_show(sid, user)
-    change = {**_show_fields(body), "updated_at": datetime.now(timezone.utc).isoformat()}
+    fields = _show_fields(body)
+    await _check_studios(fields["blocks"], show["blocks"])
+    change = {**fields, "updated_at": datetime.now(timezone.utc).isoformat()}
     if show["on"] and (shows.uses_studio(change) and not may(user, "studio") or await _loops(show, change)):
         change["on"] = False
     await db.shows.update_one({"id": sid, "user_id": user["id"]}, {"$set": change})
     return await _show_out(await _own_show(sid, user))
+
+async def _check_studios(blocks: List[dict], before: List[dict]):
+    """Who works for one customer can't draw a block for a studio of the account, only keep one that is there."""
+    if not scope.here().limited:
+        return
+    known = {b["computer"] for b in before} | {s["computer"] for s in await db.studio_inputs.find({}, {"computer": 1}).to_list(100)}
+    if any(b["type"] in shows.STUDIO_TYPES and b["computer"] and b["computer"] not in known for b in blocks):
+        raise HTTPException(status_code=403, detail="You have no access to this studio computer")
 
 async def _loops(show: dict, change: dict) -> List[str]:
     lengths = {b["flow_id"]: shows.flow_seconds(await find_owned("flows", show["user_id"], b["flow_id"]))
@@ -4774,7 +4894,7 @@ async def show_run(sid: str, user: dict = Depends(allow("view"))):
 async def list_studio_inputs(user: dict = Depends(allow("view"))):
     """The cameras, sound and outputs of every studio computer, also when it is off."""
     online = {s["computer"]: s for s in await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}).to_list(20)}
-    known = await db.studio_inputs.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).sort("computer", 1).to_list(20)
+    known = await db.studio_inputs.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0, "customer_id": 0}).sort("computer", 1).to_list(20)
     return {"studios": [{**k, "online": bool(online.get(k["computer"], {}).get("shows"))} for k in known],
             "old": [c for c, s in online.items() if not s.get("shows")]}  # these need an update
 
@@ -4868,7 +4988,7 @@ class ShowIO:
         return next((why for why in ("held", "talking", "cutting") if hold[why]), "")
 
     async def perform(self, b: dict, path: dict, now: int, forced: bool) -> dict:
-        kind, do, got = b["type"], b["do"], await _check_block(b, self.owner)
+        kind, do, got = b["type"], b["do"], await _check_block(b, self.owner, await self.customer())
         until = now + round(b["seconds"] * 1000) if b["seconds"] else None
         stay = {"until": until} if until and not b["go_on"] else {}
         if kind == "start":
@@ -4922,13 +5042,17 @@ class ShowIO:
         await db.screens.update_one(place, {"$set": {f"takeover.{key}": new} if b["screen_id"] else {"takeover": {"all": new}}})
         return stay
 
+    async def customer(self) -> Optional[str]:
+        return await _customer_of(self.owner, self.show.get("workspace_id"))
+
     async def ask_studio(self, b: dict, forced: bool) -> str:
-        studio = await db.studio_live.find_one({"user_id": self.owner, "computer": b["computer"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}})
+        studio = await everything.studio_live.find_one({"user_id": self.owner, "computer": b["computer"], **_equipment_for(await self.customer()),
+                                                        "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}, sort=OWN_FIRST)
         if not studio:
             raise shows.Problem(f"Clara Frames Studio is not running on {b['computer']}")
         if not studio.get("shows"):
             raise shows.Problem(f"Clara Frames Studio on {b['computer']} needs an update")
-        cue = {"id": uuid.uuid4().hex, "user_id": self.owner, "computer": b["computer"], "state": "new", "at": datetime.now(timezone.utc),
+        cue = {"id": uuid.uuid4().hex, "user_id": self.owner, "customer_id": studio.get("customer_id"), "computer": b["computer"], "state": "new", "at": datetime.now(timezone.utc),
                "order": time.time_ns(), "cue": {"type": b["type"], "forced": forced, **{k: b[k] for k in ("do", "target", "vmix", "fade", "volume")}}}
         await db.studio_cues.insert_one(dict(cue))
         return cue["id"]
@@ -5176,16 +5300,18 @@ async def list_cloud(workspace_id: Optional[str] = None, user: dict = Depends(al
     docs = await db.cloud_streams.find(mine).sort("created_at", 1).to_list(MAX_CLOUD_STREAMS)
     return {"streams": [_cloud_view(d) for d in docs], "server": cloud.TOOLS.state if cloud.TOOLS.check.get("works", True) else "failed",
             "capacity": cloud.CAPACITY, "used": await _cloud_used(),
-            "clara": await db.cloud_clara.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1}).to_list(100)}
+            "clara": list({c["id"]: c for c in await db.cloud_clara.find({"user_id": user["id"]}, {"_id": 0, "id": 1, "name": 1}).to_list(100)}.values())}
 
 async def _cloud_used(but: str = "") -> int:
-    on = await db.cloud_streams.find({"on": True, "id": {"$ne": but}}, {"format": 1}).to_list(100)
+    on = await everything.cloud_streams.find({"on": True, "id": {"$ne": but}}, {"format": 1}).to_list(100)
     return sum(cloud.FORMATS[d["format"]][4] for d in on)
 
 @api_router.get("/cloud/sound")
 async def cloud_sound(user: dict = Depends(allow("studio"))):
     """The sound of my broadcasts for the meters. Asked every second, so it doesn't touch the broadcasts in the database."""
-    return {sid: b.sound() for sid, b in list(BROADCASTS.items()) if b.spec["user_id"] == user["id"]}
+    projects = scope.here().projects
+    return {sid: b.sound() for sid, b in list(BROADCASTS.items())
+            if b.spec["user_id"] == user["id"] and (projects is None or b.spec.get("workspace_id") in projects)}
 
 @api_router.post("/cloud/streams")
 async def create_cloud_stream(body: CloudInput, user: dict = Depends(allow("studio"))):
@@ -5292,7 +5418,7 @@ async def cloud_connect_clara(body: CloudClaraInput, user: dict = Depends(allow(
     if not body.key.strip():
         raise HTTPException(status_code=400, detail="Fill in the connection key")
     site = (await _ask_clara(user, body))["site"]
-    await db.cloud_clara.update_one({"user_id": user["id"], "id": str(site["id"])}, {"$set": {
+    await db.cloud_clara.update_one({"user_id": user["id"], "customer_id": user["customer_id"], "id": str(site["id"])}, {"$set": {
         "name": str(site["name"]), "key": cloud.seal(body.key.strip(), JWT_SECRET)}}, upsert=True)
     return str(site["id"])
 
@@ -5300,7 +5426,7 @@ async def cloud_connect_clara(body: CloudClaraInput, user: dict = Depends(allow(
 async def cloud_disconnect_clara(body: CloudClaraInput, user: dict = Depends(allow("studio"))):
     if await db.cloud_streams.find_one({"user_id": user["id"], "dest.kind": "clara", "dest.site": body.site}):
         raise HTTPException(status_code=409, detail="Remove the broadcasts to this site first")
-    await db.cloud_clara.delete_one({"user_id": user["id"], "id": body.site})
+    await db.cloud_clara.delete_many({"user_id": user["id"], "id": body.site})
     return None
 
 @api_router.post("/cloud/clara/clara_endpoints")
@@ -5422,7 +5548,7 @@ async def _start_broadcast(doc: dict):
     except cloud.Problem as e:
         await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": str(e)}})
         return
-    spec = {"id": doc["id"], "user_id": doc["user_id"], "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
+    spec = {"id": doc["id"], "user_id": doc["user_id"], "workspace_id": doc.get("workspace_id"), "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
             "volume": doc.get("volume", 1.0), "muted": doc.get("muted", False),
             "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
     broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, _cloud_page(doc["page_token"]), key)
@@ -5517,19 +5643,21 @@ async def startup():
     await db.rate_limits.create_index("key")
     await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.streamdeck_keys.create_index("hash")
-    await db.streamdeck_devices.create_index([("user_id", 1), ("device_id", 1)], unique=True)
     await db.studio_keys.create_index("hash")
-    await db.studio_live.create_index([("user_id", 1), ("computer", 1)], unique=True)
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
-    await db.studio_pictures.create_index([("user_id", 1), ("computer", 1)], unique=True)
     await db.studio_pictures.create_index("at", expireAfterSeconds=60)
-    await db.studio_inputs.create_index([("user_id", 1), ("computer", 1)], unique=True)
     await db.studio_cues.create_index([("user_id", 1), ("computer", 1), ("state", 1)])
     await db.studio_cues.create_index("at", expireAfterSeconds=3600)
+    for name, field in (("streamdeck_devices", "device_id"), ("studio_live", "computer"), ("studio_pictures", "computer"),
+                        ("studio_inputs", "computer"), ("cloud_clara", "id")):
+        # Two customers can have a computer with the same name. Before there were customers that was refused.
+        await db[name].create_index([("user_id", 1), ("customer_id", 1), (field, 1)], unique=True)
+        if f"user_id_1_{field}_1" in await db[name].index_information():
+            await db[name].drop_index(f"user_id_1_{field}_1")
+    await db.customers.create_index("user_id")
     await db.shows.create_index("user_id")
     await db.cloud_streams.create_index("user_id")
     await db.cloud_streams.create_index("page_token", unique=True)
-    await db.cloud_clara.create_index([("user_id", 1), ("id", 1)], unique=True)
     await db.show_cues.create_index("scene_id")
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)

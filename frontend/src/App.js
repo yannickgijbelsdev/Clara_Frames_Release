@@ -38,6 +38,7 @@ import Branding from "@/pages/Branding";
 import Help from "@/pages/Help";
 import Settings from "@/pages/Settings";
 import Users from "@/pages/Users";
+import Customers from "@/pages/Customers";
 
 function Protected({ children }) {
   const { user } = useAuth();
@@ -116,6 +117,7 @@ function App() {
                 <Route path="/branding" element={<Branding />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/users" element={<Users />} />
+                <Route path="/customers" element={<Customers />} />
                 <Route path="/help" element={<Help />} />
               </Route>
               <Route path="*" element={<Home />} />

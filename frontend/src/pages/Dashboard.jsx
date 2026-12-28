@@ -56,7 +56,7 @@ function NextUp({ flows, now, onOpen, onAll }) {
 export default function Dashboard() {
   const nav = useNavigate();
   const { user } = useAuth();
-  const { current, currentWs } = useWorkspace();
+  const { current, currentWs, currentCustomer } = useWorkspace();
   const [data, setData] = useState(null);
   const [now, setNow] = useState(Date.now());
 
@@ -98,7 +98,7 @@ export default function Dashboard() {
         <motion.header {...rise(0)} className="relative flex flex-wrap items-end gap-5 px-1">
           <SkyAmbience now={date} className="-inset-x-6 -top-6 -bottom-2" />
           <div className="relative min-w-0">
-            <p className="text-[13px] font-medium text-zinc-500">{currentWs?.name}</p>
+            <p className="text-[13px] font-medium text-zinc-500">{[currentCustomer?.name, currentWs?.name].filter(Boolean).join(", ")}</p>
             <h1 className="mt-1 text-[34px] sm:text-[40px] leading-tight font-bold tracking-tight text-zinc-900"><SkyIcon now={date} />{greeting}{firstName ? `, ${firstName}` : ""}</h1>
             <p className="mt-1 text-[15px] text-zinc-500">{date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} · {fmtClock(now)}</p>
           </div>
@@ -125,7 +125,7 @@ export default function Dashboard() {
 
             <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 items-start">
               <Card title="Scenes" action={data.scenes.length > 5 ? `All ${data.scenes.length}` : "Scenes"} onAction={() => nav("/scenes")} i={5} testId="dashboard-scenes">
-                {data.scenes.length === 0 ? <p className="text-sm text-zinc-500">No scenes in this environment yet.</p> : data.scenes.slice(0, 5).map((s) => (
+                {data.scenes.length === 0 ? <p className="text-sm text-zinc-500">No scenes in this project yet.</p> : data.scenes.slice(0, 5).map((s) => (
                   <button key={s.id} type="button" onClick={() => nav(`/scenes/${s.id}`)} className={rowClass} data-testid={`dash-scene-${s.id}`}>
                     <span className="w-[72px] shrink-0 rounded-lg overflow-hidden bg-zinc-900 pointer-events-none"><SceneCanvas scene={s} /></span>
                     <span className="min-w-0 flex-1">

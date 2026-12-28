@@ -19,7 +19,7 @@ function FlowList({ flows, scenes, controls }) {
   const now = useNow();
   return (
     <Section title="Flows" hint="Start, stop or play them by hand.">
-      {flows.length === 0 ? <p className={EMPTY}>No flows in this environment yet.</p> : (
+      {flows.length === 0 ? <p className={EMPTY}>No flows in this project yet.</p> : (
         <ListCard>
           {flows.map((f) => {
             const placed = scenes.some((s) => (s.flows || []).some((p) => p.flow_id === f.id && p.enabled !== false));
@@ -48,7 +48,7 @@ function FlowList({ flows, scenes, controls }) {
 function DataSources({ sources, values }) {
   return (
     <Section title="Data sources" hint="What the overlays get right now.">
-      {sources.length === 0 ? <p className={EMPTY}>No data sources in this environment yet.</p> : (
+      {sources.length === 0 ? <p className={EMPTY}>No data sources in this project yet.</p> : (
         <ListCard>
           {sources.map((s) => {
             const got = (s.fields || []).map((f) => ({ label: f.label || f.key, value: values[`${s.id}:${f.key}`] })).filter((f) => f.value !== undefined && f.value !== null && f.value !== "");
@@ -70,7 +70,7 @@ function DataSources({ sources, values }) {
   );
 }
 
-/** Everything around the cameras: flows, data and streams of this environment. */
+/** Everything around the cameras: flows, data and streams of this project. */
 export default function OperatorPanels({ workspaceId }) {
   const { flows, scenes, sources, panById, sourceValues, reload, patchFlow } = useFlowData(workspaceId);
   const controls = useFlowControls(patchFlow);

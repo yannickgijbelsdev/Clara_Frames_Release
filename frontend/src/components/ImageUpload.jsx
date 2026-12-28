@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
 import api from "@/lib/api";
 import { toast } from "sonner";
+import { useWorkspace } from "@/context/WorkspaceContext";
 import { Upload, Loader2, X, Images, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export function ImageUpload({ value, onChange, testid = "image-upload", previewClass = "h-16", preview = true, accept = "image/*", maxMB = 10 }) {
+  const { current } = useWorkspace();
   const ref = useRef(null);
   const [loading, setLoading] = useState(false);
   const [libOpen, setLibOpen] = useState(false);
@@ -31,7 +33,7 @@ export function ImageUpload({ value, onChange, testid = "image-upload", previewC
     try {
       const fd = new FormData();
       fd.append("file", f);
-      const { data } = await api.post("/uploads", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      const { data } = await api.post("/uploads", fd, { params: current ? { workspace_id: current } : {}, headers: { "Content-Type": "multipart/form-data" } });
       onChange(data.url);
       toast.success("Uploaded to storage");
     } catch (err) {

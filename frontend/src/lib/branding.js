@@ -3,7 +3,7 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import { templates, uid } from "@/lib/elementDefs";
 
 /*
- * The branding of an environment: colours, logo and fonts, set on the Branding page (BrandingInput in server.py).
+ * The branding of a project: colours, logo and fonts, set on the Branding page (BrandingInput in server.py).
  * It is filled in when something new is made. What already exists keeps its look until somebody applies it.
  */
 export const BRAND_COLORS = [
@@ -105,7 +105,7 @@ export const newCanvas = (elements, b) => ({
   elements: elements.map((el) => brandElement({ id: uid(), type: "text", rotation: 0, opacity: 1, ...el }, b)),
 });
 
-/** The branding of an environment (the open one when none is named), or null when nobody set it. */
+/** The branding of a project (the open one when none is named), or null when nobody set it. */
 export function useBranding(workspace) {
   const { list, current } = useWorkspace();
   return list.find((w) => w.id === (workspace || current))?.branding || null;
