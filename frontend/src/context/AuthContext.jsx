@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import api from "@/lib/api";
+import { signedIn, signedOut } from "@/components/NoxdockSignIn";
 
 const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
@@ -15,10 +16,11 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    api.get("/auth/me").then(({ data }) => setUser(data)).catch(() => setUser(false));
+    api.get("/auth/me").then(({ data }) => { setUser(data); signedIn(); }).catch(() => setUser(false));
   }, []);
 
   const logout = async () => {
+    signedOut();
     try { await api.post("/auth/logout"); } catch (e) {}
     setUser(false);
   };

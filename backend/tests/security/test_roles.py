@@ -39,7 +39,8 @@ def every_route():
 def test_every_endpoint_says_who_may_use_it():
     """A new endpoint without a right would be open to a presenter."""
     own_login = {"change_password", "update_profile", "reset_2fa", "confirm_2fa", "regen_backup_codes", "me", "upload_file"}
-    open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root"}
+    open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root",
+                   "noxdock_start", "noxdock_login", "noxdock_sync"}  # the last two: signed by Noxdock
     for route in every_route():
         name, right = route.endpoint.__name__, rights_of(route)
         if right is None:

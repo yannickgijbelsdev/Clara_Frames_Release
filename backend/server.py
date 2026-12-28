@@ -41,7 +41,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body, Query
 from fastapi import Path as PathParam
-from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, RedirectResponse
 from starlette.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -49,6 +49,7 @@ from pydantic import BaseModel, Field, EmailStr, StringConstraints
 from pymongo.errors import DuplicateKeyError
 
 import cloud
+import noxdock
 import scope
 import shows
 from studio.clara_studio import processing as sound_processing
@@ -148,10 +149,12 @@ async def check_credentials(email: str, password: str) -> Optional[dict]:
     ok = await asyncio.to_thread(verify_password, password, user["password_hash"] if user else _DUMMY_HASH)
     return user if user and ok and not user.get("disabled") else None
 
-def create_access_token(user: dict) -> str:
+def create_access_token(user: dict, via: Optional[str] = None) -> str:
     payload = {"sub": str(user["_id"]), "type": "access", "jti": uuid.uuid4().hex,
                "tv": user.get("token_version", 0),
                "exp": datetime.now(timezone.utc) + timedelta(hours=12)}
+    if via:
+        payload["via"] = via
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 def create_mfa_ticket(user: dict) -> str:
@@ -159,15 +162,15 @@ def create_mfa_ticket(user: dict) -> str:
                "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-def set_auth_cookies(response: Response, user: dict):
-    response.set_cookie("access_token", create_access_token(user), httponly=True, secure=True,
+def set_auth_cookies(response: Response, user: dict, via: Optional[str] = None):
+    response.set_cookie("access_token", create_access_token(user, via), httponly=True, secure=True,
                         samesite="lax", max_age=43200, path="/")
     response.delete_cookie("refresh_token", path="/")  # left over from older versions
 
-async def end_other_sessions(user_id: ObjectId, response: Response):
+async def end_other_sessions(user_id: ObjectId, response: Response, via: Optional[str] = None):
     """Make every token of this user invalid and give this browser a new one."""
     await db.users.update_one({"_id": user_id}, {"$inc": {"token_version": 1}})
-    set_auth_cookies(response, await db.users.find_one({"_id": user_id}))
+    set_auth_cookies(response, await db.users.find_one({"_id": user_id}), via)
 
 async def use_totp(user: dict, code: str) -> bool:
     """Check a TOTP code and mark it as used, so an intercepted code can't be used again."""
@@ -284,8 +287,13 @@ async def get_session_user(request: Request) -> dict:
     if payload.get("tv", 0) != user.get("token_version", 0) or (
             payload.get("jti") and await db.revoked_tokens.find_one({"jti": payload["jti"]})):
         raise HTTPException(status_code=401, detail="Session ended, please log in again")
+    via = payload.get("via")
+    await noxdock.check_session(everything, user, via)
     request.state.token = payload
-    return account_out(user)
+    out = {**account_out(user), "via": via}
+    if via == noxdock.VIA:
+        out["security_actions"] = []  # their password and two-step check are those of Noxdock
+    return out
 
 async def get_current_user(user: dict = Depends(get_session_user)) -> dict:
     if user["security_actions"]:
@@ -705,6 +713,7 @@ async def setup_verify(body: SetupVerifyInput, request: Request, response: Respo
         raise HTTPException(status_code=401, detail="Invalid credentials")
     if user.get("mfa_enabled"):
         raise HTTPException(status_code=400, detail="Two-step check is already set up, please log in")
+    await noxdock.refuse_password(everything, user)
     mfa_key = await limit_mfa(user)
     if not await use_totp(user, body.code.strip()):
         raise HTTPException(status_code=401, detail="Invalid authentication code")
@@ -725,6 +734,7 @@ async def login(body: LoginInput, request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     await clear_rate_limit(key)
+    await noxdock.refuse_password(everything, user)
     if not user.get("mfa_enabled"):
         # Force MFA setup before granting access
         uri = pyotp.TOTP(user["totp_secret"]).provisioning_uri(name=email, issuer_name=ISSUER)
@@ -755,9 +765,65 @@ async def mfa_verify(body: MfaVerifyInput, response: Response):
     if not ok:
         raise HTTPException(status_code=401, detail="Invalid authentication code")
     await clear_rate_limit(key)
+    await noxdock.refuse_password(everything, user)  # linked or closed since the password
     set_auth_cookies(response, user)
     remember_device(response, user["email"])
     return account_out(user)
+
+# ---- Sign in through Noxdock (see noxdock.py) ----
+@api_router.get("/noxdock/start")
+async def noxdock_start():
+    """For the sign-in page: where admins and Koodh Support sign in."""
+    on = noxdock.enabled()
+    return {"enabled": on, "url": f"{noxdock.config()[0]}/open/frames" if on else None}
+
+@api_router.get("/noxdock/login")
+async def noxdock_login(token: str, request: Request):
+    """A colleague comes back from Noxdock, onto the account that is linked to them there."""
+    if not noxdock.enabled():
+        raise HTTPException(status_code=404, detail="Noxdock is not set up")
+    claims = noxdock.read_login(token)
+    try:
+        await everything.noxdock_logins.insert_one({"_id": str(claims["jti"]), "expires_at": datetime.now(timezone.utc) + timedelta(days=1)})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=401, detail="This sign-in link was already used. Open Clara Frames again from Noxdock")
+    user = await db.users.find_one({"email": noxdock.same_address(str(claims["email"])), "noxdock_linked": True})
+    if not user or user.get("disabled"):
+        raise HTTPException(status_code=403, detail="Your Noxdock account isn't linked to an active Clara Frames account")
+    response = RedirectResponse(noxdock.safe_next(claims.get("next")), status_code=303)
+    set_auth_cookies(response, user, noxdock.VIA)
+    await noxdock.close_other_ways(everything, user)
+    noxdock.remember_browser(response, request)
+    logger.info("Signed in through Noxdock: %s", user["_id"])
+    return response
+
+@api_router.post("/noxdock/sync")
+async def noxdock_sync(request: Request):
+    """Noxdock tells which accounts belong to a colleague (signed). With "lookup" it asks which colleagues without a
+    link have an admin account here with their own address."""
+    if not noxdock.enabled():
+        raise HTTPException(status_code=404, detail="Noxdock is not set up")
+    body = await request.body()
+    if not noxdock.verify(request, body):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    try:
+        data = json.loads(body)
+        rows = [r for r in data.get("staff") or [] if isinstance(r, dict)][:500]
+        lookup = [str(e) for e in data.get("lookup") or []][:200]
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=400, detail="Bad body")
+    linked = []
+    for row in rows:
+        user = await db.users.find_one({"email": noxdock.same_address(str(row.get("email") or ""))}, {"_id": 1})
+        if user:
+            if row.get("linked"):
+                linked.append(user["_id"])
+            await db.users.update_one({"_id": user["_id"]}, {"$set": {"noxdock_linked": bool(row.get("linked"))}})
+    if data.get("full"):
+        await db.users.update_many({"noxdock_linked": True, "_id": {"$nin": linked}}, {"$set": {"noxdock_linked": False}})
+    found = [e.strip().lower() for e in lookup
+             if await db.users.find_one({"email": noxdock.same_address(e), "role": "admin", "disabled": {"$ne": True}}, {"_id": 1})]
+    return {"ok": True, "applied": len(linked), "found": found}
 
 # ---- Account management ----
 async def confirm_password(user: dict, password: str) -> dict:
@@ -776,7 +842,7 @@ async def change_password(body: ChangePassword, response: Response, user: dict =
     check_new_password(body.new_password)
     await db.users.update_one({"_id": doc["_id"]}, {"$set": {
         "password_hash": await asyncio.to_thread(hash_password, body.new_password), "password_leaked": False}})
-    await end_other_sessions(doc["_id"], response)
+    await end_other_sessions(doc["_id"], response, user["via"])
     return {"ok": True}
 
 @api_router.put("/auth/profile")
@@ -812,7 +878,7 @@ async def confirm_2fa(body: TwoFAConfirm, response: Response, user: dict = Depen
     await db.users.update_one({"_id": doc["_id"]}, {"$set": {
         "totp_secret": pending, "mfa_enabled": True, "backup_codes": hashes},
         "$unset": {"totp_secret_pending": "", "totp_last_step": ""}})
-    await end_other_sessions(doc["_id"], response)
+    await end_other_sessions(doc["_id"], response, user["via"])
     return {"ok": True, "backup_codes": codes}
 
 @api_router.post("/auth/2fa/backup-codes")
@@ -5723,6 +5789,7 @@ async def startup():
     await db.show_cues.create_index("scene_id")
     await db.revoked_tokens.create_index("jti")
     await db.revoked_tokens.create_index("expires_at", expireAfterSeconds=0)
+    await everything.noxdock_logins.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()
 
 app.include_router(api_router)

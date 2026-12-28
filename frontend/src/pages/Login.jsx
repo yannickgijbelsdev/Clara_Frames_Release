@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import api, { apiErr } from "@/lib/api";
+import api, { API, apiErr } from "@/lib/api";
+import NoxdockSignIn from "@/components/NoxdockSignIn";
 import { useAuth } from "@/context/AuthContext";
 import { AuthField, AuthShell, AuthSubmit, AuthTitle, CodeInput, TotpSetup, swap } from "@/components/shell/AuthShell";
 
@@ -59,6 +60,7 @@ export default function Login() {
             {oops}
             <AuthSubmit data-testid="login-submit" loading={loading}>Sign in</AuthSubmit>
           </form>
+          <NoxdockSignIn api={API} who="Admin or Koodh Support?" />
         </motion.div>
       )}
 
