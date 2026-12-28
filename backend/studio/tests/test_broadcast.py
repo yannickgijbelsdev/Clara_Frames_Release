@@ -136,6 +136,21 @@ def test_the_volume_of_the_whole_broadcast(engine):
     assert engine.conf["volume"] == 1.5
 
 
+def test_sound_processing_of_the_whole_broadcast(engine):
+    engine.take(engine.add_input("test", "Test"))
+    assert wait_for(lambda: max(engine.levels()["program"] or [-90]) > -40)
+    assert engine.levels()["processing"] == {} and not engine.state()["processing"]["on"]
+    engine.set_processing(on=True, loudness=-23)
+    assert wait_for(lambda: abs(engine.levels()["processing"].get("lufs", 0) + 23) < 1, 25), engine.levels()
+    assert len(engine.levels()["processing"]["bands"]) == 5
+    engine.set_processing(loudness=-14)
+    assert wait_for(lambda: abs(engine.levels()["processing"]["lufs"] + 14) < 1, 25), engine.levels()
+    with pytest.raises(Problem):
+        engine.set_processing(loudness=3)
+    engine.set_processing(on=False)
+    assert engine.levels()["processing"] == {} and engine.state()["processing"]["loudness"] == -14
+
+
 def test_stream_comes_back_after_the_connection_breaks(engine, tmp_path):
     engine.take(engine.add_input("test", "Bars"))
     port = free_port()

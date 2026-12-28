@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import OutputVolume from "@/components/OutputVolume";
+import SoundProcessor, { ProcessingButton } from "@/components/SoundProcessor";
 import VUMeter from "@/components/VUMeter";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { EmptyState, ListCard, ListRow, Pill, RowButton, RowIcon, Section } from "@/components/shell/Overview";
@@ -18,7 +19,7 @@ import LiveCamera from "@/components/LiveCamera";
 import OperatorPanels from "@/components/OperatorPanels";
 import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
-import { useLevel, useLivePicture, useStudio } from "@/lib/studio";
+import { useLevel, useProcessing, useLivePicture, useStudio } from "@/lib/studio";
 import { duration, OUTPUT_STATE, run, SERVERS } from "@/lib/broadcast";
 import { toast } from "sonner";
 import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
@@ -713,7 +714,12 @@ export default function Studio({ operator = false }) {
               <SecondaryButton className="justify-center lg:w-full" disabled={!state.live} onClick={() => run(send("fade_to_black"))}>To black</SecondaryButton>
             </div>
             <Monitor title="Live" name="program" live tag={byId[state.live]?.name || "Black"}>
-              {state.volume != null && <OutputVolume className="px-2 pb-1 pt-2" volume={state.volume} muted={state.muted} name="the broadcast" testId="studio-volume" onChange={(changes) => run(send("set_volume", changes))} />}
+              {state.volume != null && (
+                <div className="flex items-center gap-2 px-2 pb-1 pt-2">
+                  <OutputVolume className="min-w-0 flex-1" volume={state.volume} muted={state.muted} name="the broadcast" testId="studio-volume" onChange={(changes) => run(send("set_volume", changes))} />
+                  {state.processing && <ProcessingButton on={state.processing.on} testId="studio-processing" onClick={() => setDialog({ type: "processing" })} />}
+                </div>
+              )}
             </Monitor>
           </div>
 
@@ -782,6 +788,7 @@ export default function Studio({ operator = false }) {
           {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
           {dialog?.type === "auto" && <AutoCutDialog state={state} place={dialog.id} onClose={close} send={send} />}
+          {dialog?.type === "processing" && state.processing && <SoundProcessor name="the broadcast" settings={state.processing} live useMeters={useProcessing} onClose={close} onChange={(settings) => run(send("set_processing", settings))} />}
           {dialog?.type === "talk" && <TalkDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "clips" && <ConversationsDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}

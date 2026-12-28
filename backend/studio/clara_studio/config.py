@@ -20,6 +20,7 @@ DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], 
             # Overlays do not start by themselves while somebody speaks, nor in the seconds after a cut by hand
             # (after_cut). mics None: chosen by the Studio.
             "volume": 1.0, "muted": False,      # of the whole broadcast
+            "processing": {},   # the sound processing of the whole broadcast, see processing.py
             "talk": {"on": True, "mics": None, "threshold": -40, "quiet": 3, "after_cut": 300},
             "vmix": {"host": "127.0.0.1", "links": {}, "wide": "", "min_shot": 4, "threshold": -40, "fade": False},
             # Records conversations by itself, from this number of people that speak. cameras and sounds None: chosen by the Studio. keep_days 0: for ever.

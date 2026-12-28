@@ -120,7 +120,7 @@ def test_to_a_stream_server(site, tmp_path):
     print("flashes", flashes, "beeps", beeps, "corner", corner, "cores", b.cpu, "MB", b.memory / 1e6)
     assert len(flashes) >= 4
     gaps = [min((x - f for x in beeps), key=abs) for f in flashes[1:-1]]
-    assert max(map(abs, gaps)) < 0.15, gaps
+    assert max(map(abs, gaps)) < 0.06, gaps
     assert corner[0] > 235 and corner[1] < 20 and corner[2] < 20
     assert top < 20  # no bar of the browser above the page
     # The server is gone: it says so without the key, and comes back by itself.
@@ -152,17 +152,17 @@ def test_the_volume_changes_while_it_is_on_air(site):
     video = b._running["video"].pid
 
     def loudest(volume):
-        b.set_volume(volume)
+        b.set_sound(volume=volume)
         time.sleep(5)
         return max(left for _, left, _ in b.sound())
     normal = loudest(1.0)
     assert -4 < normal < 0
     assert abs(normal - loudest(0.25) - 12) < 1
     assert loudest(0.0) <= -80
-    assert -1 < loudest(1.5) < 0  # limited, not distorted
+    assert -1.2 < loudest(1.5) < -0.9  # limited, not distorted
     assert b._running["video"].pid == video and b.state == "running"
     os.killpg(b._running["browser"].pid, 9)  # a fresh start keeps the volume
-    b.volume = 0.25
+    b.set_sound(volume=0.25)
     assert wait_for(lambda: b.state == "retrying", 5) and wait_for(lambda: b.state == "running", 50), b.error
     time.sleep(5)
     assert abs(normal - max(left for _, left, _ in b.sound()) - 12) < 1
@@ -186,6 +186,31 @@ def test_a_heavy_page_is_drawn_smaller(site, tmp_path, fps, light):
     size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0",
                                     str(tmp_path / "out.flv")], text=True)
     assert size.strip() == "1920,1080"  # the viewers get the size that was chosen
+
+
+def test_sound_processing_while_it_is_on_air(site):
+    b = broadcast(site, kind="clara", url="")
+    assert wait_for(lambda: b.state == "running" and b.processed, 50), (b.state, b.error)
+    video = b._running["video"].pid
+    b.set_sound({"on": True, "loudness": -23, "bands": [{"amount": 80, "gain": 0}] * 5}, 1.0)
+    assert wait_for(lambda: max(p["bands"][2] for _, p in list(b.processed)) > 3, 10), b.processed[-1]    # the beep of 1000 Hz
+    b.set_sound({"on": False})
+    time.sleep(3)
+    assert max(max(p["bands"]) for _, p in list(b.processed)) == 0
+    assert b._running["video"].pid == video and b.state == "running"
+    os.killpg(b._running["processor"].pid, 9)
+    assert wait_for(lambda: b.state == "retrying", 5)
+    assert wait_for(lambda: b.state == "running", 50), b.error
+
+
+def test_without_sound_processing_the_broadcast_still_works(site, tmp_path, monkeypatch):
+    broken = tmp_path / "processing.py"
+    broken.write_text("raise SystemExit(1)")
+    monkeypatch.setattr(cloud, "PROCESSING", broken)
+    b = broadcast(site, kind="clara", url="")
+    assert wait_for(lambda: b.state == "running" and b.sound(), 50), (b.state, b.error)
+    time.sleep(3)
+    assert b.plain and b.state == "running" and max(left for _, left, _ in b.sound()) > -10
 
 
 def test_a_browser_that_stops_comes_back(site):

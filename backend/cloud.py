@@ -6,6 +6,7 @@ together stay on a few processor cores (`CORES`) and there is a maximum (`CAPACI
 import base64
 import hashlib
 import ipaddress
+import json
 import logging
 import os
 import pwd
@@ -14,6 +15,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -42,8 +44,9 @@ TOO_BUSY = 0.8          # of all processor cores, before a new broadcast is refu
 MAX_MEMORY = 3 * 2**30  # one broadcast. A page that keeps growing gets a fresh browser
 NO_PAGE_AFTER = 40      # seconds without a sign of life from the page
 NO_VIDEO_AFTER = 20
-SOUND_DELAY = 0.09      # seconds that the browser and the screen need to draw a picture
-LIMIT = "aresample=async=1000,alimiter=limit=0.95:level=0:latency=1"
+PLAIN_DELAY = 0.09      # the same, for sound that is not processed
+SOUND_DELAY = 0.025     # seconds that drawing a picture takes longer than processing the sound (measured)
+PROCESSING = Path(__file__).parent / "studio" / "clara_studio" / "processing.py"
 PACKAGES = ("chromium", "xvfb", "pulseaudio", "fonts-liberation", "fonts-noto-color-emoji")
 BROWSERS = ("chromium", "google-chrome")
 ACCOUNT = "clarastream"  # the browser runs as this user, who can't read the secrets of the server
@@ -156,7 +159,7 @@ class Tools:
                 time.sleep(1)
             time.sleep(8)
             works = trial.state == "running"
-            self.check = {"works": works, "pictures_per_second": trial.fps, "server_percent": round(100 * trial.cpu / (os.cpu_count() or 1), 1),
+            self.check = {"works": works, "sound_processing": not trial.plain, "pictures_per_second": trial.fps, "server_percent": round(100 * trial.cpu / (os.cpu_count() or 1), 1),
                           **({} if works else {"error": trial.error})}
         finally:
             trial.stop()
@@ -186,7 +189,10 @@ class Broadcast:
         self.state, self.error = "starting", ""   # starting, running, retrying, stopped
         self.live_since = None
         self.cpu = self.memory = 0
-        self.volume = 0.0 if spec.get("muted") else spec.get("volume", 1.0)
+        self._sound = {"settings": spec.get("processing") or {}, "volume": 0.0 if spec.get("muted") else spec.get("volume", 1.0)}
+        self.processed = deque(maxlen=20)   # (number, meters of the sound processing), ten a second
+        self._processed_at = 0
+        self.plain = False              # the sound processing does not work, so the sound goes out as it is
         self.fps = None                 # pictures per second that the page can draw
         self.levels = deque(maxlen=20)  # (number, dB left, dB right), ten a second
         self.heard = 0                  # when the last one came
@@ -225,21 +231,55 @@ class Broadcast:
         """The sound that goes out, of the last two seconds. Empty when nothing goes out."""
         return list(self.levels) if time.monotonic() - self.heard < 2 else []
 
-    def set_volume(self, volume: float):
+    def set_sound(self, processing: dict = None, volume: float = None):
         """Changes what goes out at once, without a gap."""
-        self.volume = volume
-        if "sound" in self._running:
-            self._set_volume()
+        with self._mixer:
+            changes = {k: v for k, v in (("settings", processing), ("volume", volume)) if v is not None}
+            self._sound.update(changes)
+            self._tell(changes)
 
-    def _set_volume(self) -> bool:
-        with self._mixer:  # the newest one wins
+    def _tell(self, sound: dict):
+        process = self._running.get("processor")
+        if process:
             try:
-                return subprocess.run(["pactl", "set-sink-volume", "out", f"{self.volume:.4f}"], timeout=5, **self._limits(),
-                                      env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.folder),
-                                           "PULSE_SERVER": f"unix:{self.folder / 'sound'}"},
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                return False
+                process.stdin.write(json.dumps(sound).encode() + b"\n")
+                process.stdin.flush()
+            except OSError:
+                pass  # it stopped, and gets everything when it starts again
+
+    def _start_sound(self) -> dict:
+        """The page plays on the device "out". The processor takes it from there to "air", where FFmpeg listens."""
+        sound = self.folder / "sound"
+        device = "--load=module-null-sink sink_name={} format=float32le rate=48000 channels=2"
+        self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
+                              device.format("out"), device.format("air"),
+                              f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
+        self._until(sound.exists, 10, "The sound on the server did not start")
+        env = {"PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
+        # A copy, because this user may not be able to read the folder of the website.
+        program = shutil.copy(PROCESSING, self.folder / "processing.py")
+        os.chmod(program, 0o644)
+        self.processed.clear()
+        before = self._processed_at
+        with self._mixer:
+            process = self._spawn("processor", [sys.executable, "-B", str(program), "out.monitor", "air"],
+                                  {**env, "OPENBLAS_NUM_THREADS": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._tell(self._sound)
+        threading.Thread(target=self._read_processor, args=(process.stdout,), daemon=True).start()
+        end = time.monotonic() + 15
+        while self._processed_at <= before and process.poll() is None and time.monotonic() < end and not self._stop.wait(0.2):
+            pass
+        self.plain = self._processed_at <= before
+        if self.plain:  # a broadcast without processing is better than no broadcast
+            log.error("Broadcast %s: the sound processing did not start", self.spec["id"])
+            self._end("processor")
+        return {**env, "PULSE_SINK": "out"}
+
+    def _read_processor(self, stream):
+        for line in stream:
+            self._level += 1
+            self.processed.append((self._level, json.loads(line)))
+            self._processed_at = time.monotonic()
 
     # -- all of it
     def _loop(self):
@@ -273,14 +313,7 @@ class Broadcast:
             os.chown(self.folder, account.pw_uid, account.pw_gid)
         self._wait_for_page()
 
-        sound = self.folder / "sound"
-        self._spawn("sound", ["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--disable-shm=yes",
-                              # Decimals leave room above the maximum, for who turns the volume up. FFmpeg limits it.
-                              "--load=module-null-sink sink_name=out format=float32le rate=48000 channels=2",
-                              f"--load=module-native-protocol-unix socket={sound} auth-anonymous=1"])
-        self._until(sound.exists, 10, "The sound on the server did not start")
-        self._until(self._set_volume, 10, "The sound on the server did not start")
-        env = {"PULSE_SERVER": f"unix:{sound}", "TZ": self.spec.get("timezone") or "UTC"}
+        env = self._start_sound()
         env["DISPLAY"] = self._open_page(env)
         if not self.light and self._size() > LIGHT_SIZE and self._heavy():
             self.light = True
@@ -381,16 +414,16 @@ class Broadcast:
                 "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-stats_period", "1", "-progress", f"pipe:{write}",
                 "-thread_queue_size", "256", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "{}x{}".format(*self._size()),
                 "-framerate", str(fps), "-i", env["DISPLAY"],
-                "-itsoffset", str(SOUND_DELAY), "-thread_queue_size", "1024", "-f", "pulse", "-i", "out.monitor",
+                "-itsoffset", str(PLAIN_DELAY if self.plain else SOUND_DELAY), "-thread_queue_size", "1024", "-f", "pulse", "-i", "out.monitor" if self.plain else "air.monitor",
                 "-map", "0:v", "-map", "1:a", "-vf", f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p",
                 "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-bf", "0", "-g", str(fps * 2), "-sc_threshold", "0",
                 "-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k",
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", LIMIT, *to,
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-af", "aresample=async=1000", *to,
                 # FFmpeg keeps its outputs together, so with fewer pictures the meter would move in jumps.
                 "-map", "0:v", "-vf", "fps=2,scale=480:-2", "-q:v", "6", "-update", "1", "-atomic_writing", "1", "-y",
                 str(self.folder / "picture.jpg"),
-                "-map", "1:a", "-af", f"{LIMIT},asetnsamples=4800,astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=Peak_level,"
+                "-map", "1:a", "-af", "asetnsamples=4800,astats=metadata=1:reset=1:measure_overall=none:measure_perchannel=Peak_level,"
                 rf"ametadata=mode=print:file=pipe\\:{meter_in}:direct=1", "-f", "null", "-"], env, pass_fds=(write, meter_in), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         finally:
             os.close(write)
@@ -485,10 +518,12 @@ class Broadcast:
         return {"user": account.pw_uid, "group": account.pw_gid, "extra_groups": []} if account else {}
 
     def _spawn(self, name, args, env=None, **options):
-        options = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options, **self._limits()}
+        options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, **options, **self._limits()}
         cores = ",".join(map(str, CORES))
         process = self._running[name] = subprocess.Popen(
-            ["nice", "-n", "10", "taskset", "-c", cores, *args], cwd=self.folder, stdin=subprocess.DEVNULL, start_new_session=True,
+            # Sound needs little, but a hitch is heard at once. So it goes before the picture.
+            [*([] if name in ("sound", "processor") else ["nice", "-n", "10"]), "taskset", "-c", cores, *args],
+            cwd=self.folder, start_new_session=True,
             # Only what it needs. The secrets of the server are in our own environment.
             env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.folder), "LANG": "C.UTF-8",
                  "XDG_RUNTIME_DIR": str(self.folder), **(env or {})}, **options)
@@ -512,7 +547,7 @@ class Broadcast:
             pass
 
     def _close(self):
-        for name in ("video", "browser", "sound", "screen"):
+        for name in ("video", "browser", "processor", "sound", "screen"):
             self._end(name)
         if self.folder:
             shutil.rmtree(self.folder, ignore_errors=True)
@@ -527,10 +562,12 @@ class Broadcast:
 
     def _check(self):
         """The screen, sound and browser have to stay up under the video."""
-        for name in ("screen", "sound", "browser"):
+        for name in ("screen", "sound", *([] if self.plain else ["processor"]), "browser"):
             process = self._running.get(name)
             if not process or process.poll() is not None:
                 raise Restart("The browser on the server stopped")
+        if not self.plain and time.monotonic() - self._processed_at > NO_VIDEO_AFTER:
+            raise Restart("The sound on the server stopped")
         if time.monotonic() - self.seen > NO_PAGE_AFTER:
             raise Restart("The page on the server stopped")
         self._measure()

@@ -7,6 +7,9 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+import numpy as np
+
+from . import processing
 from .autocut import Director
 from .clara import ClaraOutput
 from .clips import Clips
@@ -17,6 +20,7 @@ from .frames import Reporter
 from .gst import Gst
 from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
 from .problem import Problem
+from .processing import BLOCK, LATENCY, RATE, Processor
 from .runner import CLOCK, Runner, peaks
 from .sources import AUDIO_CAPS, Source
 from .vmix import HOST, Vmix
@@ -58,8 +62,11 @@ class Program(Runner):
             "t. ! queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! video/x-raw,framerate=[0/1,25/1] ! "
             "videoconvertscale ! video/x-raw,width=960,height=540,colorimetry=1:4:0:0 ! jpegenc quality=75 ! "
             "appsink name=thumb sync=false emit-signals=true max-buffers=1 drop=true "
-            f"audiomixer name=amix force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} ! {AUDIO_CAPS} ! volume name=master ! level interval=100000000 ! "
-            "queue ! appsink name=audio sync=false emit-signals=true max-buffers=100 drop=true "
+            f"audiomixer name=amix force-live=true ignore-inactive-pads=true latency={MIX_LATENCY} output-buffer-duration=10000000 ! {AUDIO_CAPS} ! queue ! "
+            "appsink name=raw async=false sync=false emit-signals=true max-buffers=100 "
+            # In between, processing.py works on the sound.
+            f"appsrc name=done is-live=true format=time ! {AUDIO_CAPS} ! level interval=100000000 ! "
+            "queue ! appsink name=audio async=false sync=false emit-signals=true max-buffers=100 drop=true "
             # Black and silence, so there is always a broadcast, also without any input.
             f"videotestsrc is-live=true pattern=black ! video/x-raw,format=A420,{size},colorimetry=bt709 ! queue ! mix. "
             f"audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! queue ! amix. "]
@@ -76,8 +83,11 @@ class Program(Runner):
         for s in self.slots:
             s.video_pad.set_property("alpha", 0.0)
             s.audio_pad.set_property("volume", 0.0)
-        self.master = get("master")
-        self.set_volume()
+        self.sound = Processor(self.engine.conf["processing"], self.volume)
+        self.done = get("done")
+        self.done.set_property("caps", Gst.Caps.from_string(AUDIO_CAPS))
+        self._rest, self._sound_at = b"", None
+        get("raw").connect("new-sample", self._process)
         for i, s in enumerate(self.overlay_slots):
             s.video_pad.set_property("alpha", 0.0)
             s.video_pad.set_property("zorder", 100 + i)
@@ -89,8 +99,33 @@ class Program(Runner):
         pipeline.set_base_time(self.engine.base_time)
         return pipeline
 
-    def set_volume(self):
-        self.master.set_property("volume", 0.0 if self.engine.conf["muted"] else self.engine.conf["volume"])
+    @property
+    def volume(self) -> float:
+        return 0.0 if self.engine.conf["muted"] else self.engine.conf["volume"]
+
+    def set_sound(self):
+        self.sound.set(self.engine.conf["processing"], self.volume)
+
+    def _process(self, sink):
+        sample = sink.emit("pull-sample")
+        if not sample:
+            return Gst.FlowReturn.OK
+        buf = sample.get_buffer()
+        size = BLOCK * 8    # two channels of four bytes
+        held = len(self._rest) // 8 * Gst.SECOND // RATE
+        if self._sound_at is None or abs(buf.pts - held - self._sound_at) > 5 * Gst.MSECOND:
+            self._rest, held, self._sound_at = b"", 0, buf.pts
+        data = self._rest + buf.extract_dup(0, buf.get_size())
+        for start in range(0, len(data) - size + 1, size):
+            block = np.frombuffer(data, "<f4", BLOCK * 2, start).reshape(-1, 2).T
+            out = Gst.Buffer.new_wrapped(self.sound.process(block).T.astype("<f4").tobytes())
+            # It comes out a bit late, so it gets the time of when it went in.
+            pts, self._sound_at = self._sound_at - int(LATENCY * Gst.SECOND), self._sound_at + BLOCK * Gst.SECOND // RATE
+            if pts >= 0:
+                out.pts, out.duration = pts, BLOCK * Gst.SECOND // RATE
+                self.done.emit("push-buffer", out)
+        self._rest = data[len(data) // size * size:]
+        return Gst.FlowReturn.OK
 
     def on_playing(self):
         self.state, self.error = "running", ""
@@ -407,7 +442,17 @@ class Engine:
                 self.conf["volume"] = clamp(volume, 0, 1.5)
             if muted is not None:
                 self.conf["muted"] = bool(muted)
-            self.program.set_volume()
+            self.program.set_sound()
+            self._save()
+
+    def set_processing(self, **changes):
+        """The sound processing of the whole broadcast."""
+        with self.lock:
+            try:
+                self.conf["processing"] = processing.clean(changes, self.conf["processing"])
+            except ValueError:
+                raise Problem("These settings for the sound do not exist") from None
+            self.program.set_sound()
             self._save()
 
     def set_transition(self, ms):
@@ -786,7 +831,7 @@ class Engine:
         return {
             "format": conf["format"], "formats": list(FORMATS), "bitrate": conf["bitrate"],
             "record_dir": conf["record_dir"], "transition_ms": conf["transition_ms"],
-            "volume": conf["volume"], "muted": conf["muted"],
+            "volume": conf["volume"], "muted": conf["muted"], "processing": processing.clean({}, conf["processing"]),
             "live": self.live, "preview": self.preview,
             "auto_cut": {**conf["auto_cut"], "on": self.auto_cut, "speaking": list(self.director.speaking) if self.auto_cut else []},
             "talk": {**conf["talk"], "mics": self.talk_mics(), "talking": self.talking, "hands_on": self.hands_on},
@@ -805,6 +850,7 @@ class Engine:
     def levels(self) -> dict:
         out = {i: s.level for i, s in list(self.sources.items()) if s.level}
         out["program"] = self.program.level if self.program else []
+        out["processing"] = self.program.sound.stats if self.program and self.conf["processing"].get("on") else {}
         out.update({i: [db] for i, db in self.vmix_levels.items()})
         return out
 

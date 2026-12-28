@@ -7,11 +7,12 @@ import server
 class FakeBroadcast:
     def __init__(self, spec, page, key):
         self.spec, self.page, self.key = spec, page, key
-        self.state, self.error, self.live_since, self.cpu, self.fps, self.light = "starting", "", None, 0, None, False
-        self.stopped = False
+        self.state, self.error, self.live_since, self.cpu, self.fps, self.light, self.plain = "starting", "", None, 0, None, False, False
+        self.stopped, self.volume, self.processed = False, None, [(1, {"lufs": -16.0})]
 
-    def set_volume(self, volume):
-        self.volume = volume
+    def set_sound(self, processing=None, volume=None):
+        self.settings = processing or getattr(self, "settings", None)
+        self.volume = self.volume if volume is None else volume
 
     def sound(self):
         return [(1, -12.0, -14.0)]
@@ -176,8 +177,9 @@ def test_only_the_owner_sees_the_sound(api, victim, attacker):
     sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
     victim.post(f"/api/cloud/streams/{sid}/start")
     tick(api)
-    assert victim.get("/api/cloud/sound").json() == {sid: [[1, -12.0, -14.0]]}
-    assert attacker.get("/api/cloud/sound").json() == {}
+    assert victim.get("/api/cloud/sound").json() == {sid: {"levels": [[1, -12.0, -14.0]], "processing": []}}
+    assert victim.get(f"/api/cloud/sound?processing={sid}").json()[sid]["processing"] == [[1, {"lufs": -16.0}]]
+    assert attacker.get(f"/api/cloud/sound?processing={sid}").json() == {}
     assert api.session().get("/api/cloud/sound").status_code == 401
 
 
@@ -200,3 +202,22 @@ def test_the_volume_of_a_broadcast(api, victim, attacker):
     for bad in (-1, 2, "loud"):
         assert victim.put(address, json={"volume": bad}).status_code == 422
     assert running.volume == 0.5
+
+
+def test_the_sound_processing_of_a_broadcast(api, victim, attacker):
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    address = f"/api/cloud/streams/{sid}/processing"
+    assert victim.get("/api/cloud").json()["streams"][0]["processing"]["on"] is False
+    bands = [{"amount": 70, "gain": 2}] * 5
+    saved = victim.put(address, json={"on": True, "loudness": None, "bands": bands}).json()["processing"]
+    assert saved["on"] and saved["loudness"] is None and saved["bands"] == bands
+    victim.post(f"/api/cloud/streams/{sid}/start")
+    tick(api)
+    running = server.BROADCASTS[sid]
+    assert running.spec["processing"] == saved
+    victim.put(address, json={"loudness": -14})
+    assert running.settings["loudness"] == -14 and running.settings["bands"] == bands
+    for bad in ({"loudness": -3}, {"bands": bands[:2]}, {"bands": [{"amount": 1}] * 5}, {"bands": bands * 2}):
+        assert victim.put(address, json=bad).status_code in (400, 422)
+    assert attacker.put(address, json={"on": False}).status_code == 404
+    assert victim.get("/api/cloud").json()["streams"][0]["processing"]["loudness"] == -14

@@ -51,6 +51,7 @@ from pymongo.errors import DuplicateKeyError
 import cloud
 import scope
 import shows
+from studio.clara_studio import processing as sound_processing
 from studio.clara_studio.clara_link import ClaraError, call as call_clara
 
 # ---------------------------------------------------------------------------
@@ -5249,12 +5250,12 @@ def _cloud_view(doc: dict) -> dict:
     """What the page may know. The stream key never leaves the server."""
     running = BROADCASTS.get(doc["id"])
     out = {k: doc.get(k) for k in ("id", "workspace_id", "name", "source", "background", "sound_url", "format", "dest", "on", "notes")}
-    out.update(volume=doc.get("volume", 1.0), muted=doc.get("muted", False))
-    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None, light=False)
+    out.update(volume=doc.get("volume", 1.0), muted=doc.get("muted", False), processing=sound_processing.clean({}, doc.get("processing")))
+    out.update(has_key=bool(doc.get("key")), state="stopped", error=doc.get("error", ""), since=None, cpu=0, fps=None, light=False, plain=False)
     if doc.get("on"):
         out.update(state="starting", error="")
         if running:
-            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps, light=running.light)
+            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps, light=running.light, plain=running.plain)
     return out
 
 async def _my_broadcast(sid: str, user: dict) -> dict:
@@ -5307,10 +5308,10 @@ async def _cloud_used(but: str = "") -> int:
     return sum(cloud.FORMATS[d["format"]][4] for d in on)
 
 @api_router.get("/cloud/sound")
-async def cloud_sound(user: dict = Depends(allow("studio"))):
-    """The sound of my broadcasts for the meters. Asked every second, so it doesn't touch the broadcasts in the database."""
+async def cloud_sound(processing: str = Query("", max_length=100), user: dict = Depends(allow("studio"))):
+    """The sound of my broadcasts for the meters, and the sound processing of one of them. Asked every second, so it doesn't touch the broadcasts in the database."""
     projects = scope.here().projects
-    return {sid: b.sound() for sid, b in list(BROADCASTS.items())
+    return {sid: {"levels": b.sound(), "processing": list(b.processed) if sid == processing else []} for sid, b in list(BROADCASTS.items())
             if b.spec["user_id"] == user["id"] and (projects is None or b.spec.get("workspace_id") in projects)}
 
 @api_router.post("/cloud/streams")
@@ -5344,8 +5345,34 @@ async def set_cloud_volume(sid: str, body: CloudVolume, user: dict = Depends(all
     doc = {**await _my_broadcast(sid, user), **body.model_dump(exclude_none=True)}
     await db.cloud_streams.update_one({"id": sid}, {"$set": {k: doc[k] for k in ("volume", "muted") if k in doc}})
     if running := BROADCASTS.get(sid):
-        await asyncio.to_thread(running.set_volume, 0.0 if doc.get("muted") else doc.get("volume", 1.0))
+        await asyncio.to_thread(running.set_sound, volume=0.0 if doc.get("muted") else doc.get("volume", 1.0))
     return _cloud_view(doc)
+
+class CloudBand(BaseModel):
+    amount: float
+    gain: float
+
+class CloudProcessing(BaseModel):
+    on: Optional[bool] = None
+    preset: Optional[str] = Field(None, max_length=30)
+    level: Optional[bool] = None
+    rumble: Optional[bool] = None
+    width: Optional[float] = None
+    loudness: Optional[int] = None      # left out: keep it. null: no fixed loudness
+    bands: Optional[List[CloudBand]] = Field(None, max_length=sound_processing.BANDS)
+
+@api_router.put("/cloud/streams/{sid}/processing")
+async def set_cloud_processing(sid: str, body: CloudProcessing, user: dict = Depends(allow("studio"))):
+    """The sound processing of a broadcast (studio/clara_studio/processing.py). Also while it is on air."""
+    doc = await _my_broadcast(sid, user)
+    try:
+        settings = sound_processing.clean(body.model_dump(exclude_unset=True), doc.get("processing"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="These settings for the sound do not exist")
+    await db.cloud_streams.update_one({"id": sid}, {"$set": {"processing": settings}})
+    if running := BROADCASTS.get(sid):
+        await asyncio.to_thread(running.set_sound, settings)
+    return _cloud_view({**doc, "processing": settings})
 
 @api_router.delete("/cloud/streams/{sid}")
 async def delete_cloud_stream(sid: str, user: dict = Depends(allow("studio"))):
@@ -5549,7 +5576,7 @@ async def _start_broadcast(doc: dict):
         await db.cloud_streams.update_one({"id": doc["id"]}, {"$set": {"on": False, "error": str(e)}})
         return
     spec = {"id": doc["id"], "user_id": doc["user_id"], "workspace_id": doc.get("workspace_id"), "name": doc["name"], "format": doc["format"], "timezone": doc["timezone"],
-            "volume": doc.get("volume", 1.0), "muted": doc.get("muted", False),
+            "volume": doc.get("volume", 1.0), "muted": doc.get("muted", False), "processing": doc.get("processing"),
             "dest": doc["dest"], "endpoint": doc["dest"]["endpoint"]}
     broadcast = BROADCASTS[doc["id"]] = cloud.Broadcast(spec, _cloud_page(doc["page_token"]), key)
     broadcast.start()

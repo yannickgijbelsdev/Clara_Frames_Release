@@ -99,6 +99,9 @@ export function useLevel(name) {
   return [meterPart(left), meterPart(right)];
 }
 
+/** The meters of the sound processing, for SoundProcessor. */
+export const useProcessing = () => useSyncExternalStore(subscribeLevels, () => connection.levels).processing;
+
 /** Live pictures of an input, or of the broadcast itself with the name "program". */
 export function useLivePicture(name) {
   const ref = useRef(null);

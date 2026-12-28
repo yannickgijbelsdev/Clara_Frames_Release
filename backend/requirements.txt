@@ -16,3 +16,4 @@ requests==2.34.2
 urllib3==2.8.1
 boto3==1.43.99
 tzdata==2026.4
+numpy==2.4.4
