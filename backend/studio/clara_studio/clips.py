@@ -259,11 +259,11 @@ class Clips:
             conf = dict(self.conf)
             inputs = {s["id"]: s for s in engine.conf["inputs"]}
             if cameras is not None:
-                conf["cameras"] = [c for c in dict.fromkeys(cameras) if c in inputs and inputs[c]["kind"] != "audio"]
-                if len(conf["cameras"]) > MAX_CAMERAS:
+                conf["cameras"] = [c for c in dict.fromkeys(cameras) if c in inputs and inputs[c]["kind"] != "audio"] or None
+                if len(conf["cameras"] or []) > MAX_CAMERAS:
                     raise Problem(f"Choose at most {MAX_CAMERAS} cameras")
             if sounds is not None:
-                conf["sounds"] = [s for s in dict.fromkeys(sounds) if s in inputs]
+                conf["sounds"] = [s for s in dict.fromkeys(sounds) if s in inputs] or None
             for name, value, low, high in (("people", people, 1, 2), ("window", window, 5, 120), ("quiet", quiet, 5, 120), ("keep_days", keep_days, 0, 365)):
                 if value is not None:
                     conf[name] = int(min(max(float(value), low), high))
@@ -274,10 +274,10 @@ class Clips:
                 if conf["on"]:
                     if not self.cameras():
                         raise Problem("Add a camera to the Studio first")
-                    if not self.sounds():
-                        raise Problem("Choose the sound that has to be recorded first")
                     if len(engine.talk_mics()) < conf["people"]:
                         raise Problem("Choose your microphones first, so the Studio hears who is speaking")
+                    if not self.sounds():
+                        raise Problem("Choose the sound that has to be recorded first")
             except Problem:
                 engine.conf["clips"] = before
                 raise

@@ -50,6 +50,13 @@ export function ConversationsDialog({ state, send, onClose }) {
   const change = (changes) => setClips((c) => ({ ...c, ...changes }));
   const inputs = state.inputs;
   const vmix = (state.vmix?.inputs || []).filter((i) => i.sound).map((i) => ({ ...i, name: `${i.name} (vMix)` }));
+  // A microphone of the Studio itself is also what you want to hear in the recording.
+  const changeMics = (next) => {
+    const added = next.filter((id) => !mics.includes(id) && inputs.some((i) => i.id === id) && !clips.sounds.includes(id));
+    const removed = mics.filter((id) => !next.includes(id));
+    setMics(next);
+    change({ sounds: [...clips.sounds.filter((id) => !removed.includes(id)), ...added] });
+  };
   const save = (e) => {
     e.preventDefault();
     const { cameras, sounds, people, window, quiet, keep_days } = clips;
@@ -67,7 +74,7 @@ export function ConversationsDialog({ state, send, onClose }) {
           <DialogDescription>Every camera gets its own file without overlays, on this computer only. The Studio writes the subtitles itself, for free.</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-5">
-          <Choices title="Start when these microphones hear a voice" items={[...inputs, ...vmix]} chosen={mics} onChange={setMics} testId="clips-mic"
+          <Choices title="Start when these microphones hear a voice" items={[...inputs, ...vmix]} chosen={mics} onChange={changeMics} testId="clips-mic"
             hint="Leave out inputs with music. This is the same list as for the overlays that wait for speech. A muted microphone does not count." />
           <Choices title="Record these cameras" items={inputs.filter((i) => i.kind !== "audio")} chosen={clips.cameras} onChange={(cameras) => change({ cameras })} testId="clips-camera"
             hint="Do you mix in vMix? Switch on NDI for “Cameras” in vMix under Settings, Outputs. Then add those cameras here as NDI inputs." />
