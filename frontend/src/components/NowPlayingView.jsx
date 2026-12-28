@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDesign, useEngine } from "@/lib/nowPlaying";
 
 /** A Now playing design with a song, scaled to fit its container. The vMix page draws it with the same engine.
- * `hold` keeps the "song" or the "presenter" on screen, to style it. */
-export default function NowPlayingView({ design, song, hold: held = null }) {
+ * `hold` keeps the "song" or the "presenter" on screen, to style it. `viewRef` gets what the engine returns. */
+export default function NowPlayingView({ design, song, hold: held = null, viewRef }) {
   const engine = useEngine();
   const box = useRef(null);
   const hold = useRef(null);
@@ -22,7 +22,8 @@ export default function NowPlayingView({ design, song, hold: held = null }) {
   useEffect(() => {
     if (!engine) return undefined;
     view.current = engine.mount(hold.current, design);
-    return () => { view.current.destroy(); view.current = null; };
+    if (viewRef) viewRef.current = view.current;
+    return () => { view.current.destroy(); view.current = null; if (viewRef) viewRef.current = null; };
     // Only for the first drawing; the effects below keep it up to date.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine]);

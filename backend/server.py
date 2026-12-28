@@ -2252,7 +2252,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=6"></script>
+<script src="/engine/now-playing.js?v=7"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4366,7 +4366,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=6"></script>
+<script src="/engine/now-playing.js?v=7"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

@@ -1,5 +1,8 @@
 import fs from "fs";
 import path from "path";
+import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
+import { listParts, loosen, placeAt, showPatch, together } from "@/lib/nowPlayingEdit";
+import { partsOf } from "@/lib/nowPlayingParts";
 import { movedElements, placeFor } from "@/lib/nowNext";
 import { ENGINE_VERSION, GUIDE_PRESETS, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
 
@@ -147,4 +150,39 @@ test("the templates for the programme have something to show", () => {
     expect(engine.pagesOf(engine.settings(p.style), guide, Date.now() / 1000).length).toBeGreaterThan(0);
     const b = placeFor(p); expect(b.y >= 0 && b.y + b.h <= 1080).toBe(true);
   });
+});
+
+test("a text of your own fills in its words, and hides when none is known", () => {
+  expect(engine.fillIn("Straks: {next show}", { "next show": "X" })).toBe("Straks: X");
+  expect(engine.fillIn("Straks: {next show}", { "next show": "" })).toBe("");
+  expect(engine.fillIn("{show} {odd}", { show: "" })).toBe("");
+  expect(engine.fillIn("Welkom {odd}", {})).toBe("Welkom {odd}");
+});
+
+test("the words in an intro never become HTML", () => {
+  const page = engine.introPage("<b>{text}</b><i>{letters}</i>{title}", "<img src=x>", { title: "</style><script>" }, { accent: "red;}</style><script>" });
+  expect(page).not.toMatch(/<img|<script/);
+  INTRO_ANIMATIONS.forEach((x) => expect(engine.introPage(introHtml(x.id), "Nu op GRK", {}, {})).toMatch(x.id === "echo" || x.id === "sticker" ? /Nu op GRK/ : /--i:8/));
+});
+
+test("a line that moves gets a place of its own, and the others stay where they are", () => {
+  const p = PRESETS.find((x) => x.id === "presenter"), s = engine.settings(p.style);
+  const measured = [["pLabel", 380, 40], ["pName", 428, 122], ["pShow", 558, 70]].map(([key, y, h]) => ({ key, x: 979, y, w: 826, h, turn: 0, size: 0 }));
+  const first = loosen(p, s, "pName", measured), now = { ...s, ...first };
+  measured.forEach((m) => { const { item } = partsOf(p, now, "presenter").find((x) => x.keys[0] === m.key); expect(Math.abs(item.y + item.h / 2 - m.y - m.h / 2)).toBeLessThan(0.2); expect(item.x).toBeCloseTo(m.x, 0); });
+  expect(first.pTime).toMatchObject({ free: true });
+  const moved = placeAt(p, now, "presenter", "pName", { x: 100, y: 100, w: 826, h: 122 }, { scale: 1.5 });
+  expect(Object.keys(moved)).toEqual(["pName"]);
+  expect(moved.pName).toMatchObject({ x: 5.21, size: 150 });
+  expect(loosen(p, now, "pName", measured)).toEqual({});
+  expect(together(p, now, "pName").pShow.free).toBe(false);
+});
+
+test("parts can be added and hidden, and odd ones are left out", () => {
+  const p = PRESETS.find((x) => x.id === "rings-text");
+  const s = engine.settings({ ...p.style, extras: [null, { type: "text" }, { id: "a", type: "text", size: 9999, x: "?" }] });
+  expect(s.extras).toHaveLength(1);
+  expect(s.extras[0]).toMatchObject({ size: 600, x: 10, on: "always" });
+  expect(showPatch(s, "x:a", false).extras[0].hidden).toBe(true);
+  expect(listParts({ ...s, ...showPatch(s, "title", false) }, "song").find((x) => x.key === "title").shown).toBe(false);
 });

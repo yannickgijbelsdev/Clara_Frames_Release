@@ -6,27 +6,36 @@ import AppLayout from "@/components/AppLayout";
 import { ImageUpload } from "@/components/ImageUpload";
 import LiveViewDialog from "@/components/LiveViewDialog";
 import { SafeAreaBar, SafeAreaGrid } from "@/components/SafeArea";
+import { PartFields, PartsCard, PartsFrames, useParts } from "@/components/NowPlayingParts";
 import NowPlayingView from "@/components/NowPlayingView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import UndoRedo from "@/components/UndoRedo";
 import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
+import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
+import { introStart } from "@/lib/nowPlayingEdit";
 import { moveWithTemplate } from "@/lib/nowNext";
 import { designProblems, fixDesign, partsOf } from "@/lib/nowPlayingParts";
-import { dragTo, useSafeArea } from "@/lib/safeArea";
+import { useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
-const TABS = ["Cover", "Movement", "Effects", "Text", "Song", "Presenter", "Next", "Programme"];
+const TABS = ["Intro", "Cover", "Movement", "Effects", "Text", "Song", "Presenter", "Next", "Programme"];
 const FOR_SONG = ["Cover", "Text", "Song"];
 /** The tabs with something to set for what a design shows. */
 const tabsFor = (content) => TABS.filter((t) => {
-  if (content === "schedule") return ["Effects", "Programme"].includes(t);
+  if (content === "schedule") return ["Intro", "Effects", "Programme"].includes(t);
   return t !== "Programme" && (t !== "Next" || content === "next") && (!FOR_SONG.includes(t) || !["presenter", "next"].includes(content));
 });
+const OWN_HTML = `<style>
+.t{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:var(--size);animation:come .6s ease-out}
+@keyframes come{from{opacity:0;transform:scale(.5)}}
+</style>
+<div class="t">{text}</div>`;
 const firstTab = (content) => (content === "schedule" ? "Programme" : "Presenter");
 
 /** One line of text: on or off, and how it looks. */
@@ -56,14 +65,24 @@ function NextFields({ s, set, setLine, range, fontOptions }) {
       <Toggle label="Show the photo" checked={s.nShowPhoto} onChange={(v) => set({ nShowPhoto: v })} testId="np-nShowPhoto" />
       {s.nShowPhoto && <>
         {range("nPhotoSize", "Size", "%", 1)}
-        {s.photoShape !== "free" && <Color label="Colour behind the person" value={s.nPhotoBg} onChange={(v) => set({ nPhotoBg: v })} />}
+        <Toggle label="In the shape of the first photo" checked={s.nSame} testId="np-nSame" onChange={(v) => set({ nSame: v, ...(!v && { nPhotoShape: s.photoShape, nPhotoZoom: s.photoZoom, nPhotoPop: s.photoPop, nRingCount: Math.min(3, s.ringCount), nRingLine: s.ringLine, nRingWidth: s.ringWidth, nRingColor: s.ringColor }) })} />
+        {!s.nSame && <>
+          <Pick label="Shape" value={s.nPhotoShape} onChange={(v) => set({ nPhotoShape: v })} testId="np-nPhotoShape" options={[["rings", "In the GRK ring"], ["circle", "Circle"], ["square", "Square"], ["free", "Cut out, without a shape"]]} />
+          {range("nPhotoZoom", "Size of the person", "×", 0.05)}
+          {s.nPhotoShape !== "free" && <Toggle label="Head comes out of the shape" checked={s.nPhotoPop} onChange={(v) => set({ nPhotoPop: v })} />}
+          {range("nRingCount", "Number of rings", "", 1)}
+          {range("nRingLine", "Strength of the lines", "", 0.01)}
+          {range("nRingWidth", "Thickness of the lines", " px", 0.5)}
+          <Color label="Colour of the lines" value={s.nRingColor} onChange={(v) => set({ nRingColor: v })} />
+        </>}
+        {(s.nSame ? s.photoShape : s.nPhotoShape) !== "free" && <Color label="Colour behind the person" value={s.nPhotoBg} onChange={(v) => set({ nPhotoBg: v })} />}
       </>}
       <Heading>Text</Heading>
       {range("nTextW", "Width", "%", 1)}
       <Pick label="Align" value={s.nAlign} onChange={(v) => set({ nAlign: v })} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} />
       {[["nLabel", "Line above"], ["nName", "Presenter"], ["nShow", "Show"], ["nTime", "Start and end"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "nLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
       <Row label="Word for tomorrow, before the times"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} data-testid="np-nextDay" /></Row>
-      <p className="text-xs text-zinc-500">When nobody is live, the next presenter takes the place of the first. The shape, the size of the person and the rings are on the Presenter tab.</p>
+      <p className="text-xs text-zinc-500">When nobody is live, the next presenter takes the place of the first.</p>
     </div>
   );
 }
@@ -74,12 +93,14 @@ function GuideFields({ s, set, setLine, range, fontOptions, design, sources, pat
   return (
     <div className="space-y-4">
       <Pick label="Which shows" value={s.gSpan} onChange={(v) => set({ gSpan: v })} testId="np-gSpan" options={[["today", "Today"], ["tomorrow", "Tomorrow"], ["week", "Seven days, from today"]]} />
-      <Pick label="How" value={s.gLook} onChange={(v) => set({ gLook: v, ...(v === "week" && { gSpan: "week" }) })} testId="np-gLook" options={[["list", "List, page after page"], ["cards", "Cards with large photos"], ["week", "All days on one page"]]} />
+      <Pick label="How" value={s.gLook} onChange={(v) => set({ gLook: v, gFree: false, gDotsFree: false, ...(v === "week" ? { gSpan: "week" } : { gPhoto: true }) })} testId="np-gLook" options={[["list", "List, page after page"], ["cards", "Cards with large photos"], ["week", "All days on one page"]]} />
       {!week && range("gRows", "Shows on a page", "", 1)}
       {range("gSec", "A page stays", " s", 1)}
       <Toggle label="Also shows that are over" checked={s.gPast} onChange={(v) => set({ gPast: v })} testId="np-gPast" />
       <Toggle label="Mark the show that is live" checked={s.gNow} onChange={(v) => set({ gNow: v })} />
       {s.gNow && !week && <Row label="Word for live"><Input value={s.gNowText} maxLength={40} onChange={(e) => set({ gNowText: e.target.value })} /></Row>}
+      {s.gNow && <Toggle label="Mark in the accent colour" checked={s.gNowAccent} onChange={(v) => set({ gNowAccent: v })} />}
+      {s.gNow && !s.gNowAccent && <Color label="Colour of the mark" value={s.gNowColor} onChange={(v) => set({ gNowColor: v })} />}
       {!week && <Toggle label="Dots for the pages" checked={s.gDots} onChange={(v) => set({ gDots: v })} />}
       <Pick label="Schedule" value={design.show_source_id || undefined} onChange={(v) => patch({ show_source_id: v })} options={sources.filter((x) => x.type === "builtin_onair").map((x) => [x.id, x.name])} />
       <Pick label="How a page appears" value={s.textAnim} onChange={(v) => set({ textAnim: v })} options={[["slide-up", "Slide up"], ["slide-left", "Slide in"], ["zoom", "Zoom"], ["wipe", "From the left"], ["fade", "Fade"], ["none", "Cut"]]} />
@@ -89,8 +110,8 @@ function GuideFields({ s, set, setLine, range, fontOptions, design, sources, pat
       {range("gBoxOpacity", "Strength of the boxes", "", 0.01)}
       {range("gRound", "Round corners", " px", 1, 80)}
       {range("gGap", "Space between them", " px", 1)}
-      {!week && <Toggle label="Show the photos" checked={s.gPhoto} onChange={(v) => set({ gPhoto: v })} testId="np-gPhoto" />}
-      {!week && s.gPhoto && <Color label="Colour behind the person" value={s.gPhotoBg} onChange={(v) => set({ gPhotoBg: v })} />}
+      {(!week || s.gFree) && <Toggle label="Show the photos" checked={s.gPhoto} onChange={(v) => set({ gPhoto: v })} testId="np-gPhoto" />}
+      {(!week || s.gFree) && s.gPhoto && <Color label="Colour behind the person" value={s.gPhotoBg} onChange={(v) => set({ gPhotoBg: v })} />}
       {!week && s.gPhoto && <Row label="Image when there is no photo"><ImageUpload value={s.fallbackPhoto} onChange={(v) => set({ fallbackPhoto: v })} testid="np-guide-fallback" /></Row>}
       <Toggle label="GRK rings behind it" checked={s.gRings} onChange={(v) => set({ gRings: v })} testId="np-gRings" />
       {s.gRings && <>
@@ -153,6 +174,7 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
           options={[["ends", "Start and end"], ["now", "Start, end and the time now"], ["left", "Time left"], ["none", "No times"]]} />
         {s.barTimes !== "none" && <Pick label="Place of the times" value={s.barPlace} onChange={(v) => set({ barPlace: v })} options={[["side", "Beside the bar"], ["below", "Below the bar"]]} />}
         <Pick label="Marker at this moment" value={s.barMarker} onChange={(v) => set({ barMarker: v })} testId="np-barMarker" options={[["dot", "Dot"], ["line", "Line"], ["none", "None"]]} />
+        {s.barMarker !== "none" && <Color label="Colour of the marker" value={s.barDot} onChange={(v) => set({ barDot: v })} />}
         {range("barW", "Length", "%", 1, 100)}
         {range("barH", "Thickness", " px", 1)}
         <Toggle label="Rounded" checked={s.barRound} onChange={(v) => set({ barRound: v })} />
@@ -189,11 +211,12 @@ export default function NowPlayingEditor() {
   const [sample, setSample] = useState(null);
   const [tab, setTab] = useState("Cover");
   const [live, setLive] = useState(false);
+  const [demo, setDemo] = useState(false); // the intro plays once
   const [playing, setPlaying] = useState(false); // the preview changes by itself, as on air
   const [safe, setSafe] = useSafeArea();
   const [lines, setLines] = useState({}); // of the grid, that the dragged part sits on
   const preview = useRef(null);
-  const drag = useRef(null);
+  const view = useRef(null);
 
   useEffect(() => {
     api.get(`/now-playing/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Design not found"); nav("/now-playing"); });
@@ -216,12 +239,25 @@ export default function NowPlayingEditor() {
   useEffect(() => { if (content) setTab((t) => (tabsFor(content).includes(t) ? t : firstTab(content))); }, [content]);
   const auto = useAutoSave(design, save, 800, history);
 
-  if (!design || !engine) return <AppLayout loading />;
+  const s = design && engine ? engine.settings(design.style) : null;
+  const set = (p) => setDesign((d) => ({ ...d, style: { ...d.style, ...p } }));
+  // The preview shows what is being styled.
+  const showing = alone || (content === "both" && tab === "Presenter") ? "presenter" : "song";
+  const words = tab === "Intro" && !!s?.introOn && !demo;
+  const parts = useParts({ design, s, showing: words ? "intro" : content === "schedule" ? null : showing, view, preview, safe, set, setLines, idle: playing || demo, onSelect: (t) => { if (t) setTab(t); } });
 
-  const s = engine.settings(design.style);
+  const introSec = s?.introSec;
+  useEffect(() => {
+    if (!demo) return undefined;
+    const start = setTimeout(() => view.current?.playIntro(), 60), stop = setTimeout(() => setDemo(false), introSec * 1000 + 3000);
+    return () => { clearTimeout(start); clearTimeout(stop); };
+  }, [demo, introSec]);
+
+  if (!s) return <AppLayout loading />;
+
+  const ownHtml = s.introAnim === "html" && !!s.introHtml;
   const lim = engine.LIMITS;
   const patch = (p) => setDesign((d) => ({ ...d, ...p }));
-  const set = (p) => setDesign((d) => ({ ...d, style: { ...d.style, ...p } }));
   const setLine = (k, p) => set({ [k]: { ...s[k], ...p } });
   const range = (key, label, unit, step, max) => (
     <Range label={label} unit={unit} step={step} min={lim[key][0]} max={max ?? lim[key][1]} value={s[key]} onChange={(v) => set({ [key]: v })} testId={`np-${key}`} />
@@ -231,8 +267,6 @@ export default function NowPlayingEditor() {
   const hasLive = !!(onAir.title || onAir.artist);
   const presenterLive = !!(s.content === "schedule" ? onAir.onAir?.guide?.includes('"show"') : onAir.onAir?.presenter);
   const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir) };
-  // The preview shows what is being styled.
-  const showing = alone || (s.content === "both" && tab === "Presenter") ? "presenter" : "song";
   const choose = async (content) => {
     let show_source_id = design.show_source_id || "";
     if (content !== "song" && !sources.some((x) => x.id === show_source_id)) {
@@ -269,65 +303,7 @@ export default function NowPlayingEditor() {
     if (withoutSong(p)) setTab(firstTab(p.style.content));
   };
 
-  // Drag the cover or the text to its place in the preview.
-  const at = (e) => {
-    const r = preview.current.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100 };
-  };
   const problems = designProblems(design, s, safe.margin);
-  const partFor = (keys) => partsOf(design, s).find((x) => x.keys[0] === keys[0]);
-  const grab = (e) => {
-    const p = at(e);
-    if (s.content === "schedule") {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { p, keys: ["gX", "gY"], part: partFor(["gX"]), from: [s.gX, s.gY] };
-      return;
-    }
-    if (showing === "presenter" && !playing) {
-      const far = Math.hypot((p.x - s.photoX) / 100 * design.width, (p.y - s.photoY) / 100 * design.height);
-      const next = s.content === "next";
-      const onNextPhoto = next && s.nShowPhoto && Math.hypot((p.x - s.nPhotoX) / 100 * design.width, (p.y - s.nPhotoY) / 100 * design.height) < design.height * s.nPhotoSize / 200;
-      const tall = ["nLabel", "nName", "nShow", "nTime"].reduce((sum, k) => sum + (s[k].show ? s[k].size * 1.22 + s.gap : 0), 0);
-      const onNextText = next && p.x > s.nTextX - 1 && p.x < s.nTextX + s.nTextW + 1 && Math.abs(p.y - s.nTextY) / 100 * design.height < tall / 2;
-      const onBar = s.showBar && p.x > s.barX - 2 && p.x < s.barX + s.barW + 2 && Math.abs(p.y - s.barY) / 100 * design.height < Math.max(s.barH, s.barTime.size);
-      const keys = onNextPhoto ? ["nPhotoX", "nPhotoY"] : onNextText ? ["nTextX", "nTextY"] : onBar ? ["barX", "barY"] : s.showPhoto && far < design.height * s.photoSize / 200 ? ["photoX", "photoY"] : ["pTextX", "pTextY"];
-      if (next) setTab(onNextPhoto || onNextText ? "Next" : "Presenter");
-      e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { p, keys, part: partFor(keys), from: keys.map((k) => s[k]) };
-      return;
-    }
-    const dx = (p.x - s.coverX) / 100 * design.width, dy = (p.y - s.coverY) / 100 * design.height;
-    const onCover = s.showCover && (!s.showText || Math.hypot(dx, dy) < design.height * s.coverSize / 200);
-    if (!onCover && !s.showText) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const keys = onCover ? ["coverX", "coverY"] : ["textX", "textY"];
-    drag.current = { p, keys, part: partFor(keys), from: onCover ? [s.coverX, s.coverY] : [s.textX, s.textY] };
-  };
-  const move = (e) => {
-    const d = drag.current;
-    if (!d) return;
-    const p = at(e);
-    if (safe.on && !e.altKey && d.part) {
-      const r = preview.current.getBoundingClientRect(), px = design.width / r.width;
-      const dx = (p.x - d.p.x) / 100 * design.width, dy = (p.y - d.p.y) / 100 * design.height;
-      if (!d.going && Math.hypot(dx, dy) < 3 * px) return;
-      d.going = true;
-      const i = d.part.item, to = dragTo(i, i.x + dx, i.y + dy, design, safe, 6 * px);
-      const { [d.keys[0]]: x, [d.keys[1]]: y } = d.part.patch({ ...i, x: to.x, y: to.y });
-      set({ [d.keys[0]]: x, [d.keys[1]]: y });
-      setLines(to.lines);
-      return;
-    }
-    setLines({});
-    if (s.content === "schedule") {  // the edge stays inside, there is nothing to centre
-      set({ gX: Math.min(100 - s.gW, Math.max(0, Math.round((d.from[0] + p.x - d.p.x) * 2) / 2)), gY: Math.min(100 - s.gH, Math.max(0, Math.round((d.from[1] + p.y - d.p.y) * 2) / 2)) });
-      return;
-    }
-    const place = (v) => { const r = Math.round(v * 2) / 2; return Math.abs(r - 50) < 1 ? 50 : r; };  // sticks to the middle
-    set({ [d.keys[0]]: place(d.from[0] + p.x - d.p.x), [d.keys[1]]: place(d.from[1] + p.y - d.p.y) });
-  };
-  const drop = () => { drag.current = null; setLines({}); };
-
   const fontOptions = [["default", "Standard"], ...FONTS.map((f) => [f, f.split(",")[0].replace(/'/g, "")]), ...fonts.map((f) => [fontValue(f.family), f.family])];
 
   return (
@@ -343,21 +319,23 @@ export default function NowPlayingEditor() {
         <div className="space-y-4 xl:sticky xl:top-24">
           <div className="clara-card p-4">
             <SafeAreaBar size={design} safe={safe} onChange={setSafe} problems={problems} onFix={() => set(fixDesign(design, s, safe.margin))} />
-            <div ref={preview} onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} data-testid="np-preview"
-              className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200 cursor-move touch-none"
+            <div ref={preview} {...parts.handlers} tabIndex={0} aria-label="Preview. Click a part to change it, and move it with the arrow keys." data-testid="np-preview"
+              className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200 cursor-move touch-none outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               style={{ aspectRatio: `${design.width} / ${design.height}`, backgroundColor: "#0f172a", backgroundImage: "conic-gradient(#1e293b 25%,transparent 0 50%,#1e293b 0 75%,transparent 0)", backgroundSize: "24px 24px" }}>
-              <NowPlayingView design={design} song={song} hold={playing ? null : showing} />
-              {!playing && <SafeAreaGrid size={design} safe={safe} lines={lines} problems={problems.filter((x) => partsOf(design, s, showing).some((y) => y.keys[0] === x.id))} />}
+              <NowPlayingView design={design} song={song} hold={playing ? null : words ? "intro" : showing} viewRef={view} />
+              {!playing && <SafeAreaGrid size={design} safe={safe} lines={lines} problems={problems.filter((x) => partsOf(design, s, words ? "intro" : showing).some((y) => y.keys[0] === x.id))} />}
+              {!playing && !demo && <PartsFrames design={design} s={s} parts={parts} />}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {(playing || showing === "song") && <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>}
               {s.content === "both" && <SecondaryButton data-testid="np-as-live" aria-pressed={playing} onClick={() => setPlaying((v) => !v)}>{playing ? "Stop playing" : "Play as on air"}</SecondaryButton>}
               {sample !== null && hasLive && (playing || showing === "song") && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
-              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Drag it to move it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
-                ? `${presenterLive ? "This is the presenter who is live now." : "Nobody is live now, so this is a sample presenter."} Drag the photo, the text or the bar to move it.`
-                : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Drag the cover or the text to move it.`}</p>
+              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Click a part to change it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
+                ? `${presenterLive ? "This is the presenter who is live now." : "Nobody is live now, so this is a sample presenter."} Click a part to change it.`
+                : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Click a part to change it.`}</p>
             </div>
           </div>
+          <PartsCard design={design} s={s} set={set} parts={parts} both={s.content === "both"} onShowing={(to) => { setPlaying(false); setTab(to === "song" ? "Cover" : "Presenter"); }} />
           <div className="clara-card p-4">
             <div className="text-[13px] font-medium text-zinc-700 mb-2">Start again from</div>
             <div className="flex flex-wrap gap-2">
@@ -369,16 +347,60 @@ export default function NowPlayingEditor() {
           </div>
         </div>
 
+        <div className="space-y-4">
+        <PartFields design={design} s={s} set={set} parts={parts} fontOptions={fontOptions} />
         <div className="clara-card p-4 space-y-4">
           <Row label="Name"><Input value={design.name} onChange={(e) => patch({ name: e.target.value })} data-testid="np-name" /></Row>
           <Pick label="What this design shows" value={s.content} onChange={choose} testId="np-content"
             options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter"], ["next", "The presenter now and the next one"], ["schedule", "The programme of today or the week"]]} />
           <div className="flex flex-wrap gap-1" role="tablist">
             {tabsFor(s.content).map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => { setTab(t); setPlaying(false); }}
+              <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => { setTab(t); setPlaying(false); setDemo(false); parts.choose(null); }}
                 className={`h-8 px-2.5 rounded-full text-xs font-medium transition-colors ${tab === t ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}>{t}</button>
             ))}
           </div>
+
+          {tab === "Intro" && (
+            <div className="space-y-4">
+              <p className="text-[13px] text-zinc-600">First only a few words, such as “Nu” or “Nu op GRK”. Then they make way for the rest.</p>
+              <Toggle label="Start with an intro" checked={s.introOn} onChange={(v) => set(v ? introStart(design, s) : { introOn: false })} testId="np-introOn" />
+              {s.introOn && <>
+                <Row label="Text"><Input value={s.intro.text} maxLength={100} onChange={(e) => setLine("intro", { text: e.target.value })} data-testid="np-intro-text" /></Row>
+                {s.content === "both" && <Row label="Text before the presenter (empty: the same)"><Input value={s.introShow} maxLength={100} placeholder={s.intro.text} onChange={(e) => set({ introShow: e.target.value })} /></Row>}
+                <SecondaryButton data-testid="np-intro-play" disabled={demo} onClick={() => { setPlaying(false); setDemo(true); }}>{demo ? "Playing" : "Play the intro"}</SecondaryButton>
+                <Pick label="When" value={s.introWhen} onChange={(v) => set({ introWhen: v })} testId="np-introWhen"
+                  options={[["start", "When it comes on screen"], ...(s.content === "schedule" ? [] : [["each", withoutSong(design) ? "Also at every new presenter" : "Also at every new song"]])]} />
+                {range("introSec", "The words stay", " s", 0.1, 10)}
+                <Pick label="How they appear" value={ownHtml ? (INTRO_ANIMATIONS.some((x) => x.id === s.introName) ? `html:${s.introName}` : "html:") : s.introAnim}
+                  onChange={(v) => { const id = v.startsWith("html:") ? v.slice(5) : null; set(id === null ? { introAnim: v } : { introAnim: "html", introName: id, introHtml: id ? introHtml(id) : s.introHtml || OWN_HTML }); }} testId="np-introAnim"
+                  options={[...INTRO_ANIMATIONS.map((x) => [`html:${x.id}`, x.name]), ["html:", "HTML of your own"], ["letters", "Letter by letter, bouncing"], ["type", "Typed"], ["zoom", "Zoom in"], ["slide-up", "Slide up"], ["slide-left", "Slide in"], ["wipe", "Wipe"], ["fade", "Fade"], ["none", "Cut"]]} />
+                {ownHtml && <>
+                  <p className="text-xs text-zinc-500">{INTRO_ANIMATIONS.find((x) => x.id === s.introName)?.hint || "An animation of your own."}</p>
+                  <LineFields fixed k="intro" name="Letters" s={s} setLine={setLine} fontOptions={fontOptions} />
+                  <details className="pt-4 border-t border-zinc-100">
+                    <summary className="text-[13px] font-medium text-zinc-700 cursor-pointer" data-testid="np-intro-code">Edit the HTML</summary>
+                    <div className="mt-3 space-y-3">
+                      <Textarea rows={12} spellCheck={false} value={s.introHtml} onChange={(e) => set({ introHtml: e.target.value, introName: "" })} aria-label="HTML of the intro" data-testid="np-intro-html" className="font-mono text-xs" />
+                      <input type="file" accept=".html,.htm,text/html" aria-label="Load an HTML file" data-testid="np-intro-file" className="block w-full text-xs text-zinc-600"
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; if (f.size > 500000) { toast.error("This file is too large (max 500 KB)"); return; } f.text().then((t) => set({ introHtml: t, introName: "" })); }} />
+                      <p className="text-xs text-zinc-500">HTML, CSS and JavaScript in one page, as large as the design. Write <code>{"{text}"}</code> or <code>{"{letters}"}</code> for the words above, and use <code>var(--accent)</code>, <code>var(--color)</code>, <code>var(--size)</code>, <code>var(--w)</code>, <code>var(--h)</code> and <code>var(--sec)</code>. With <code>parent.postMessage("clara-intro-done", "*")</code> it can end sooner.</p>
+                    </div>
+                  </details>
+                </>}
+                {!ownHtml && <>
+                <Pick label="How they leave" value={s.introOut} onChange={(v) => set({ introOut: v })}
+                  options={[["zoom", "Towards you"], ["shrink", "Shrink"], ["slide-up", "Slide up"], ["slide-left", "Slide out"], ["fade", "Fade"], ["none", "Cut"]]} />
+                <Toggle label="Coloured box behind the words" checked={s.introBox} onChange={(v) => set({ introBox: v })} testId="np-introBox" />
+                {s.introBox && <>
+                  <Toggle label="In the accent colour" checked={s.introBoxAccent} onChange={(v) => set({ introBoxAccent: v })} />
+                  {!s.introBoxAccent && <Color label="Colour of the box" value={s.introBoxColor} onChange={(v) => set({ introBoxColor: v })} />}
+                  {range("introRound", "Round corners", " px", 1, 200)}
+                </>}
+                </>}
+                <p className="text-xs text-zinc-500">{!ownHtml && "Click the words in the preview for their size, font, colour and place. "}An image or text of your own can also show only in the intro.</p>
+              </>}
+            </div>
+          )}
 
           {tab === "Cover" && (
             <div className="space-y-4">
@@ -477,6 +499,7 @@ export default function NowPlayingEditor() {
               <p className="text-xs text-zinc-500">Also in an overlay or scene: add the element <b>Now playing</b> there and choose this design. A flow can show it at every new song.</p>
             </div>
           )}
+        </div>
         </div>
       </div>
       <LiveViewDialog open={live} onOpenChange={setLive} token={design.public_token} name={design.name} kind="now-playing" />

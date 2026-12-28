@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '6';
+  var VERSION = '7';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -26,7 +26,21 @@
 
   ];
 
+  // Every line of text has these too. `free`: it has a place of its own instead of one in its block. x is the left
+  // side, y the middle and w the width, in % of the design; for gTime, gShow and gWho in % of the box of a show.
+  var LINE = { free: false, x: 50, y: 50, w: 40, align: '', opacity: 1, spacing: 0, italic: false, turn: 0, before: '', after: '' };
+  var LINE_LIMITS = { size: [6, 600], x: [-50, 150], y: [-50, 150], w: [1, 150], opacity: [0, 1], spacing: [-0.2, 1], turn: [-180, 180] };
+  // Texts, images and boxes that somebody added. `on`: 'always', 'main' (not during the intro), 'intro', 'song' or 'presenter'. x and y are the top left corner, for a text the left side and the middle.
+  var EXTRA = { id: '', type: 'text', x: 10, y: 50, w: 30, h: 10, on: 'always', behind: false, hidden: false, opacity: 1, turn: 0, shadow: false,
+    text: 'Text', size: 48, weight: 700, color: '#ffffff', accent: false, font: '', align: 'left', upper: false, italic: false, spacing: 0,
+    src: '', fit: 'contain', round: 0, border: 0, borderColor: '#ffffff' };
+  var EXTRA_LIMITS = { size: [6, 600], x: [-50, 150], y: [-50, 150], w: [0.5, 200], h: [0.2, 200], opacity: [0, 1], spacing: [-0.2, 1], turn: [-180, 180], round: [0, 1000], border: [0, 100] };
+
   var DEFAULTS = {
+    extras: [],
+    // First only a few words, such as 'Nu op GRK', and then the rest. introWhen: when it comes on screen ('start'), or also at every new song or presenter ('each').
+    introOn: false, introSec: 2.5, introAnim: 'letters', introOut: 'zoom', introWhen: 'start', introShow: '', introHtml: '', introName: '', introBox: false, introBoxColor: '#1d5fa8', introBoxAccent: false, introRound: 30,
+    intro: { show: true, text: 'Nu op GRK', color: '#ffffff', size: 150, weight: 800, font: '', upper: false, accent: false, x: 5, y: 50, w: 90, align: 'center', free: true },
     // Cover
     showCover: true, shape: 'rings', coverSize: 50, coverX: 50, coverY: 50, fallbackCover: '',
     // Rings around the cover
@@ -59,6 +73,8 @@
     pTime: { show: false, color: '#d5def0', size: 40, weight: 500, font: '', upper: false, accent: false },
     // The next presenter, in the shape and movement of the first
     nShowPhoto: true, nPhotoBg: '#1d5fa8', nPhotoSize: 24, nPhotoX: 58, nPhotoY: 80, nTextX: 68, nTextY: 80, nTextW: 30, nAlign: 'left', nextDay: 'Morgen',
+    // nSame: the photo looks like the first one. Otherwise it has these.
+    nSame: true, nPhotoShape: 'rings', nPhotoZoom: 1, nPhotoPop: true, nRingCount: 3, nRingLine: 0.35, nRingWidth: 2, nRingColor: '#ffffff',
     nLabel: { show: true, text: 'Straks', color: '#ffffff', size: 28, weight: 600, font: '', upper: false, accent: true },
     nName: { show: true, color: '#ffffff', size: 52, weight: 800, font: '', upper: false, accent: false },
     nShow: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
@@ -72,34 +88,49 @@
     gShow: { show: true, color: '#ffffff', size: 48, weight: 700, font: '', upper: false, accent: false },
     gWho: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
     gToday: 'Vandaag', gPhoto: true, gPhotoBg: '#1d5fa8', gBox: '#ffffff', gBoxOpacity: 0.08, gRound: 22, gNow: true, gNowText: 'Nu live', gDots: true,
+    gNowAccent: true, gNowColor: '#5fa8ff', gBadgeAccent: true, gBadgeBg: '#5fa8ff',
+    gBadge: { show: true, color: '#0b1020', size: 24, weight: 700, font: '', upper: false, accent: false },
+    gDotsFree: false, gDotsX: 50, gDotsY: 95, gDotsSize: 8, gDotsAccent: true, gDotsColor: '#ffffff',
+    // gFree: what is in the box of a show has a place of its own, the same in every box. gFreeH is how high the box was then.
+    gFree: false, gFreeH: 100, gPhotoX: 0, gPhotoY: 0, gPhotoW: 10, gPhotoH: 100,
     // The bar: how far the show is
     showBar: true, barX: 25, barY: 90, barW: 50, barH: 14, barAccent: true, barColor: '#ffffff', barTrack: '#ffffff', barTrackOpacity: 0.22, barRound: true,
-    barMarker: 'dot', barShine: true, barTimes: 'ends', barPlace: 'side',
+    barMarker: 'dot', barDot: '#ffffff', barShine: true, barTimes: 'ends', barPlace: 'side',
     barTime: { show: true, color: '#ffffff', size: 34, weight: 600, font: '', upper: false, accent: false }
   };
   var LINES = ['label', 'title', 'artist'], SHOW_LINES = ['pLabel', 'pName', 'pShow', 'pTime'];
   var LIMITS = {
     coverSize: [5, 200], coverX: [-50, 150], coverY: [-50, 150], ringCount: [1, RINGS.length], ringSpread: [0.1, 3], ringLine: [0, 1],
     ringWidth: [0.5, 80], bandFade: [0, 1], twist: [0, 90], pulse: [0, 40], speed: [0.5, 60], delay: [0, 5], spin: [0, 120], glow: [0, 1],
+    introSec: [0.8, 20], introRound: [0, 400],
     snow: [0, 200], transitionSec: [0.1, 6], bgOpacity: [0, 1], radius: [0, 2000], textX: [-50, 150], textY: [-50, 150], textW: [5, 150], gap: [0, 200],
     songSec: [3, 600], photoSize: [5, 200], photoX: [-50, 150], photoY: [-50, 150], photoZoom: [0.3, 3], pTextX: [-50, 150], pTextY: [-50, 150], pTextW: [5, 150],
     gRows: [1, 12], gSec: [3, 120], gX: [0, 95], gY: [0, 95], gW: [5, 100], gH: [5, 100], gGap: [0, 100], gBoxOpacity: [0, 1], gRound: [0, 200],
     nPhotoSize: [5, 200], nPhotoX: [-50, 150], nPhotoY: [-50, 150], nTextX: [-50, 150], nTextY: [-50, 150], nTextW: [5, 150],
+    nPhotoZoom: [0.3, 3], nRingCount: [1, RINGS.length], nRingLine: [0, 1], nRingWidth: [0.5, 80],
+    gDotsX: [-50, 150], gDotsY: [-50, 150], gDotsSize: [2, 60], gFreeH: [1, 8000], gPhotoX: [-50, 150], gPhotoY: [-50, 150], gPhotoW: [1, 200], gPhotoH: [1, 200],
     barX: [-50, 150], barY: [-50, 150], barW: [5, 150], barH: [2, 120], barTrackOpacity: [0, 1]
   };
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
+  // `given` over the defaults, with numbers that are numbers inside their limits.
+  function filled(defaults, limits, given) {
+    var out = Object.assign({}, defaults, given && typeof given === 'object' ? given : {});
+    Object.keys(limits).forEach(function (k) { var n = parseFloat(out[k]); out[k] = clamp(isFinite(n) ? n : defaults[k], limits[k][0], limits[k][1]); });
+    return out;
+  }
   // A design is free-form JSON: fill in what is missing and keep numbers inside their limits.
   function settings(style) {
     var out = {}, given = style || {};
     Object.keys(DEFAULTS).forEach(function (k) {
       var d = DEFAULTS[k], v = given[k];
-      if (d && typeof d === 'object') { out[k] = Object.assign({}, d, v && typeof v === 'object' ? v : {}); out[k].size = clamp(parseFloat(out[k].size) || d.size, 6, 600); }
+      if (k === 'extras') out[k] = (Array.isArray(v) ? v : []).filter(function (x) { return x && x.id; }).slice(0, 60).map(function (x) { return filled(EXTRA, EXTRA_LIMITS, x); });
+      else if (d && typeof d === 'object') out[k] = filled(Object.assign({}, LINE, d), LINE_LIMITS, v);
       else if (typeof d === 'number') { var n = parseFloat(v); out[k] = isFinite(n) ? n : d; if (LIMITS[k]) out[k] = clamp(out[k], LIMITS[k][0], LIMITS[k][1]); }
       else out[k] = typeof v === typeof d ? v : d;
     });
-    out.ringCount = Math.round(out.ringCount); out.gRows = Math.round(out.gRows);
+    out.ringCount = Math.round(out.ringCount); out.gRows = Math.round(out.gRows); out.nRingCount = Math.round(out.nRingCount);
     return out;
   }
 
@@ -267,6 +298,39 @@
     return out;
   }
 
+  // A text with {show}, {presenter} and so on filled in. It is empty when it only has words that are not known now.
+  function fillIn(text, words) {
+    var asked = 0, known = 0;
+    var out = String(text == null ? '' : text).replace(/\{([a-z ]+)\}/gi, function (all, k) {
+      k = k.toLowerCase().trim();
+      if (!Object.prototype.hasOwnProperty.call(words, k)) return all;
+      asked += 1; if (words[k]) known += 1;
+      return words[k] || '';
+    });
+    return asked && !known ? '' : out;
+  }
+  // A darker shade of a colour like #5fa8ff or rgb(95,168,255), for light letters on it.
+  function deeper(color) {
+    var m = /^#([0-9a-f]{6})$/i.exec(color), v = m ? [0, 2, 4].map(function (i) { return parseInt(m[1].substr(i, 2), 16); }) : (String(color).match(/\d+/g) || [29, 95, 168]).slice(0, 3);
+    var mid = (+v[0] + +v[1] + +v[2]) / 5;  // darker, and just as lively
+    return 'rgb(' + v.map(function (c) { return Math.round(clamp(mid + (c * 0.6 - mid) * 1.5, 0, 255)); }).join(',') + ')';
+  }
+  function escaped(text) { return String(text).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  /**
+   * The page of an intro in HTML. {text}, {letters} and the words of a song or show are filled in as plain text, never as HTML.
+   * `look` are the CSS variables that it can use.
+   */
+  function introPage(html, text, words, look) {
+    var all = { text: escaped(text), letters: Array.from(text).map(function (c, i) { return '<span style="--i:' + i + '">' + escaped(c) + '</span>'; }).join('') };
+    Object.keys(words).forEach(function (k) { all[k] = escaped(words[k]); });
+    var body = String(html).replace(/\{([a-z ]+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(all, k) ? all[k] : m; });
+    return '<!DOCTYPE html><meta charset="utf-8"><link rel="stylesheet" href="' + FONTS.replace(/&/g, '&amp;') + '"><style>:root{' + Object.keys(look).map(function (k) { return '--' + k + ':' + String(look[k]).replace(/[<>{};]/g, ''); }).join(';') +
+      '}html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--color);font-family:var(--font);font-weight:var(--weight)}</style>' + body;
+  }
+  function around(l, text) { return text ? (l.before || '') + text + (l.after || '') : ''; }
+  // Whether the times stand above the name of the show, because the list is too narrow to have them beside it.
+  function isNarrow(s, W) { return W * s.gW / 100 < ((s.gShow.show ? s.gShow.size : 0) + (s.gTime.show ? s.gTime.size : 0)) * 1.18 * 11; }
+
   /**
    * What has to be on screen: 'song', 'presenter' or 'none'. `state` is {hasSong, songFor: seconds that this song is on,
    * onAir, now}. A show without a presenter counts only when the design says so.
@@ -305,6 +369,7 @@
     var W, H, V, s, flakes, paths = null, shapes = {}, CX = 0, CY = 0;
     var song = null, cover = null, oldCover = null, blurs = {}, asked = 0, first = true, settled = false, songAt = -1e9;
     var onAir = null, wanted = '', people = null, peopleKey = '', peopleAsked = 0, retryAt = 0, barAt = -1e9;
+    var introAt = 0, introing = false, introHeld = false;  // the words before the rest, and those words kept still for the editor
     // What is in the ring now and before the change: {kind: 'song' | 'presenter', pic}
     var phase = 'song', held = null, art = { kind: 'song', pic: null }, old = null, changedAt = -1e9;
     var after = null, latest = null;  // the next presenter: a design of its own on top of this one
@@ -314,19 +379,27 @@
     box.style.cssText = 'position:absolute;inset:0;overflow:hidden;transition:opacity .6s;opacity:0';
     var canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute';
+    // Only for a design with something between the background and the cover: the background gets a canvas of its own then.
+    var under = document.createElement('canvas'), uctx = null;
+    under.style.cssText = 'position:absolute;display:none';
+    // `el` has the lines that stand together, `loose` those with a place of their own.
     function textBlock(keys) {
-      var g = { el: document.createElement('div'), keys: keys, nodes: {}, fitted: 0 };
+      var g = { el: document.createElement('div'), loose: document.createElement('div'), keys: keys, nodes: {}, fitted: 0 };
       g.el.style.cssText = 'position:absolute;display:flex;flex-direction:column;transform:translateY(-50%);transition:opacity .45s';
+      g.loose.style.cssText = 'position:absolute;inset:0;transition:opacity .45s';
       keys.forEach(function (k) {
-        var row = document.createElement('div'), span = document.createElement('span');
+        var hold = document.createElement('div'), row = document.createElement('div'), span = document.createElement('span');
         row.style.cssText = 'overflow:hidden;max-width:100%;width:100%;line-height:1.16;padding:0 0 .06em';
-        row.appendChild(span); g.nodes[k] = { row: row, span: span, scroll: null };
+        hold.setAttribute('data-part', k);
+        hold.appendChild(row); row.appendChild(span); g.nodes[k] = { hold: hold, row: row, span: span, scroll: null };
       });
       return g;
     }
-    var songText = textBlock(LINES), showText = textBlock(SHOW_LINES), bar = makeBar(), guide = makeGuide();
+    var songText = textBlock(LINES), showText = textBlock(SHOW_LINES), bar = makeBar(), guide = makeGuide(), extras = makeExtras(), intro = makeIntro();
+    var mid = document.createElement('div');  // the next presenter is drawn in here
+    mid.style.cssText = 'position:absolute;inset:0;transition:opacity .45s';
     loadFonts();
-    [canvas, songText.el, showText.el, bar.el, guide.el].forEach(function (n) { box.appendChild(n); });
+    [under, extras.back, canvas, songText.el, songText.loose, showText.el, showText.loose, bar.el, guide.el, mid, intro.el, extras.front].forEach(function (n) { box.appendChild(n); });
     host.appendChild(box);
     var ctx = canvas.getContext('2d'), k = 1;
     // Everything below counts from the corner of the design, also when the canvas is only a part of it.
@@ -339,7 +412,7 @@
       design = d || {};
       W = clamp(parseInt(design.width, 10) || 1920, 16, 7680); H = clamp(parseInt(design.height, 10) || 1080, 16, 7680);
       V = part || { x: 0, y: 0, w: W, h: H };
-      canvas.style.left = V.x + 'px'; canvas.style.top = V.y + 'px'; canvas.style.width = V.w + 'px'; canvas.style.height = V.h + 'px';
+      [canvas, under].forEach(function (c) { c.style.left = V.x + 'px'; c.style.top = V.y + 'px'; c.style.width = V.w + 'px'; c.style.height = V.h + 'px'; });
       frame = 0;
       var fallback = s && s.fallbackPhoto;
       s = settings(design.style);
@@ -347,21 +420,28 @@
       blurs = {};
       box.style.borderRadius = s.radius + 'px';
       songText.order = s.order === 'artist' ? ['label', 'artist', 'title'] : LINES;
-      showText.order = s.pOrder === 'show' ? ['pLabel', 'pShow', 'pName'] : SHOW_LINES;
+      showText.order = s.pOrder === 'show' ? ['pLabel', 'pShow', 'pName', 'pTime'] : SHOW_LINES;
       [[songText, s.showText, s.textX, s.textY, s.textW], [showText, true, s.pTextX, s.pTextY, s.pTextW]].forEach(function (g) {
         var el = g[0].el;
         el.style.display = g[1] ? 'flex' : 'none';
         el.style.left = g[2] + '%'; el.style.top = g[3] + '%'; el.style.width = g[4] + '%'; el.style.gap = s.gap + 'px';
-        g[0].order.forEach(function (k) { el.appendChild(g[0].nodes[k].row); });
+        g[0].loose.style.display = g[1] ? 'block' : 'none';
+        g[0].order.forEach(function (k) {
+          var hold = g[0].nodes[k].hold, l = s[k];
+          hold.style.cssText = l.free ? 'position:absolute;left:' + l.x + '%;top:' + l.y + '%;width:' + l.w + '%;transform:translateY(-50%) rotate(' + l.turn + 'deg)' : 'width:100%' + (l.turn ? ';transform:rotate(' + l.turn + 'deg)' : '');
+          hold.style.opacity = l.opacity;
+          (l.free ? g[0].loose : el).appendChild(hold);
+        });
       });
       styleText(); writeText();
       if (song && !cover) showSong(song, true);  // a new fallback image
       if (fallback !== undefined && fallback !== s.fallbackPhoto && onAir) { wanted = ''; setOnAir(onAir); }
       if (s.content === 'next') {
         var child = nextDesign();
-        if (after) after.setDesign(child, part || child.view); else after = mount(host, child, part || child.view);
+        if (after) after.setDesign(child, part || child.view); else after = mount(mid, child, part || child.view);
         after.hold(held);
       } else if (after) { after.destroy(); after = null; }
+      extras.style(); intro.style();
       if (latest) setPlaces(latest);
       decide(); show();
       paint();
@@ -370,12 +450,13 @@
     // The next presenter gets the shape and movement of this design, with a place and text of its own.
     function nextDesign() {
       var style = Object.assign({}, design.style, {
-        content: 'presenter', noPresenter: 'show', background: 'none', snow: 0, radius: 0, showBar: false, ringCount: Math.min(s.ringCount, 3),
+        content: 'presenter', noPresenter: 'show', background: 'none', snow: 0, radius: 0, showBar: false, extras: [], introOn: false, ringCount: Math.min(s.ringCount, 3),
         showPhoto: s.nShowPhoto, photoBg: s.nPhotoBg, photoSize: s.nPhotoSize, photoX: s.nPhotoX, photoY: s.nPhotoY, pTextX: s.nTextX, pTextY: s.nTextY, pTextW: s.nTextW, pAlign: s.nAlign,
         pLabel: s.nLabel, pName: s.nName, pShow: s.nShow, pTime: s.nTime
       });
+      if (!s.nSame) Object.assign(style, { photoShape: s.nPhotoShape, photoZoom: s.nPhotoZoom, photoPop: s.nPhotoPop, ringCount: s.nRingCount, ringLine: s.nRingLine, ringWidth: s.nRingWidth, ringColor: s.nRingColor, ringColorCover: false });
       // Only the part around the photo is drawn: a second picture of the whole design would be slow without a graphics card.
-      var far = Math.max(ringRatio(style.ringCount - 1, s.ringSpread) * (1 + s.pulse / 100), 1.4 * s.photoZoom, s.glow ? 2.1 : 0) * 1.08;
+      var far = Math.max(ringRatio(style.ringCount - 1, s.ringSpread) * (1 + s.pulse / 100), 1.4 * (style.photoZoom || s.photoZoom), s.glow ? 2.1 : 0) * 1.08;
       var r = s.nShowPhoto ? H * s.nPhotoSize / 200 * far : 0, x = W * s.nPhotoX / 100, y = H * s.nPhotoY / 100;
       var l = clamp(Math.floor(x - r), 0, W - 16), t = clamp(Math.floor(y - r), 0, H - 16);
       return { width: W, height: H, style: style, view: { x: l, y: t, w: clamp(Math.ceil(x + r) - l, 16, W - l), h: clamp(Math.ceil(y + r) - t, 16, H - t) } };
@@ -387,6 +468,7 @@
       var places = s.content === 'schedule' ? [null, null] : s.content === 'next' ? placesOf(o) : [o, null];
       if (after) after.update({ onAir: places[1] });
       setOnAir(places[0]);
+      extras.tick();
     }
     // The times of a show that is yet to come always show, or nobody knows when it is.
     function lineOn(k) { return s[k].show || (k === 'pTime' && !!(onAir && onAir.later)); }
@@ -395,26 +477,27 @@
       [songText, showText].forEach(function (g) {
         g.keys.forEach(function (k) {
           var l = s[k], row = g.nodes[k].row.style;
-          row.display = lineOn(k) ? 'block' : 'none';
+          row.display = lineOn(k) ? 'block' : 'none'; g.nodes[k].hold.style.display = row.display;
+          row.letterSpacing = l.spacing + 'em'; row.fontStyle = l.italic ? 'italic' : 'normal';
           row.color = l.accent ? accent() : l.color;
           row.fontWeight = l.weight; row.fontFamily = fontOf(l);
           row.textTransform = l.upper ? 'uppercase' : 'none';
-          row.textAlign = g === showText ? s.pAlign : s.align;
+          row.textAlign = l.align || (g === showText ? s.pAlign : s.align);
           row.textShadow = s.textShadow ? '0 2px 14px rgba(0,0,0,.55)' : 'none';
           row.overflow = s.textShadow && s.longText !== 'scroll' ? 'visible' : 'hidden';
         });
       });
-      bar.style(); guide.style();
+      bar.style(); guide.style(); extras.color(); intro.style();
     }
 
     function writeText() {
-      songText.nodes.label.span.textContent = s.label.text || '';
-      songText.nodes.title.span.textContent = (song && song.title) || '';
-      songText.nodes.artist.span.textContent = (song && song.artist) || '';
-      showText.nodes.pLabel.span.textContent = (onAir && onAir.later ? s.nLabel.text : s.pLabel.text) || '';
-      showText.nodes.pTime.span.textContent = timesOf(onAir, now(), s.nextDay);
-      showText.nodes.pName.span.textContent = (onAir && (onAir.presenter || onAir.show)) || '';
-      showText.nodes.pShow.span.textContent = (onAir && onAir.presenter && onAir.show) || '';
+      var write = function (g, k, text) { g.nodes[k].span.textContent = around(s[k], text || ''); };
+      write(songText, 'label', s.label.text); write(songText, 'title', song && song.title); write(songText, 'artist', song && song.artist);
+      write(showText, 'pLabel', onAir && onAir.later ? s.nLabel.text : s.pLabel.text);
+      write(showText, 'pTime', timesOf(onAir, now(), s.nextDay));
+      write(showText, 'pName', onAir && (onAir.presenter || onAir.show));
+      write(showText, 'pShow', onAir && onAir.presenter && onAir.show);
+      extras.tick();
       fitText();
     }
 
@@ -426,7 +509,7 @@
         var n = g.nodes[k], span = n.span, l = s[k];
         if (n.scroll) { n.scroll.cancel(); n.scroll = null; }
         n.row.style.fontSize = l.size + 'px';
-        n.row.style.textAlign = g === showText ? s.pAlign : s.align;
+        n.row.style.textAlign = l.align || (g === showText ? s.pAlign : s.align);
         span.style.cssText = 'display:inline-block;white-space:' + (s.longText === 'wrap' ? 'normal;overflow-wrap:anywhere;max-width:100%' : 'nowrap');
         if (!lineOn(k) || s.longText === 'wrap') return;
         var room = n.row.clientWidth, wide = span.offsetWidth;
@@ -476,7 +559,7 @@
           el.style.display = s.showBar ? 'flex' : 'none';
           el.style.left = s.barX + '%'; el.style.top = s.barY + '%'; el.style.width = s.barW + '%';
           el.style.flexDirection = below ? 'column' : 'row'; el.style.gap = t.size * 0.45 + (below || s.barMarker === 'none' ? 0 : size * 0.6) + 'px';
-          el.style.color = t.accent ? s.accent : t.color; el.style.fontSize = t.size + 'px'; el.style.fontWeight = t.weight; el.style.fontFamily = fontOf(t);
+          el.style.color = t.accent ? s.accent : t.color; el.style.fontSize = t.size + 'px'; el.style.fontWeight = t.weight; el.style.fontFamily = fontOf(t); el.style.letterSpacing = t.spacing + 'em'; el.style.fontStyle = t.italic ? 'italic' : 'normal';
           el.style.textShadow = s.textShadow ? '0 2px 14px rgba(0,0,0,.55)' : 'none';
           el.textContent = '';
           if (below) { row.appendChild(from); row.appendChild(to); el.appendChild(track); el.appendChild(row); } else { el.appendChild(from); el.appendChild(track); el.appendChild(to); }
@@ -487,7 +570,7 @@
           var line = s.barMarker === 'line', dw = line ? Math.max(3, h * 0.4) : size;
           [dot, wave].forEach(function (n) { n.style.width = dw + 'px'; n.style.height = size + 'px'; n.style.left = -dw / 2 + 'px'; n.style.top = -size / 2 + 'px'; n.style.borderRadius = line ? dw / 2 + 'px' : '50%'; n.style.background = color; });
           if (line) wave.style.display = 'none';
-          dot.style.background = '#ffffff'; dot.style.boxShadow = line ? 'none' : '0 0 0 ' + h * 0.28 + 'px ' + color + ',0 2px ' + h * 0.8 + 'px rgba(0,0,0,.35)';
+          dot.style.background = s.barDot; dot.style.boxShadow = line ? 'none' : '0 0 0 ' + h * 0.28 + 'px ' + color + ',0 2px ' + h * 0.8 + 'px rgba(0,0,0,.35)';
           bubble.style.bottom = Math.max(size, h) * 0.5 + t.size * 0.35 + 'px';
           from.style.display = s.barTimes === 'ends' || s.barTimes === 'now' ? 'block' : 'none';
           to.style.display = s.barTimes === 'none' ? 'none' : 'block';
@@ -507,6 +590,171 @@
       };
     }
 
+    // What is known now, for the words between { } in the texts that somebody added.
+    function words() {
+      var t = now(), o = latest || {}, live = o, next = o.next || {}, clock = '';
+      if (s.content === 'schedule') { o = guide.around(t); live = o.now || {}; next = o.next || {}; }
+      try { clock = new Date(t * 1000).toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Brussels' }); } catch (e) { /* an old browser */ }
+      return { title: (song && song.title) || '', artist: (song && song.artist) || '', presenter: live.presenter || '', show: live.show || '', start: live.start || '', end: live.end || '',
+        'next presenter': next.presenter || '', 'next show': next.show || '', 'next start': next.start || '', 'next end': next.end || '', clock: clock };
+    }
+    function visible(x) { return x.on === 'always' || (introing ? x.on === 'intro' : x.on === 'main' || x.on === phase); }
+
+    // The words that come before the rest.
+    function makeIntro() {
+      var el = document.createElement('div'), hold = document.createElement('div'), pill = document.createElement('div'), letterBox = document.createElement('div'), text = null, key = '', page = null, pageKey = '', late = 0;
+      el.style.cssText = 'position:absolute;inset:0;pointer-events:none;display:none';
+      hold.appendChild(pill); pill.appendChild(letterBox); el.appendChild(hold); hold.setAttribute('data-part', 'intro');
+      function said() { return fillIn((phase === 'presenter' && s.content === 'both' && s.introShow) || s.intro.text || '', words()); }
+      function isHtml() { return s.introAnim === 'html' && !!s.introHtml; }
+      // An intro in HTML runs in a frame that can reach nothing of the page around it.
+      function open(still) {
+        var l = s.intro, t = said(), size = Math.min(l.size, H * 0.5, W * 0.88 / Math.max(1, Array.from(t).length * (l.upper ? 0.7 : 0.58)));
+        var src = introPage(s.introHtml, l.upper ? t.toUpperCase() : t, words(), { w: W + 'px', h: H + 'px', ratio: Math.max(1, W / H).toFixed(2), size: size.toFixed(1) + 'px', accent: accent(), deep: deeper(accent()), color: l.accent ? accent() : l.color, font: fontOf(l).replace(/"/g, "'"), weight: l.weight, sec: (still ? 9999 : s.introSec) + 's' });
+        if (page && src === pageKey) return;
+        shut();
+        pageKey = src; page = document.createElement('iframe');
+        page.setAttribute('sandbox', 'allow-scripts'); page.setAttribute('scrolling', 'no'); page.setAttribute('title', 'Intro');
+        page.style.cssText = 'position:absolute;left:0;top:0;border:0;background:transparent;pointer-events:none;width:' + W + 'px;height:' + H + 'px';
+        page.srcdoc = src; el.appendChild(page);
+      }
+      function shut() { clearTimeout(late); if (page) page.remove(); page = null; pageKey = ''; }
+      function write() {
+        var next = said(), l = s.intro, now = next + '|' + JSON.stringify(l) + W;
+        if (now === key) return;
+        key = now; text = next; letterBox.textContent = '';
+        // Words stay whole, and every letter can move by itself.
+        text.split(' ').forEach(function (word, i) {
+          if (i) letterBox.appendChild(document.createTextNode(' '));
+          var w = document.createElement('span'); w.style.cssText = 'display:inline-block;white-space:nowrap'; letterBox.appendChild(w);
+          Array.from(word).forEach(function (c) { var n = document.createElement('span'); n.style.display = 'inline-block'; n.textContent = c; w.appendChild(n); });
+        });
+      }
+      function letters() { return letterBox.querySelectorAll('span > span'); }
+      return {
+        el: el,
+        // An intro in HTML can say that it is done: parent.postMessage('clara-intro-done', '*')
+        isFrom: function (source) { return !!page && page.contentWindow === source; },
+        style: function () {
+          hold.style.display = isHtml() ? 'none' : 'block';
+          if (isHtml()) { if (introHeld && introing) open(true); return; }
+          shut();
+          var l = s.intro, c = pill.style, size = Math.min(l.size, H * 0.7);
+          hold.style.cssText = 'position:absolute;left:' + l.x + '%;top:' + l.y + '%;width:' + l.w + '%;transform:translateY(-50%) rotate(' + l.turn + 'deg);opacity:' + l.opacity + ';text-align:' + (l.align || 'center');
+          c.cssText = 'display:inline-block;max-width:100%;box-sizing:border-box;line-height:1.16;white-space:nowrap';
+          if (s.introBox) { c.background = s.introBoxAccent ? accent() : s.introBoxColor; c.borderRadius = s.introRound + 'px'; c.padding = '.18em .5em'; }
+          c.color = l.accent ? accent() : l.color; c.fontWeight = l.weight; c.fontFamily = fontOf(l); c.fontStyle = l.italic ? 'italic' : 'normal';
+          c.letterSpacing = l.spacing + 'em'; c.textTransform = l.upper ? 'uppercase' : 'none'; c.fontSize = size + 'px';
+          if (s.textShadow) c.textShadow = '0 2px 14px rgba(0,0,0,.55)';
+          write();
+          letterBox.style.display = 'inline-block';
+          var room = hold.clientWidth, wide = letterBox.offsetWidth + (s.introBox ? size : 0);
+          if (room && wide > room) c.fontSize = Math.max(8, size * room / wide * 0.99) + 'px';
+        },
+        // `wait`: how long, in ms, what was on screen needs to leave.
+        come: function (wait, still) {
+          el.style.display = 'block'; el.style.opacity = 1; this.style();
+          if (isHtml()) { shut(); late = setTimeout(function () { if (introing && !dead) open(still); }, wait); return; }
+          if (still || !el.animate) return;
+          var easing = 'cubic-bezier(.2,.7,.2,1)', a = s.introAnim, go = function (n, frames, ms, late, e) { n.animate(frames, { duration: ms, delay: wait + (late || 0), easing: e || easing, fill: 'backwards' }); };
+          if (a === 'letters') {
+            [].forEach.call(letters(), function (n, i, all) { go(n, [{ opacity: 0, transform: 'translateY(70%) scale(.4)' }, { opacity: 1, transform: 'translateY(-12%) scale(1.12)', offset: 0.6 }, { opacity: 1, transform: 'none' }], 520, i * Math.min(55, 600 / all.length)); });
+            if (s.introBox) go(pill, [{ opacity: 0, transform: 'scale(.6)' }, { opacity: 1, transform: 'none' }], 400);
+          } else if (a === 'type') {
+            [].forEach.call(letters(), function (n, i, all) { go(n, [{ opacity: 0 }, { opacity: 1 }], 1, i * Math.min(90, 900 / all.length)); });
+            if (s.introBox) go(pill, [{ opacity: 0 }, { opacity: 1 }], 200);
+          } else if (a === 'zoom') go(pill, [{ opacity: 0, transform: 'scale(2.4)' }, { opacity: 1, transform: 'scale(.95)', offset: 0.7 }, { opacity: 1, transform: 'none' }], 700);
+          else if (a === 'slide-up') go(pill, [{ opacity: 0, transform: 'translateY(80%)' }, { opacity: 1, transform: 'none' }], 700);
+          else if (a === 'slide-left') go(pill, [{ opacity: 0, transform: 'translateX(30%)' }, { opacity: 1, transform: 'none' }], 700);
+          else if (a === 'wipe') go(pill, [{ clipPath: 'inset(-20% 100% -20% 0)' }, { clipPath: 'inset(-20% -5% -20% 0)' }], 800);
+          else if (a === 'fade') go(pill, [{ opacity: 0 }, { opacity: 1 }], 700);
+          else go(pill, [{ opacity: 0 }, { opacity: 1 }], 1);
+        },
+        leave: function (quick) {
+          if (el.style.display === 'none') return;
+          if (page) { shut(); el.style.display = 'none'; return; }
+          if (quick || !el.animate || s.introOut === 'none') { el.style.display = 'none'; return; }
+          var to = { zoom: 'scale(1.7)', shrink: 'scale(.2)', 'slide-up': 'translateY(-90%)', 'slide-left': 'translateX(-30%)' }[s.introOut] || 'none';
+          var a = pill.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: to }], { duration: 420, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });
+          a.onfinish = function () { a.cancel(); if (!introing) el.style.display = 'none'; };
+        }
+      };
+    }
+    // Every time, or only when the design comes on screen? Not while the editor keeps one of the two still.
+    function introEach() { return s.introOn && s.introWhen === 'each' && shown && !held && !introHeld && !introing; }
+    var LEAVE = 450;  // ms that it takes to leave the screen
+    function startIntro(still) {
+      var leaves = shown && !still && art.kind !== 'none';
+      introing = true; introAt = now() + (leaves ? LEAVE / 1000 : 0);
+      old = leaves ? art : null; art = { kind: 'none', pic: null }; changedAt = leaves ? now() : -1e9;
+      intro.come(leaves ? LEAVE : 0, still);
+    }
+    function endIntro(quick) {
+      if (!introing) return;
+      introing = false; intro.leave(quick);
+      setArt(phase); old = null;
+      if (!quick) {
+        var t = now(); old = { kind: 'none', pic: null }; changedAt = t;
+        if (phase === 'song') songAt = t;
+        if (phase === 'presenter') { barAt = t; animateText(showText, true); if (after) after.enter(); }
+        if (phase === 'song') animateText(songText, true);
+        if (phase === 'schedule') guide.start();
+        first = false;
+      }
+      show();
+    }
+
+    function makeExtras() {
+      var layer = function () { var n = document.createElement('div'); n.style.cssText = 'position:absolute;inset:0;pointer-events:none'; return n; };
+      var back = layer(), front = layer(), nodes = [];
+      return {
+        back: back, front: front,
+        style: function () {
+          back.textContent = front.textContent = ''; nodes = [];
+          under.style.display = 'none';
+          s.extras.forEach(function (x) {
+            if (x.hidden) return;
+            var n = document.createElement('div'), c = n.style, text = x.type === 'text';
+            c.cssText = 'position:absolute;box-sizing:border-box;transition:opacity .45s;left:' + x.x + '%;top:' + x.y + '%;width:' + x.w + '%;' + (text ? '' : 'height:' + x.h + '%;') + 'transform:' + (text ? 'translateY(-50%) ' : '') + 'rotate(' + x.turn + 'deg)';
+            n.setAttribute('data-part', 'x:' + x.id);
+            if (text) {
+              c.fontSize = x.size + 'px'; c.fontWeight = x.weight; c.fontFamily = fontOf(x); c.fontStyle = x.italic ? 'italic' : 'normal'; c.letterSpacing = x.spacing + 'em';
+              c.textAlign = x.align; c.textTransform = x.upper ? 'uppercase' : 'none'; c.lineHeight = 1.16; c.whiteSpace = 'pre-wrap'; c.overflowWrap = 'anywhere';
+              if (x.shadow) c.textShadow = '0 2px 14px rgba(0,0,0,.55)';
+            } else {
+              c.borderRadius = x.round + 'px'; c.overflow = 'hidden';
+              if (x.border) c.border = x.border + 'px solid ' + x.borderColor;
+              if (x.shadow) c.boxShadow = '0 12px 48px rgba(0,0,0,.45)';
+            }
+            if (x.type === 'image' && imageUrl(x.src)) {
+              var img = document.createElement('img');
+              img.alt = ''; img.src = imageUrl(x.src); img.style.cssText = 'display:block;width:100%;height:100%;max-width:none;object-fit:' + (x.fit === 'cover' ? 'cover' : 'contain');
+              n.appendChild(img);
+            }
+            if (x.behind) under.style.display = 'block';
+            (x.behind ? back : front).appendChild(n);
+            nodes.push({ el: n, x: x, last: null });
+          });
+          if (under.style.display === 'block' && !uctx) uctx = under.getContext('2d');
+          this.color(); this.tick();
+        },
+        color: function () {
+          nodes.forEach(function (n) { var color = n.x.accent ? accent() : n.x.color; if (n.x.type === 'text') n.el.style.color = color; else if (n.x.type === 'box') n.el.style.background = color; });
+        },
+        tick: function () {
+          if (!nodes.length) return;
+          var w = null;
+          nodes.forEach(function (n) {
+            n.el.style.opacity = visible(n.x) || phase === 'none' ? n.x.opacity : 0;
+            if (n.x.type !== 'text') return;
+            w = w || words();
+            var text = fillIn(n.x.text, w);
+            if (text !== n.last) { n.last = text; n.el.textContent = text; }
+          });
+        }
+      };
+    }
+
     // The programme: a page for every day, or more when a day has many shows.
     function makeGuide() {
       var div = function (css, into) { var n = document.createElement('div'); n.style.cssText = css; if (into) into.appendChild(n); return n; };
@@ -514,9 +762,13 @@
 
       function text(k, words, into) {
         if (!s[k].show || !words) return null;
+        words = around(s[k], words);
         var l = s[k], row = div('overflow:hidden;white-space:nowrap;line-height:1.18;min-width:0;max-width:100%', into), span = document.createElement('span');
         row.style.fontSize = l.size + 'px'; row.style.fontWeight = l.weight; row.style.fontFamily = fontOf(l); row.style.color = l.accent ? s.accent : l.color;
         row.style.textTransform = l.upper ? 'uppercase' : 'none';
+        row.style.textAlign = l.align || 'left'; row.style.letterSpacing = l.spacing + 'em'; row.style.fontStyle = l.italic ? 'italic' : 'normal'; row.style.opacity = l.opacity;
+        if (l.turn) row.style.transform = 'rotate(' + l.turn + 'deg)';
+        row.setAttribute('data-part', k);
         if (s.textShadow) row.style.textShadow = '0 2px 14px rgba(0,0,0,.55)';
         span.style.display = 'inline-block'; span.textContent = words; row.appendChild(span); row.setAttribute('data-fit', '');
         return row;
@@ -551,14 +803,32 @@
       }
       function box(into, css, live) {
         var n = div('position:relative;overflow:hidden;min-width:0;box-sizing:border-box;' + css, into), back = div('position:absolute;inset:0', n);
-        back.style.background = live ? s.accent : s.gBox; back.style.opacity = live ? Math.max(0.3, s.gBoxOpacity) : s.gBoxOpacity;
+        n.setAttribute('data-box', '');
+        back.style.background = live ? nowColor() : s.gBox; back.style.opacity = live ? Math.max(0.3, s.gBoxOpacity) : s.gBoxOpacity;
         n.style.borderRadius = s.gRound + 'px';
-        if (live) n.style.boxShadow = 'inset 0 0 0 3px ' + s.accent;
+        if (live) n.style.boxShadow = 'inset 0 0 0 3px ' + nowColor();
         return n;
       }
+      function nowColor() { return s.gNowAccent ? s.accent : s.gNowColor; }
       function badge(into) {
-        var n = div('flex:none;border-radius:99px;padding:.18em .7em;color:#fff;font-weight:700;line-height:1.2;white-space:nowrap', into);
-        n.style.background = s.accent; n.style.color = '#0b1020'; n.style.fontSize = Math.max(16, s.gWho.size * 0.72) + 'px'; n.style.fontFamily = fontOf(s.gWho); n.textContent = s.gNowText;
+        var l = s.gBadge, n = div('flex:none;border-radius:99px;padding:.18em .7em;line-height:1.2;white-space:nowrap', into);
+        n.style.background = s.gBadgeAccent ? s.accent : s.gBadgeBg; n.style.color = l.accent ? s.accent : l.color; n.style.fontSize = l.size + 'px'; n.style.fontWeight = l.weight; n.style.fontFamily = fontOf(l);
+        n.style.textTransform = l.upper ? 'uppercase' : 'none'; n.style.letterSpacing = l.spacing + 'em'; n.style.fontStyle = l.italic ? 'italic' : 'normal'; n.style.opacity = l.opacity; n.textContent = s.gNowText;
+        n.setAttribute('data-part', 'gBadge');
+      }
+      function photo(x, into, css, pw, ph) {
+        var p = div('overflow:hidden;background:linear-gradient(rgba(255,255,255,.2),rgba(0,0,0,.2)),' + s.gPhotoBg + ';' + css, into);
+        p.setAttribute('data-part', 'gPhoto');
+        if (x.photos.length || s.fallbackPhoto) face(x, p, pw, ph);
+      }
+      // A box with everything in it at the place that somebody gave it.
+      function loose(n, x, bw, bh, on) {
+        if (s.gPhoto) photo(x, n, 'position:absolute;left:' + s.gPhotoX + '%;top:' + s.gPhotoY + '%;width:' + s.gPhotoW + '%;height:' + s.gPhotoH + '%', bw * s.gPhotoW / 100, bh * s.gPhotoH / 100);
+        [['gTime', times(x)], ['gShow', x.show], ['gWho', x.presenter]].forEach(function (y) {
+          var l = s[y[0]];
+          text(y[0], y[1], div('position:absolute;transform:translateY(-50%);left:' + l.x + '%;top:' + l.y + '%;width:' + l.w + '%', n));
+        });
+        if (on && s.gBadge.show && s.gNowText) badge(div('position:absolute;transform:translate(-50%,-50%);left:' + s.gBadge.x + '%;top:' + s.gBadge.y + '%', n));
       }
       var times = function (x) { return x.start + (x.end ? ' - ' + x.end : ''); };
 
@@ -568,60 +838,70 @@
         el.style.left = s.gX + '%'; el.style.top = s.gY + '%'; el.style.width = w + 'px'; el.style.height = h + 'px';
         var column = div('position:absolute;inset:0;display:flex;flex-direction:column', el), head = div('flex:none;min-width:0', column), week = s.gLook === 'week';
         var words = week ? null : dayWords(page.days[0], data.today, s);
-        text('gLabel', s.gLabel.text, head);
-        if (words) { text('gDay', words.day, head); text('gDate', words.date, head); }
+        var heads = [head];
+        [['gLabel', s.gLabel.text], ['gDay', words && words.day], ['gDate', words && words.date]].forEach(function (y) {
+          var l = s[y[0]], own = l.free && y[1] && div('position:absolute;transform:translateY(-50%);left:' + W * (l.x - s.gX) / 100 + 'px;top:' + H * (l.y - s.gY) / 100 + 'px;width:' + W * l.w / 100 + 'px', el);
+          text(y[0], y[1], own ? heads[heads.push(div('', own)) - 1] : head);
+        });
         if (head.firstChild) head.style.marginBottom = s.gGap * 1.6 + 'px';
         var body = div('flex:1 1 0;min-height:0;display:flex;gap:' + s.gGap + 'px', column), items = [], k = 1;
         var room = h - head.offsetHeight - (head.firstChild ? s.gGap * 1.6 : 0);
-        var dots = !week && s.gDots && pages.length > 1; if (dots) room -= s.gGap + 12;
+        var dots = !week && s.gDots && pages.length > 1; if (dots && !s.gDotsFree) room -= s.gGap + s.gDotsSize + 4;
         var tall = function (l) { return s[l].show ? s[l].size * 1.18 : 0; };
         if (week) {
           var most = Math.max.apply(null, page.days.map(function (d) { return page.shows.filter(function (x) { return x.day === d; }).length; }).concat(1));
           var top = tall('gDay') + tall('gDate'), pad = 12, cell = (room - top - (most - 1) * s.gGap * 0.6) / most;
-          k = Math.min(1, (cell - pad) / (tall('gTime') + tall('gShow') + tall('gWho')));
+          k = s.gFree ? Math.min(1, cell / s.gFreeH) : Math.min(1, (cell - pad) / (tall('gTime') + tall('gShow') + tall('gWho')));
           page.days.forEach(function (d) {
             var col = div('flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:' + s.gGap * 0.6 + 'px', body), q = dayWords(d, data.today, s), title = div('flex:none;min-width:0;padding:0 4px;height:' + top + 'px', col);
             text('gDay', q.name, title); text('gDate', q.date.replace(q.name + ' ', ''), title);
             page.shows.filter(function (x) { return x.day === d; }).forEach(function (x) {
-              var n = box(col, 'flex:none;padding:0 10px;display:flex;flex-direction:column;justify-content:center;height:' + cell + 'px', live(x)), inner = div('position:relative;min-width:0', n);
-              text('gTime', times(x), inner); text('gShow', x.show, inner); text('gWho', x.presenter, inner); items.push(n);
+              var n = box(col, 'flex:none;padding:0 10px;display:flex;flex-direction:column;justify-content:center;height:' + cell + 'px', live(x)), inner;
+              items.push(n);
+              if (s.gFree) { loose(n, x, (w - 6 * s.gGap) / 7, cell, false); return; }
+              inner = div('position:relative;min-width:0', n);
+              text('gTime', times(x), inner); text('gShow', x.show, inner); text('gWho', x.presenter, inner);
             });
           });
         } else if (s.gLook === 'cards') {
           var cw = (w - (s.gRows - 1) * s.gGap) / s.gRows, need = tall('gTime') + tall('gShow') + tall('gWho') + s.gGap * 2;
           page.shows.forEach(function (x) {
             var n = box(body, 'flex:none;width:' + cw + 'px;height:' + room + 'px', live(x)), ph = Math.max(0, room - need);
-            if (s.gPhoto && ph > 40) { var p = div('position:absolute;left:0;top:0;right:0;height:' + ph + 'px;overflow:hidden;background:linear-gradient(rgba(255,255,255,.2),rgba(0,0,0,.2)),' + s.gPhotoBg, n); if (x.photos.length || s.fallbackPhoto) face(x, p, cw, ph); }
+            items.push(n);
+            if (s.gFree) { k = Math.min(1, room / s.gFreeH); loose(n, x, cw, room, live(x)); return; }
+            if (s.gPhoto && ph > 40) photo(x, n, 'position:absolute;left:0;top:0;right:0;height:' + ph + 'px', cw, ph);
             var info = div('position:absolute;left:' + s.gGap * 1.4 + 'px;right:' + s.gGap * 1.4 + 'px;bottom:0;height:' + need + 'px;display:flex;flex-direction:column;justify-content:center;min-width:0', n);
             text('gTime', times(x), info); text('gShow', x.show, info); text('gWho', x.presenter, info);
-            if (live(x) && s.gNowText) badge(div('position:absolute;top:' + s.gGap + 'px;left:' + s.gGap + 'px', n));
-            items.push(n);
+            if (live(x) && s.gBadge.show && s.gNowText) badge(div('position:absolute;top:' + s.gGap + 'px;left:' + s.gGap + 'px', n));
           });
         } else {
           body.style.flexDirection = 'column';
-          var rh = (room - (s.gRows - 1) * s.gGap) / s.gRows, lines = tall('gShow') + tall('gWho'), narrow = w < (tall('gShow') + tall('gTime')) * 11;
-          k = Math.min(1, rh * 0.86 / (lines + (narrow ? tall('gTime') : 0)));
+          var rh = (room - (s.gRows - 1) * s.gGap) / s.gRows, lines = tall('gShow') + tall('gWho'), narrow = isNarrow(s, W);
+          k = s.gFree ? Math.min(1, rh / s.gFreeH) : Math.min(1, rh * 0.86 / (lines + (narrow ? tall('gTime') : 0)));
           page.shows.forEach(function (x) {
             var n = box(body, 'flex:none;display:flex;align-items:center;gap:' + rh * 0.2 + 'px;padding-right:' + rh * 0.24 + 'px;height:' + rh + 'px' + (s.gPhoto ? '' : ';padding-left:' + rh * 0.24 + 'px'), live(x));
-            if (s.gPhoto) { var p = div('position:relative;flex:none;align-self:stretch;overflow:hidden;width:' + rh * 1.05 + 'px;background:linear-gradient(rgba(255,255,255,.2),rgba(0,0,0,.2)),' + s.gPhotoBg, n); if (x.photos.length || s.fallbackPhoto) face(x, p, rh * 1.05, rh); }
+            items.push(n);
+            if (s.gFree) { loose(n, x, w, rh, live(x)); return; }
+            if (s.gPhoto) photo(x, n, 'position:relative;flex:none;align-self:stretch;width:' + rh * 1.05 + 'px', rh * 1.05, rh);
             if (!narrow && s.gTime.show) { var a = div('position:relative;flex:none;width:' + s.gTime.size * k * 6.6 + 'px', n); text('gTime', times(x), a); }
             var info = div('position:relative;flex:1 1 0;min-width:0', n);
             if (narrow) text('gTime', times(x), info);
             text('gShow', x.show, info); text('gWho', x.presenter, info);
-            if (live(x) && s.gNowText && !narrow) badge(div('position:relative;flex:none', n));
-            items.push(n);
+            if (live(x) && s.gBadge.show && s.gNowText && !narrow) badge(div('position:relative;flex:none', n));
           });
         }
         if (dots) {
-          var line = div('flex:none;display:flex;gap:10px;height:12px;align-items:center;margin-top:' + s.gGap + 'px', column);
-          pages.forEach(function (_, i) { div('height:8px;border-radius:9px;background:' + s.accent + ';width:' + (i === at ? 40 : 8) + 'px;opacity:' + (i === at ? 1 : 0.4), line); });
+          var d = s.gDotsSize, line = div('display:flex;gap:' + d * 1.25 + 'px;height:' + (d + 4) + 'px;align-items:center;' + (s.gDotsFree
+            ? 'position:absolute;transform:translate(-50%,-50%);left:' + W * (s.gDotsX - s.gX) / 100 + 'px;top:' + H * (s.gDotsY - s.gY) / 100 + 'px' : 'flex:none;align-self:flex-start;margin-top:' + s.gGap + 'px'), s.gDotsFree ? el : column);
+          line.setAttribute('data-part', 'gDots');
+          pages.forEach(function (_, i) { div('height:' + d + 'px;border-radius:' + d + 'px;background:' + (s.gDotsAccent ? s.accent : s.gDotsColor) + ';width:' + (i === at ? d * 5 : d) + 'px;opacity:' + (i === at ? 1 : 0.4), line); });
         }
         fit(1);
         // The lines in a box shrink together when the box is too low; the heads above them do not.
         if (k < 1) items.forEach(function (n) { [].forEach.call(n.querySelectorAll('[data-fit]'), function (row) { row.style.fontSize = parseFloat(row.style.fontSize) * k + 'px'; }); });
         if (quiet || s.textAnim === 'none') return;
         var from = { 'slide-up': 'translateY(40px)', 'slide-left': 'translateX(60px)', zoom: 'scale(.9)', wipe: 'translateX(-60px)' }[s.textAnim] || 'none';
-        [head].concat(items).forEach(function (n, i) { n.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: 600, delay: i * (week ? 18 : 80), easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); });
+        heads.concat(items).forEach(function (n, i) { n.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: 600, delay: i * (week ? 18 : 80), easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); });
       }
       function refresh(t, quiet) {
         pages = pagesOf(s, data, t);
@@ -650,23 +930,34 @@
           if (at + 1 >= pages.length && !el.dispatchEvent(new CustomEvent('clara-series-end', { bubbles: true, cancelable: true }))) { kept = true; return; }
           at = (at + 1) % Math.max(1, pages.length); since = t; refresh(t, false);
         },
-        refit: function () { drawn = ''; refresh(now(), true); }
+        refit: function () { drawn = ''; refresh(now(), true); },
+        // From the first page, with its movement.
+        start: function () { at = 0; since = now(); drawn = ''; refresh(since, false); },
+        // The show that is live at time t, and the one after it.
+        around: function (t) {
+          var all = (data ? data.shows : []).slice().sort(function (a, b) { return a.startAt - b.startAt; });
+          return { now: all.filter(function (x) { return x.startAt <= t * 1000 && t * 1000 < x.endAt; })[0], next: all.filter(function (x) { return x.startAt > t * 1000; })[0] };
+        }
       };
     }
 
     function hasSong(v) { return !!(v && (v.title || v.artist)); }
     function show() {
-      var presenter = phase === 'presenter', schedule = phase === 'schedule';
+      var presenter = phase === 'presenter', schedule = phase === 'schedule', was = shown;
       shown = presenter || schedule || (phase === 'song' && (hasSong(song) || s.whenEmpty === 'keep'));
+      if (shown && !was && s.introOn && !held && !introHeld && !introing) { shown = false; startIntro(); shown = true; }
+      if (!shown && introing && !introHeld) endIntro(true);
       box.style.opacity = shown ? 1 : 0;
       if (phase === 'none') return;  // it fades out as it was
-      songText.el.style.opacity = presenter || schedule ? 0 : 1;
-      guide.el.style.opacity = schedule ? 1 : 0;
-      showText.el.style.opacity = presenter ? 1 : 0;
-      bar.el.style.opacity = presenter && onAir && !onAir.later && onAir.endAt > onAir.startAt ? 1 : 0;
+      songText.el.style.opacity = songText.loose.style.opacity = presenter || schedule || introing ? 0 : 1;
+      guide.el.style.opacity = schedule && !introing ? 1 : 0; mid.style.opacity = introing ? 0 : 1;
+      showText.el.style.opacity = showText.loose.style.opacity = presenter && !introing ? 1 : 0;
+      bar.el.style.opacity = presenter && !introing && onAir && !onAir.later && onAir.endAt > onAir.startAt ? 1 : 0;
+      extras.tick();
     }
 
     function setArt(kind) {
+      if (introing) return;  // it comes when the words have gone
       old = art; art = { kind: kind, pic: kind === 'song' ? cover : people };
       changedAt = first || !shown ? -1e9 : now();  // nothing to change from when it was off the screen
     }
@@ -677,12 +968,14 @@
       var t = now(), want = s.content !== 'schedule' && held && (held === 'song' || onAir) ? held : phaseOf(s, { hasSong: hasSong(song), songFor: t - songAt, onAir: onAir, now: t, pages: guide.pages() });
       if (s.content === 'both' && !settled && !held) want = 'none';  // first find out if there is a song
       if (want === phase) return;
+      var each = want !== 'none' && phase !== 'none' && introEach();
       phase = want;
+      if (each) { startIntro(); styleText(); fitText(); show(); return; }
       if (phase !== 'none') {
         setArt(phase);
         if (phase === 'presenter') barAt = t;
         styleText(); fitText();
-        animateText(phase === 'presenter' ? showText : songText, true);
+        if (!introing) animateText(phase === 'presenter' ? showText : songText, true);
         first = false;
       }
       show();
@@ -703,6 +996,7 @@
       song = next;
       var arrive = function (c) {
         if (dead || turn !== asked) return;  // another song came in the meantime
+        if (!same && !quiet && phase === 'song' && introEach()) { startIntro(); show(); setTimeout(function () { arrive(c); }, LEAVE); return; }
         var other = !c || !cover || c.url !== cover.url, on = phase === 'song';
         if (other && (c || cover)) {
           oldCover = cover; cover = c; blurs = {};
@@ -712,7 +1006,7 @@
         settled = true;
         styleText(); writeText();
         decide(); show();
-        if (on && phase === 'song' && !quiet && !same) animateText(songText, first);
+        if (on && phase === 'song' && !quiet && !same && !introing) animateText(songText, first);
         if (on) first = false;
         if (!raf) paint();
       };
@@ -732,11 +1026,12 @@
       var arrive = function (pic) {
         if (dead || turn !== peopleAsked) return;
         var other = !onAir || !o || onAir.presenter !== o.presenter || onAir.show !== o.show, on = phase === 'presenter', newPic = pic !== people;
+        if (o && on && other && onAir && introEach()) { startIntro(); show(); setTimeout(function () { arrive(pic); }, LEAVE); return; }
         if (!o) { onAir = null; decide(); return; }  // leaves as it was
         onAir = o; people = pic;
         styleText(); writeText();
         if (on && newPic) setArt('presenter');
-        if (on && other) { barAt = now(); animateText(showText, false); }
+        if (on && other && !introing) { barAt = now(); animateText(showText, false); }
         decide(); show();
       };
       if (!o || (set === peopleKey && people)) { arrive(people); return; }
@@ -762,10 +1057,12 @@
       else p.arc(0, 0, r, 0, Math.PI * 2);
       return p;
     }
-    function shapeOf(a) { return a.kind === 'presenter' ? s.photoShape : s.shape; }
+    // Nothing yet, during the intro: at the place of what is to come.
+    function asNow(a) { return a.kind === 'none' ? { kind: phase } : a; }
+    function shapeOf(a) { a = asNow(a); return a.kind === 'presenter' ? s.photoShape : s.shape; }
     function fillOf(a) { return a.kind !== 'song' ? 'inside' : s.fill; }
-    function isOn(a) { return a.kind === 'schedule' ? s.gRings : a.kind === 'presenter' ? s.showPhoto : s.showCover; }
-    function placeOf(a) { return a.kind === 'presenter' ? [s.photoX, s.photoY, s.photoSize] : [s.coverX, s.coverY, s.coverSize]; }
+    function isOn(a) { return a.kind === 'none' ? false : a.kind === 'schedule' ? s.gRings : a.kind === 'presenter' ? s.showPhoto : s.showCover; }
+    function placeOf(a) { a = asNow(a); return a.kind === 'presenter' ? [s.photoX, s.photoY, s.photoSize] : [s.coverX, s.coverY, s.coverSize]; }
 
     // Puts the origin at the cover and scales so that path i has its size; returns the reach of that ring.
     function onRing(i, t, R, k) {
@@ -888,6 +1185,7 @@
         var shown = canvas.getBoundingClientRect().width * (root.devicePixelRatio || 1);
         var pw = Math.max(1, Math.round(V.w * clamp((shown || V.w) / V.w, 0.1, 2))), ph = Math.max(1, Math.round(pw * V.h / V.w));
         if (Math.abs(pw - canvas.width) > 2 || Math.abs(canvas.height - ph) > 2) { canvas.width = pw; canvas.height = ph; }
+        if (uctx && (under.width !== canvas.width || under.height !== canvas.height)) { under.width = canvas.width; under.height = canvas.height; }
       }
       frame += 1;
       k = canvas.width / V.w;
@@ -905,6 +1203,8 @@
 
       origin(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
       ctx.clearRect(V.x * k, V.y * k, canvas.width, canvas.height);
+      var top = ctx, apart = uctx && under.style.display === 'block';
+      if (apart) { ctx = uctx; origin(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(V.x * k, V.y * k, under.width, under.height); }
       if (s.background !== 'none') {
         ctx.globalAlpha = s.bgOpacity;
         ctx.fillStyle = s.bgColor; ctx.fillRect(0, 0, FW, FH);
@@ -919,6 +1219,7 @@
         }
         ctx.globalAlpha = 1;
       }
+      ctx = top;
 
       if (dim > 0) {
         var breath = pulseAt(t, 0, s);
@@ -989,12 +1290,14 @@
       if (canvas.isConnected) placed = true;
       else if (placed) { destroy(); return; }  // a flow threw away the overlay that this was in
       decide();
-      if (frame % 600 === 0 && onAir && showText.nodes.pTime.span.textContent !== timesOf(onAir, now(), s.nextDay)) writeText();  // past midnight
+      if (introing && !introHeld && now() - introAt >= s.introSec) endIntro();
+      if (frame % 600 === 0 && onAir && showText.nodes.pTime.span.textContent !== around(s.pTime, timesOf(onAir, now(), s.nextDay))) writeText();  // past midnight
       if (retryAt && now() > retryAt && onAir) { wanted = ''; setOnAir(onAir); }  // a photo did not arrive
       if (seen) {
-        if (frame % 6 === 0) [songText, showText].forEach(function (g) { if (g.el.clientWidth !== g.fitted) fitBlock(g); });  // it was hidden until now
+        if (frame % 6 === 0) [songText, showText].forEach(function (g) { if (g.el.clientWidth !== g.fitted) fitBlock(g); });
+        if (frame % 30 === 0) extras.tick();  // it was hidden until now
         if (phase === 'presenter') bar.tick(now());
-        if (phase === 'schedule') guide.tick(now());
+        if (phase === 'schedule' && !introing) guide.tick(now());
         paint();
       }
       raf = root.requestAnimationFrame(loop);
@@ -1003,19 +1306,57 @@
     var io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(function (l) { seen = l[l.length - 1].isIntersecting; });
     if (io) io.observe(canvas);
     // A font that arrives later has another width.
-    var refit = function () { clearTimeout(fitTimer); fitTimer = setTimeout(function () { if (!dead) { fitText(); if (s.content === 'schedule') guide.refit(); } }, 60); };
+    var refit = function () { clearTimeout(fitTimer); fitTimer = setTimeout(function () { if (!dead) { fitText(); intro.style(); if (s.content === 'schedule') guide.refit(); } }, 60); };
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit);
 
     function destroy() {
       if (after) after.destroy();
-      dead = true; root.cancelAnimationFrame(raf); clearTimeout(fitTimer); if (io) io.disconnect();
+      dead = true; root.removeEventListener('message', heard); root.cancelAnimationFrame(raf); clearTimeout(fitTimer); if (io) io.disconnect();
       if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', refit);
       if (box.parentNode) box.parentNode.removeChild(box);
     }
 
+    /**
+     * For the editor: where the texts and everything in the programme stand now, in pixels of the design:
+     * [{key, x, y, w, h, turn, size: of the letters, box: of the show that it is in}]. `settle` puts what is still moving in at its end first.
+     */
+    function parts(settle) {
+      var hr = host.getBoundingClientRect(), z = hr.width / W, out = [];
+      if (!z || !shown) return out;
+      if (settle && box.getAnimations) box.getAnimations({ subtree: true }).forEach(function (a) { try { if (a.effect.getTiming().iterations !== Infinity) a.finish(); } catch (e) { /* it has no end */ } });
+      var place = function (n) {  // the middle stays where it is when something is turned
+        var q = n.getBoundingClientRect(), w = n.offsetWidth, h = n.offsetHeight;
+        return { x: (q.left + q.width / 2 - hr.left) / z - w / 2, y: (q.top + q.height / 2 - hr.top) / z - h / 2, w: w, h: h };
+      };
+      [].forEach.call(box.querySelectorAll('[data-part]'), function (n) {
+        var key = n.getAttribute('data-part'), group = key.slice(0, 2) === 'x:' ? null : key === 'intro' ? 'intro' : mid.contains(n) ? 'next' : LINES.indexOf(key) >= 0 ? 'song' : SHOW_LINES.indexOf(key) >= 0 ? 'presenter' : 'schedule';
+        if (introing ? group && group !== 'intro' : group && group !== (group === 'next' ? (phase === 'presenter' && 'next') : phase)) return;
+        if (!n.offsetWidth || !n.offsetHeight) return;
+        if (group === null && n.style.opacity === '0' && phase !== 'none' && !s.extras.some(function (x) { return 'x:' + x.id === key && visible(x); })) return;
+        var p = place(n), inner = n.closest('[data-box]'), l = group === 'next' ? s['n' + key.slice(1)] : s[key], type = group === 'song' || group === 'presenter' || group === 'next' ? n.firstChild : n;
+        p.key = group === 'next' ? 'n' + key.slice(1) : key; p.turn = (l && l.turn) || 0; p.size = parseFloat(type.style.fontSize) || 0;
+        if (inner) p.box = place(inner);
+        out.push(p);
+      });
+      return out;
+    }
+
+    function heard(e) { if (e.data === 'clara-intro-done' && introing && !introHeld && intro.isFrom(e.source)) endIntro(); }
+    root.addEventListener('message', heard);
     setDesign(design, view);
     raf = root.requestAnimationFrame(loop);
-    return { update: update, setDesign: setDesign, destroy: destroy, hold: function (what) { held = what || null; if (after) after.hold(held); decide(); } };
+    return { update: update, setDesign: setDesign, destroy: destroy, parts: parts, 
+      // 'intro' keeps the words of the intro still.
+      hold: function (what) {
+        var still = what === 'intro';
+        held = still ? null : what || null;
+        if (still !== introHeld) { if (still) { endIntro(true); introHeld = true; startIntro(true); } else { endIntro(true); introHeld = false; } }
+        if (after) after.hold(held);
+        decide(); show();
+      },
+      enter: function () { if (phase !== 'presenter') return; setArt('presenter'); old = { kind: 'none', pic: null }; changedAt = now(); animateText(showText, true); },
+      // The words and what comes after them, once.
+      playIntro: function () { if (!shown || introHeld) return; endIntro(true); startIntro(); show(); } };
   }
 
   // The song in the values of a scene ({"source:field": value}), for the source and fields of a design,
@@ -1036,5 +1377,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

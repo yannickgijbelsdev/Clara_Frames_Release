@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "6";
+export const ENGINE_VERSION = "7";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -103,7 +103,7 @@ const GUIDE_FULL = { ...GUIDE, gRings: true, coverX: 88, coverY: 12, coverSize: 
 export const GUIDE_PRESETS = [
   { id: "guide-today", name: "Today, list", hint: "What is still to come today, five shows on a page", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "today", gLook: "list" } },
   { id: "guide-cards", name: "Today, with large photos", hint: "Four presenters next to each other on a page", width: 1920, height: 1080,
-    style: { ...GUIDE_FULL, gSpan: "today", gLook: "cards", gRows: 4, gGap: 20, gTime: line(34, { accent: true, weight: 700 }), gShow: line(40), gWho: line(30) } },
+    style: { ...GUIDE_FULL, gSpan: "today", gLook: "cards", gRows: 4, gGap: 20, gTime: line(34, { accent: true, weight: 700 }), gShow: line(40), gWho: line(30), gBadge: line(22) } },
   { id: "guide-days", name: "Week, day by day", hint: "Seven days after each other, every day on pages of its own", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "week", gLook: "list", gRows: 7, gGap: 10 } },
   { id: "guide-week", name: "Week on one page", hint: "All seven days next to each other", width: 1920, height: 1080,
     style: { ...GUIDE, bgColor: "#0b1020", accent: "#ffc24b", gSpan: "week", gLook: "week", gX: 5, gY: 5, gW: 90, gH: 90, gGap: 10, gRound: 12, gSec: 20, gLabel: line(44, { text: "Het programma van deze week", accent: false, weight: 800 }),
