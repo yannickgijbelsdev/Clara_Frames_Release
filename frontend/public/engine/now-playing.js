@@ -577,11 +577,11 @@
         var tall = function (l) { return s[l].show ? s[l].size * 1.18 : 0; };
         if (week) {
           var most = Math.max.apply(null, page.days.map(function (d) { return page.shows.filter(function (x) { return x.day === d; }).length; }).concat(1));
-          var top = tall('gDay') + tall('gDate'), pad = 12, cell = (room - top - s.gGap - (most - 1) * s.gGap * 0.6) / most;
+          var top = tall('gDay') + tall('gDate'), pad = 12, cell = (room - top - (most - 1) * s.gGap * 0.6) / most;
           k = Math.min(1, (cell - pad) / (tall('gTime') + tall('gShow') + tall('gWho')));
           page.days.forEach(function (d) {
             var col = div('flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:' + s.gGap * 0.6 + 'px', body), q = dayWords(d, data.today, s), title = div('flex:none;min-width:0;padding:0 4px;height:' + top + 'px', col);
-            [text('gDay', q.name, title), text('gDate', q.date.replace(q.name + ' ', ''), title)].forEach(function (n) { if (n) n.style.fontSize = parseFloat(n.style.fontSize) / k + 'px'; });
+            text('gDay', q.name, title); text('gDate', q.date.replace(q.name + ' ', ''), title);
             page.shows.filter(function (x) { return x.day === d; }).forEach(function (x) {
               var n = box(col, 'flex:none;padding:0 10px;display:flex;flex-direction:column;justify-content:center;height:' + cell + 'px', live(x)), inner = div('position:relative;min-width:0', n);
               text('gTime', times(x), inner); text('gShow', x.show, inner); text('gWho', x.presenter, inner); items.push(n);
