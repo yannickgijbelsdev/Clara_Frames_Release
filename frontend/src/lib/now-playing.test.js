@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { ENGINE_VERSION, PRESETS, presenterStart } from "@/lib/nowPlaying";
+import { movedElements, placeFor } from "@/lib/nowNext";
+import { ENGINE_VERSION, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
 // eslint-disable-next-line no-new-func
@@ -87,4 +88,39 @@ test("a design that gets a presenter keeps its places and stays within the limit
     Object.entries(start).forEach(([k, v]) => { if (typeof v !== "object") expect([k, s[k]]).toEqual([k, v]); });
     expect(s.barY).toBeLessThanOrEqual(97);
   });
+});
+
+test("the next presenter gets the first place when nobody is live", () => {
+  const now = { presenter: "A", show: "X" }, next = { presenter: "", show: "Y" };
+  expect(engine.placesOf({ ...now, next })).toEqual([now, next]);
+  expect(engine.placesOf({ presenter: "", show: "", next })).toEqual([{ ...next, later: true }, null]);
+  expect(engine.placesOf({ ...now, next: { presenter: "", show: "" } })).toEqual([now, null]);
+  expect(engine.placesOf(null)).toEqual([null, null]);
+  const values = { "s:show": "X", "s:next_show": "Y", "s:next_photo": "p" };
+  expect(engine.songOf({ show_source_id: "s", style: { content: "next" } }, values).onAir).toMatchObject({ show: "X", next: { show: "Y", photos: ["p"] } });
+  expect(engine.songOf({ show_source_id: "s", style: { content: "presenter" } }, values).onAir.next).toBeUndefined();
+  expect(engine.phaseOf(engine.settings({ content: "next" }), { onAir: { show: "X", endAt: 0 }, now: 1 })).toBe("presenter");
+});
+
+test("the times say when a show is only tomorrow", () => {
+  const at = (iso) => Date.parse(iso) / 1000, show = { start: "08:00", end: "09:00", startAt: Date.parse("2026-12-29T08:00:00+01:00") };
+  expect(engine.timesOf(show, at("2026-12-28T22:30:00+01:00"), "Morgen")).toBe("Morgen 08:00 - 09:00");
+  expect(engine.timesOf(show, at("2026-12-29T00:10:00+01:00"), "Morgen")).toBe("08:00 - 09:00");
+  const night = { start: "00:00", end: "02:00", startAt: Date.parse("2026-12-29T00:00:00+01:00") };
+  expect(engine.timesOf(night, at("2026-12-28T22:30:00+01:00"), "Morgen")).toBe("00:00 - 02:00");
+});
+
+test("another template moves along in the overlay, unless somebody moved it", () => {
+  const [full, , bar] = NEXT_PRESETS, el = (box) => ({ type: "now_playing", props: { designId: "d" }, ...box });
+  expect(movedElements([el(placeFor(full))], "d", full, bar)).toEqual([el(placeFor(bar))]);
+  expect(movedElements([el(placeFor(bar))], "other", bar, full)).toBeNull();
+  expect(movedElements([el({ x: 5, y: 5, w: 100, h: 100 })], "d", full, bar)).toBeNull();
+  NEXT_PRESETS.forEach((p) => { const b = placeFor(p); expect(b.x >= 0 && b.y >= 0 && b.x + b.w <= 1920 && b.y + b.h <= 1080).toBe(true); });
+});
+
+test("a preview fills in who is missing", () => {
+  const next = { style: { content: "next" } }, live = { presenter: "A", show: "X", next: { show: "Y" } };
+  expect(previewShow(next, live)).toBe(live);
+  expect(previewShow(next, { ...live, next: { show: "" } })).toMatchObject({ presenter: "A", next: sampleShow().next });
+  expect(previewShow(next, null).presenter).toBe(sampleShow().presenter);
 });

@@ -499,6 +499,7 @@ class FlowInput(BaseModel):
     shuffle: Optional[bool] = False           # play the items in a random order
     rounds: int = Field(default=1, ge=1, le=100)  # times the overlays are played between intro and outro
     overTalk: Optional[bool] = False          # may start by itself while somebody speaks or cuts by hand
+    button: Optional[bool] = False            # a button that shows the first overlay, and takes it off when pressed again
     durations: Optional[List[float]] = None   # per-item seconds (parallel to pancarte_ids)
     playouts: Optional[List[bool]] = None     # per-item "play out" flag (wait for media end)
     repeat: Optional[str] = "loop"            # loop | once | interval | schedule
@@ -1280,7 +1281,7 @@ def _show_times(show: dict) -> Optional[tuple]:
     return start, end if end > start else end + timedelta(days=1)
 
 def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
-    """The show of this moment. A show past midnight is two shows in Clara; here it is one again."""
+    """The show of this moment and the one after it. A show past midnight is two shows in Clara; here it is one again."""
     days = raw.get("days") if isinstance(raw, dict) else None
     found = []
     for show in (s for d in (days if isinstance(days, list) else []) if isinstance(d, dict) for s in d.get("shows") or [] if isinstance(s, dict)):
@@ -1298,16 +1299,25 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
         else:
             joined.append(s)
     # When two overlap, the one that ends first is the special inside the longer one.
-    live = min((s for s in joined if s["start"] <= now < s["end"]), key=lambda s: s["end"], default=None)
+    on_at = lambda at: min((s for s in joined if s["start"] <= at < s["end"]), key=lambda s: s["end"], default=None)
+    live = on_at(now)
     out = {f["key"]: "" for f in ONAIR_FIELDS}
-    if not live:
-        return out
-    show = live["show"]
+    if live:
+        out.update(_told_of(base, live["show"], live["start"], live["end"]))
+    # Who comes after: whoever is on at the first change. After a special that can be the longer show again.
+    for at in sorted({t for s in joined for t in (s["start"], s["end"]) if t > now}):
+        then = on_at(at)
+        if then and then is not live:
+            out.update({f"next_{k}": v for k, v in _told_of(base, then["show"], at, then["end"]).items()})
+            break
+    return out
+
+def _told_of(base: str, show: dict, start: datetime, end: datetime) -> Dict[str, str]:
+    """What an overlay can say about one show."""
     text = lambda v: v.strip() if isinstance(v, str) else ""
     names = [text(n) for n in show.get("presenter_names") or [] if text(n)]
-    out.update({"presenter": " & ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names), "show": text(show.get("title")),
-                "start": live["start"].strftime("%H:%M"), "end": live["end"].strftime("%H:%M"),
-                "start_at": live["start"].isoformat(), "end_at": live["end"].isoformat()})
+    out = {"presenter": " & ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names), "show": text(show.get("title")),
+           "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"), "start_at": start.isoformat(), "end_at": end.isoformat()}
     parts, avatars = urlsplit(base), show.get("presenter_avatars") or []
     for i in range(min(len(show.get("presenter_ids") or []), MAX_PRESENTERS)):
         # The address of the avatar changes with the photo; the address of the cutout doesn't.
@@ -1408,6 +1418,7 @@ ONAIR_FIELDS = [
     {"key": "start_at", "label": "Start (date and time)", "path": "start_at"},
     {"key": "end_at", "label": "End (date and time)", "path": "end_at"},
 ]
+ONAIR_FIELDS += [{"key": f"next_{f['key']}", "label": f"Next: {f['label'][0].lower()}{f['label'][1:]}", "path": f"next_{f['key']}"} for f in ONAIR_FIELDS]
 
 def _prep_builtin(body: SourceInput) -> dict:
     if body.type == "builtin_onair":
@@ -1500,6 +1511,8 @@ async def list_sources(workspace_id: Optional[str] = None, user: dict = Depends(
     docs = await db.sources.find(q, {"last_raw": 0}).to_list(500)
     for d in docs:
         d.pop("_id", None)
+        if d.get("type") == "builtin_onair":  # also a source from before a field was added
+            d["fields"] = [dict(f) for f in ONAIR_FIELDS]
         if not may(user, "edit"):  # these can hold the password of an API
             d.pop("headers", None)
             d.pop("url", None)
@@ -1772,16 +1785,21 @@ def now_playing_key(design: dict, part: str) -> tuple:
 
 DESIGN_PARTS = ("width", "height", "source_id", "fields", "show_source_id", "style")  # what the engine gets
 SHOW_PARTS = ("presenter", "show", "photo", "photo2", "photo3", "start", "end", "start_at", "end_at")
+NEXT_PARTS = tuple(f"next_{part}" for part in SHOW_PARTS)
 
 def design_keys(design: dict) -> list:
     """Every (source, field) that a design needs to draw itself."""
     keys = [now_playing_key(design, part) for part in ("title", "artist", "artwork")]
     if shows_presenter(design):
-        keys += [(design.get("show_source_id"), part) for part in SHOW_PARTS]
+        keys += [(design.get("show_source_id"), part) for part in SHOW_PARTS + (NEXT_PARTS if shows_next(design) else ())]
     return keys
 
 def shows_presenter(design: dict) -> bool:
-    return bool(design.get("show_source_id")) and (design.get("style") or {}).get("content") in ("both", "presenter")
+    return bool(design.get("show_source_id")) and (design.get("style") or {}).get("content") in ("both", "presenter", "next")
+
+def shows_next(design: dict) -> bool:
+    """The presenter who is live, together with the one who comes after."""
+    return shows_presenter(design) and design["style"]["content"] == "next"
 
 async def design_of(el: dict, owner: Optional[str]) -> Optional[dict]:
     """The design that a "now_playing" element in a scene or overlay shows."""
@@ -1795,7 +1813,7 @@ async def design_of(el: dict, owner: Optional[str]) -> Optional[dict]:
 def flow_trigger_fields(body: FlowInput) -> dict:
     triggers = None if body.triggers is None else [t.model_dump(exclude_none=True) for t in body.triggers]
     return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore",
-            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds, "overTalk": bool(body.overTalk)}
+            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds, "overTalk": bool(body.overTalk), "button": bool(body.button)}
 
 def slot_ids(flow: dict, pos: int) -> List[str]:
     """The overlays that can play at one place in a flow: one, or several for a random place."""
@@ -2073,7 +2091,8 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
             design = await design_of(el, scene.get("user_id"))
             for part in ("title", "artist", "artwork"):
                 out[f"{name}_{part}"] = await source_value(*now_playing_key(design, part)) if design else ""
-            for part in ("presenter", "show", "photo", "start", "end") if design and shows_presenter(design) else ():
+            parts = ("presenter", "show", "photo", "start", "end") if design and shows_presenter(design) else ()
+            for part in (*parts, *(f"next_{p}" for p in parts if shows_next(design))):
                 out[f"{name}_{part}"] = await source_value(design["show_source_id"], part)
     return out
 
@@ -2224,7 +2243,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=4"></script>
+<script src="/engine/now-playing.js?v=5"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4115,7 +4134,9 @@ async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck
     now = live["pos"] if live.get("state") == "live" else None
     if action == "next":
         pos = 0 if now is None else now + 1
-        if now is not None and pos >= count:
+        if now is not None and pos >= count and flow.get("button"):
+            action = "end"  # one key to show it and to take it off
+        elif now is not None and pos >= count:
             if not flow_loops(flow) or count < 2:
                 raise HTTPException(status_code=409, detail="This is the last overlay")
             pos = 0
@@ -4331,7 +4352,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=4"></script>
+<script src="/engine/now-playing.js?v=5"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

@@ -110,6 +110,13 @@ def test_playing_with_the_keys(api, victim):
     assert victim.get(f"/api/flows/{flow['id']}").json()["live"]["run"] > run
     assert press(d, flow, "stop").json() == {"live": None, "paused": True}
     assert press(d, flow, "resume").json()["paused"] is False
+
+
+def test_one_key_shows_and_hides_a_flow_with_a_button(api, victim):
+    flow = make_flow(victim, count=1, after="stop", button=True)
+    d, _ = deck(api, victim)
+    assert flow["button"] is True
+    assert [press(d, flow, "next").json()["live"] for _ in range(3)] == [0, None, 0]
     assert press(d, flow, "trigger").json() == {"live": None, "paused": False}
 
 

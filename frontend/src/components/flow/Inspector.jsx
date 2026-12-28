@@ -252,6 +252,10 @@ export default function Inspector({ flow, set, selection, onSelect, panById, pan
     body = (
       <>
         <Field label="Name"><Input value={flow.name || ""} onChange={(e) => set({ name: e.target.value })} data-testid="flow-name-field" /></Field>
+        <div>
+          <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">Button to show and take off<Switch checked={!!flow.button} onCheckedChange={(button) => set({ button })} data-testid="flow-button-field" /></label>
+          {flow.button && <p className="mt-1 text-xs text-zinc-500">On the Flows and Operator pages. It shows the first overlay until you press again. Triggers still work next to it.</p>}
+        </div>
         <Field label="Play the overlays" hint={flow.rounds > 1 ? "Between one intro and one outro." : undefined}><Num value={flow.rounds || 1} min={1} max={100} onChange={(n) => set({ rounds: Math.round(n) })} unit={flow.rounds > 1 ? "times in a row" : "time"} testId="flow-rounds" /></Field>
         <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">In a random order each time<Switch checked={!!flow.shuffle} onCheckedChange={(shuffle) => set({ shuffle })} data-testid="flow-shuffle" /></label>
         <Field label="When someone speaks or just cut by hand" hint={flow.overTalk ? undefined : "This flow then waits. When you start it by hand, it always plays."}>

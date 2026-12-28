@@ -1,13 +1,14 @@
 /*
  * Draws a "Now playing" design: the cover in a moving shape, with title and artist, and when the song leaves
- * the screen the presenter who is live: photo, name, show, and a bar that shows how far the show is.
+ * the screen the presenter who is live: photo, name, show, and a bar that shows how far the show is. It can
+ * also show the presenter who comes after.
  * One file for both the editor (src/components/NowPlayingView.jsx) and the vMix page (OVERLAY_HTML in
  * backend/server.py), so they can't look different. After a change, raise VERSION here and in both of
  * those places: browsers and vMix keep an old copy otherwise (now-playing.test.js checks it).
  */
 (function (root) {
   'use strict';
-  var VERSION = '4';
+  var VERSION = '5';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -46,7 +47,8 @@
     artist: { show: true, color: '#d5def0', size: 44, weight: 500, font: '', upper: false, accent: false },
     // Without a song
     whenEmpty: 'hide',
-    // What the design shows: only the song, the song and then the presenter, or only the presenter
+    // What the design shows: only the 'song', 'both' (the song and then the presenter), only the 'presenter',
+    // or the presenter and the 'next' one
     content: 'song', songSec: 20, noPresenter: 'song',
     // Photo of the presenter. Rings, movement, effects and background are those of the song.
     showPhoto: true, photoShape: 'rings', photoSize: 50, photoX: 50, photoY: 50, photoZoom: 1, photoPop: true, photoBg: '#1d5fa8', fallbackPhoto: '',
@@ -54,17 +56,25 @@
     pLabel: { show: false, text: 'Live', color: '#ffffff', size: 28, weight: 600, font: '', upper: false, accent: true },
     pName: { show: true, color: '#ffffff', size: 72, weight: 800, font: '', upper: false, accent: false },
     pShow: { show: true, color: '#d5def0', size: 44, weight: 500, font: '', upper: false, accent: false },
+    pTime: { show: false, color: '#d5def0', size: 40, weight: 500, font: '', upper: false, accent: false },
+    // The next presenter, in the shape and movement of the first
+    nShowPhoto: true, nPhotoBg: '#1d5fa8', nPhotoSize: 24, nPhotoX: 58, nPhotoY: 80, nTextX: 68, nTextY: 80, nTextW: 30, nAlign: 'left', nextDay: 'Morgen',
+    nLabel: { show: true, text: 'Straks', color: '#ffffff', size: 28, weight: 600, font: '', upper: false, accent: true },
+    nName: { show: true, color: '#ffffff', size: 52, weight: 800, font: '', upper: false, accent: false },
+    nShow: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
+    nTime: { show: true, color: '#d5def0', size: 30, weight: 500, font: '', upper: false, accent: false },
     // The bar: how far the show is
     showBar: true, barX: 25, barY: 90, barW: 50, barH: 14, barAccent: true, barColor: '#ffffff', barTrack: '#ffffff', barTrackOpacity: 0.22, barRound: true,
     barMarker: 'dot', barShine: true, barTimes: 'ends', barPlace: 'side',
     barTime: { show: true, color: '#ffffff', size: 34, weight: 600, font: '', upper: false, accent: false }
   };
-  var LINES = ['label', 'title', 'artist'], SHOW_LINES = ['pLabel', 'pName', 'pShow'];
+  var LINES = ['label', 'title', 'artist'], SHOW_LINES = ['pLabel', 'pName', 'pShow', 'pTime'];
   var LIMITS = {
     coverSize: [5, 200], coverX: [-50, 150], coverY: [-50, 150], ringCount: [1, RINGS.length], ringSpread: [0.1, 3], ringLine: [0, 1],
     ringWidth: [0.5, 80], bandFade: [0, 1], twist: [0, 90], pulse: [0, 40], speed: [0.5, 60], delay: [0, 5], spin: [0, 120], glow: [0, 1],
     snow: [0, 200], transitionSec: [0.1, 6], bgOpacity: [0, 1], radius: [0, 2000], textX: [-50, 150], textY: [-50, 150], textW: [5, 150], gap: [0, 200],
     songSec: [3, 600], photoSize: [5, 200], photoX: [-50, 150], photoY: [-50, 150], photoZoom: [0.3, 3], pTextX: [-50, 150], pTextY: [-50, 150], pTextW: [5, 150],
+    nPhotoSize: [5, 200], nPhotoX: [-50, 150], nPhotoY: [-50, 150], nTextX: [-50, 150], nTextY: [-50, 150], nTextW: [5, 150],
     barX: [-50, 150], barY: [-50, 150], barW: [5, 150], barH: [2, 120], barTrackOpacity: [0, 1]
   };
 
@@ -207,14 +217,28 @@
     return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
   }
 
+  // From when to when a show is, with the word for tomorrow when that is after the coming night.
+  function timesOf(o, t, tomorrow) {
+    if (!o || !o.start) return '';
+    var p = o.start.split(':'), begin = p[0] * 60 + +p[1], away = o.startAt / 60000 - t / 60;
+    return (tomorrow && begin >= 300 && away > begin ? tomorrow + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
+  }
+  // Which show goes in the first place and which in the second. With nobody live, the next one gets the first place.
+  function placesOf(o) {
+    var real = function (x) { return x && (x.presenter || x.show) ? x : null; }, now = real(o), next = real(o && o.next);
+    if (now) { now = Object.assign({}, now); delete now.next; }
+    return now || !next ? [now, next] : [Object.assign({ later: true }, next), null];
+  }
+
   /**
    * What has to be on screen: 'song', 'presenter' or 'none'. `state` is {hasSong, songFor: seconds that this song is on,
    * onAir, now}. A show without a presenter counts only when the design says so.
    */
   function phaseOf(s, state) {
     if (s.content === 'song') return 'song';
-    var o = state.onAir, live = !!(o && (o.presenter || (s.noPresenter === 'show' && o.show)) && !(o.endAt && state.now * 1000 > o.endAt + 30000));
-    if (s.content === 'presenter') return live ? 'presenter' : 'none';
+    var alone = s.content === 'presenter' || s.content === 'next';
+    var o = state.onAir, live = !!(o && (o.presenter || ((s.content === 'next' || s.noPresenter === 'show') && o.show)) && !(o.endAt && state.now * 1000 > o.endAt + 30000));
+    if (alone) return live ? 'presenter' : 'none';
     return live && !(state.hasSong && state.songFor < s.songSec) ? 'presenter' : 'song';
   }
 
@@ -245,6 +269,7 @@
     var onAir = null, wanted = '', people = null, peopleKey = '', peopleAsked = 0, retryAt = 0, barAt = -1e9;
     // What is in the ring now and before the change: {kind: 'song' | 'presenter', pic}
     var phase = 'song', held = null, art = { kind: 'song', pic: null }, old = null, changedAt = -1e9;
+    var after = null, latest = null;  // the next presenter: a design of its own on top of this one
     var raf = 0, frame = 0, seen = true, dead = false, fitTimer = 0, placed = false, shown = false;
 
     var box = document.createElement('div');
@@ -294,15 +319,44 @@
       styleText(); writeText();
       if (song && !cover) showSong(song, true);  // a new fallback image
       if (fallback !== undefined && fallback !== s.fallbackPhoto && onAir) { wanted = ''; setOnAir(onAir); }
+      if (s.content === 'next') {
+        var child = nextDesign();
+        if (after) after.setDesign(child, part || child.view); else after = mount(host, child, part || child.view);
+        after.hold(held);
+      } else if (after) { after.destroy(); after = null; }
+      if (latest) setPlaces(latest);
       decide(); show();
       paint();
     }
+
+    // The next presenter gets the shape and movement of this design, with a place and text of its own.
+    function nextDesign() {
+      var style = Object.assign({}, design.style, {
+        content: 'presenter', noPresenter: 'show', background: 'none', snow: 0, radius: 0, showBar: false, ringCount: Math.min(s.ringCount, 3),
+        showPhoto: s.nShowPhoto, photoBg: s.nPhotoBg, photoSize: s.nPhotoSize, photoX: s.nPhotoX, photoY: s.nPhotoY, pTextX: s.nTextX, pTextY: s.nTextY, pTextW: s.nTextW, pAlign: s.nAlign,
+        pLabel: s.nLabel, pName: s.nName, pShow: s.nShow, pTime: s.nTime
+      });
+      // Only the part around the photo is drawn: a second picture of the whole design would be slow without a graphics card.
+      var far = Math.max(ringRatio(style.ringCount - 1, s.ringSpread) * (1 + s.pulse / 100), 1.4 * s.photoZoom, s.glow ? 2.1 : 0) * 1.08;
+      var r = s.nShowPhoto ? H * s.nPhotoSize / 200 * far : 0, x = W * s.nPhotoX / 100, y = H * s.nPhotoY / 100;
+      var l = clamp(Math.floor(x - r), 0, W - 16), t = clamp(Math.floor(y - r), 0, H - 16);
+      return { width: W, height: H, style: style, view: { x: l, y: t, w: clamp(Math.ceil(x + r) - l, 16, W - l), h: clamp(Math.ceil(y + r) - t, 16, H - t) } };
+    }
+
+    function setPlaces(o) {
+      latest = o || {};
+      var places = s.content === 'next' ? placesOf(o) : [o, null];
+      if (after) after.update({ onAir: places[1] });
+      setOnAir(places[0]);
+    }
+    // The times of a show that is yet to come always show, or nobody knows when it is.
+    function lineOn(k) { return s[k].show || (k === 'pTime' && !!(onAir && onAir.later)); }
 
     function styleText() {
       [songText, showText].forEach(function (g) {
         g.keys.forEach(function (k) {
           var l = s[k], row = g.nodes[k].row.style;
-          row.display = l.show ? 'block' : 'none';
+          row.display = lineOn(k) ? 'block' : 'none';
           row.color = l.accent ? accent() : l.color;
           row.fontWeight = l.weight; row.fontFamily = fontOf(l);
           row.textTransform = l.upper ? 'uppercase' : 'none';
@@ -318,7 +372,8 @@
       songText.nodes.label.span.textContent = s.label.text || '';
       songText.nodes.title.span.textContent = (song && song.title) || '';
       songText.nodes.artist.span.textContent = (song && song.artist) || '';
-      showText.nodes.pLabel.span.textContent = s.pLabel.text || '';
+      showText.nodes.pLabel.span.textContent = (onAir && onAir.later ? s.nLabel.text : s.pLabel.text) || '';
+      showText.nodes.pTime.span.textContent = timesOf(onAir, now(), s.nextDay);
       showText.nodes.pName.span.textContent = (onAir && (onAir.presenter || onAir.show)) || '';
       showText.nodes.pShow.span.textContent = (onAir && onAir.presenter && onAir.show) || '';
       fitText();
@@ -334,7 +389,7 @@
         n.row.style.fontSize = l.size + 'px';
         n.row.style.textAlign = g === showText ? s.pAlign : s.align;
         span.style.cssText = 'display:inline-block;white-space:' + (s.longText === 'wrap' ? 'normal;overflow-wrap:anywhere;max-width:100%' : 'nowrap');
-        if (!l.show || s.longText === 'wrap') return;
+        if (!lineOn(k) || s.longText === 'wrap') return;
         var room = n.row.clientWidth, wide = span.offsetWidth;
         if (!room || wide <= room) return;
         if (s.longText === 'scroll') {
@@ -354,7 +409,7 @@
       var from = { 'slide-up': 'translateY(60%)', 'slide-left': 'translateX(8%)', zoom: 'scale(.86)' }[s.textAnim] || 'none', at = 0;
       g.order.forEach(function (k) {
         if (k === g.keys[0] && !all) return;  // the label does not change with the song
-        if (!s[k].show) return;
+        if (!lineOn(k)) return;
         var frames = s.textAnim === 'wipe'
           ? [{ clipPath: 'inset(-20% 100% -20% 0)' }, { clipPath: 'inset(-20% -5% -20% 0)' }]
           : [{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }];
@@ -421,7 +476,7 @@
       if (phase === 'none') return;  // it fades out as it was
       songText.el.style.opacity = presenter ? 0 : 1;
       showText.el.style.opacity = presenter ? 1 : 0;
-      bar.el.style.opacity = presenter && onAir && onAir.endAt > onAir.startAt ? 1 : 0;
+      bar.el.style.opacity = presenter && onAir && !onAir.later && onAir.endAt > onAir.startAt ? 1 : 0;
     }
 
     function setArt(kind) {
@@ -449,7 +504,7 @@
     function update(v) {
       v = v || {};
       var clean = function (x) { return x == null ? '' : String(x).trim(); };
-      setOnAir(v.onAir);
+      setPlaces(v.onAir);
       var next = { title: clean(v.title), artist: clean(v.artist), artwork: clean(v.artwork) };
       if (song && next.title === song.title && next.artist === song.artist && next.artwork === song.artwork) return;
       if (!hasSong(next) && s.whenEmpty === 'hide') { song = next; asked += 1; settled = true; decide(); show(); return; }  // fades out with the last song on it
@@ -492,7 +547,7 @@
         var other = !onAir || !o || onAir.presenter !== o.presenter || onAir.show !== o.show, on = phase === 'presenter', newPic = pic !== people;
         if (!o) { onAir = null; decide(); return; }  // leaves as it was
         onAir = o; people = pic;
-        writeText();
+        styleText(); writeText();
         if (on && newPic) setArt('presenter');
         if (on && other) { barAt = now(); animateText(showText, false); }
         decide(); show();
@@ -747,6 +802,7 @@
       if (canvas.isConnected) placed = true;
       else if (placed) { destroy(); return; }  // a flow threw away the overlay that this was in
       decide();
+      if (frame % 600 === 0 && onAir && showText.nodes.pTime.span.textContent !== timesOf(onAir, now(), s.nextDay)) writeText();  // past midnight
       if (retryAt && now() > retryAt && onAir) { wanted = ''; setOnAir(onAir); }  // a photo did not arrive
       if (seen) {
         if (frame % 6 === 0) [songText, showText].forEach(function (g) { if (g.el.clientWidth !== g.fitted) fitBlock(g); });  // it was hidden until now
@@ -763,6 +819,7 @@
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit);
 
     function destroy() {
+      if (after) after.destroy();
       dead = true; root.cancelAnimationFrame(raf); clearTimeout(fitTimer); if (io) io.disconnect();
       if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', refit);
       if (box.parentNode) box.parentNode.removeChild(box);
@@ -770,7 +827,7 @@
 
     setDesign(design, view);
     raf = root.requestAnimationFrame(loop);
-    return { update: update, setDesign: setDesign, destroy: destroy, hold: function (what) { held = what || null; decide(); } };
+    return { update: update, setDesign: setDesign, destroy: destroy, hold: function (what) { held = what || null; if (after) after.hold(held); decide(); } };
   }
 
   // The song in the values of a scene ({"source:field": value}), for the source and fields of a design,
@@ -778,13 +835,17 @@
   function songOf(design, values) {
     var out = {}, fields = (design && design.fields) || {}, v = values || {};
     ['title', 'artist', 'artwork'].forEach(function (k) { out[k] = v[(design && design.source_id) + ':' + (fields[k] || k)]; });
-    if (design && design.show_source_id && design.style && (design.style.content === 'both' || design.style.content === 'presenter')) {
-      var of = function (k) { return v[design.show_source_id + ':' + k] || ''; };
-      out.onAir = { presenter: of('presenter'), show: of('show'), photos: [of('photo'), of('photo2'), of('photo3')].filter(Boolean),
+    var content = design && design.show_source_id && design.style && design.style.content;
+    var showOf = function (of) {
+      return { presenter: of('presenter'), show: of('show'), photos: [of('photo'), of('photo2'), of('photo3')].filter(Boolean),
         start: of('start'), end: of('end'), startAt: Date.parse(of('start_at')) || 0, endAt: Date.parse(of('end_at')) || 0 };
+    };
+    if (content === 'both' || content === 'presenter' || content === 'next') {
+      out.onAir = showOf(function (k) { return v[design.show_source_id + ':' + k] || ''; });
+      if (content === 'next') out.onAir.next = showOf(function (k) { return v[design.show_source_id + ':next_' + k] || ''; });
     }
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

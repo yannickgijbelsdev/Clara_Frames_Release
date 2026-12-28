@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, MoreHorizontal, Play, Radio, Shuffle, Square } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import AutoHold from "@/components/flow/AutoHold";
+import FlowButtons from "@/components/flow/FlowButtons";
+import NowNextSetup from "@/components/flow/NowNextSetup";
 import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
 import { PageTabs } from "@/components/shell/PageHeader";
 import ShowList, { useShows } from "@/components/show/ShowList";
@@ -20,6 +22,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
+import { createNowNext } from "@/lib/nowNext";
+import { NEXT_PRESETS } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 import { exampleShow, newBlock } from "@/lib/show";
 import { useFlowData, useNow } from "@/lib/useFlowData";
@@ -40,17 +44,28 @@ function Film({ flow, panById, sourceValues }) {
   );
 }
 
-function NewFlow({ open, onClose, workspaceId }) {
+function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const nav = useNavigate();
   const [name, setName] = useState("");
   const [type, setType] = useState("every");
   const [what, setWhat] = useState("show");
   const [example, setExample] = useState(true);
+  const [preset, setPreset] = useState(NEXT_PRESETS[0]);
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const scene = scenes.some((s) => s.id === picked) ? picked : scenes.length === 1 ? scenes[0].id : "";
   const list = (path) => api.get(`${path}?workspace_id=${workspaceId}`).then(({ data }) => data).catch(() => []);
   const create = async (e) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (busy || !name.trim()) return;
+    setBusy(true);
     try {
+      if (what === "next") {
+        await createNowNext({ workspace: workspaceId, name: name.trim(), preset, scene });
+        toast.success("Ready. Its button is at the top of this page.");
+        onCreated(); onClose();
+        return;
+      }
       if (what === "show") {
         const [scenes, walls, designs, studio] = example ? await Promise.all([...["/scenes", "/screens", "/now-playing"].map(list), api.get("/studio/inputs").then(({ data }) => data).catch(() => ({}))]) : [];
         const { data } = await api.post("/shows", { name: name.trim(), workspace_id: workspaceId, ...(example ? exampleShow({ scenes, walls, designs, studios: studio.studios }) : { blocks: [newBlock("start")] }) });
@@ -63,19 +78,20 @@ function NewFlow({ open, onClose, workspaceId }) {
       });
       nav(`/flows/${data.id}`);
     } catch (err) { toast.error("Could not create the flow"); }
+    finally { setBusy(false); }
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
         <form onSubmit={create} className="space-y-4">
           <div>
-            <PageTabs value={what} onChange={setWhat} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }]} />
-            <p className="text-xs text-zinc-500 mt-2">{what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
+            <PageTabs value={what} onChange={(v) => { setWhat(v); if (v === "next") setName((n) => n || "Now and next"); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }]} />
+            <p className="text-xs text-zinc-500 mt-2">{what === "next" ? "The presenter who is live and the one who comes after, with a button to show and take off." : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
           </div>
           <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
             <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>
-          {what === "show" ? (
+          {what === "next" ? <NowNextSetup preset={preset} onPreset={setPreset} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
                 <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}
@@ -102,7 +118,7 @@ function NewFlow({ open, onClose, workspaceId }) {
           </div>}
           <div className="flex justify-end gap-2">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
-            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={!name.trim()}>Create</PrimaryButton>
+            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !name.trim() || (what === "next" && scenes.length > 0 && !scene)}>Create</PrimaryButton>
           </div>
         </form>
       </DialogContent>
@@ -119,6 +135,8 @@ export default function Flows() {
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState(null);
   const { shows, reload: reloadShows } = useShows(current);
+  // Somebody else can press the same buttons, also on a Stream Deck.
+  useEffect(() => { const t = setInterval(reload, 5000); return () => clearInterval(t); }, [reload]);
 
   const duplicate = async (f) => {
     try { await api.post(`/flows/${f.id}/duplicate`); toast.success("Flow duplicated"); reload(); }
@@ -140,6 +158,7 @@ export default function Flows() {
     <AppLayout title="Flows" subtitle="What starts, what plays and what happens after"
       actions={<><SecondaryButton onClick={() => nav("/timeline")}>Timeline</SecondaryButton><PrimaryButton data-testid="new-flow-btn" onClick={() => setCreating(true)}>New flow</PrimaryButton></>}>
       {flows.length + shows.length > 0 && <div className="mb-6"><AutoHold workspaceId={current} /></div>}
+      {flows.some((f) => f.button) && <div className="mb-7"><FlowButtons flows={flows} scenes={scenes} panById={panById} sourceValues={sourceValues} onChange={patchFlow} /></div>}
       {shows.length > 0 && <div className="mb-7"><ShowList shows={shows} reload={reloadShows} onRemove={setRemoving} /></div>}
       {flows.length + shows.length === 0 && (
         <EmptyState title="No flows yet" hint="Draw a whole show with cameras, overlays, player and screens, or let overlays come on screen by themselves." />
@@ -188,7 +207,7 @@ export default function Flows() {
         </div></Section>
       )}
 
-      <NewFlow open={creating} onClose={() => setCreating(false)} workspaceId={current} />
+      <NewFlow open={creating} onClose={() => setCreating(false)} workspaceId={current} scenes={scenes} onCreated={reload} />
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

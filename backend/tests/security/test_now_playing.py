@@ -106,6 +106,14 @@ def test_who_is_live():
     party = at(26, "15:00")
     assert party["presenter"] == "Ann, Bo, Cas & Dee" and party["photo3"].split("?")[0].endswith("/3.png")
     assert set(at(26, "18:00").values()) == {""}
+    # Who comes after: also with a gap in between, across midnight, and with nobody live
+    after = lambda day, clock: tuple(at(day, clock)[f"next_{k}"] for k in ("presenter", "show", "start", "end"))
+    assert after(24, "17:00") == ("", "Kerst", "18:00", "01:00") and after(24, "12:00") == ("Ann", "Onderweg", "16:00", "18:00")
+    assert after(25, "00:30") == ("", "Nacht", "01:00", "06:00")  # it began under the one before
+    assert after(25, "03:00") == ("Ann, Bo, Cas & Dee", "Party", "14:00", "17:00") and at(25, "03:00")["next_photo3"].split("?")[0].endswith("/3.png")
+    special = clara(("2026-12-26", "10:00", "14:00", "Lang", ["Ann"]), ("2026-12-26", "12:00", "13:00", "Special", ["Bo"]))
+    then = lambda clock: server.on_air_values(BASE, special, datetime.fromisoformat(f"2026-12-26T{clock}:00+01:00"))
+    assert [(then(c)["show"], then(c)["next_show"], then(c)["next_start"]) for c in ("11:00", "12:30", "13:30")] == [("Lang", "Special", "12:00"), ("Special", "Lang", "13:00"), ("Lang", "", "")]
     for odd in (None, [], {"days": None}, {"days": ["x", {"shows": None}]}, {"_text": "down"}):
         assert server.on_air_values(BASE, odd, datetime.now(timezone.utc))["show"] == ""
 
@@ -115,7 +123,7 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     asked = []
     monkeypatch.setattr(server, "_fetch_source_sync", lambda url, *a: asked.append(url) or clara((str(today), "00:00", "00:00", "Show", ["Ann"])))
     src = victim.post("/api/sources", json={"name": "Clara", "type": "builtin_onair", "url": f"{BASE}/today", "workspace_id": "w"}).json()
-    assert src["url"] == BASE and {f["key"] for f in src["fields"]} == set(server.SHOW_PARTS)
+    assert src["url"] == BASE and {f["key"] for f in src["fields"]} == {*server.SHOW_PARTS, *server.NEXT_PARTS}
     d = make(victim, source_id=song, show_source_id=src["id"], style={"content": "both"})
     base, anyone = f"/api/public/now-playing/{d['public_token']}", api.session()
     assert scene_in(anyone.get(f"{base}/overlay").text)["elements"][0]["_design"]["show_source_id"] == src["id"]
@@ -124,6 +132,11 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     assert asked == [f"{BASE}/range?from={today - timedelta(days=1)}&to={today + timedelta(days=1)}"]  # one question for all fields
     s = victim.post("/api/scenes", json={"name": "s", "elements": [element(d)]}).json()
     assert anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]["np_show"] == "Show"
+    # The next presenter only goes out with a design that shows them
+    assert not any(":next_" in k for k in values)
+    victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "next"}})
+    assert f"{src['id']}:next_show" in anyone.get(f"{base}/values.json").json()
+    assert "np_next_show" in anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]
     # Only the song: nothing about the presenter goes out
     victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "song"}})
     assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork"}

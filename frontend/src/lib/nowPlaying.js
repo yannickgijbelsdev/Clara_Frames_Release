@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "4";
+export const ENGINE_VERSION = "5";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -70,6 +70,32 @@ const GRK_BLUE = { shape: "rings", fill: "inside", ringLine: 0.22, glow: 0.35, s
 const GRK_PRESENTER = { photoShape: "rings", photoSize: 54, photoX: 28, photoY: 52, photoBg: "#1d5fa8", pTextX: 51, pTextY: 45, pTextW: 43,
   pLabel: line(34, { show: true, text: "Nu live" }), pName: line(100), pShow: line(58), barX: 51, barY: 65, barW: 41, barH: 16, barTime: line(36) };
 
+const CLEAN = { ringCount: 1, ringLine: 0, pulse: 0, photoShape: "free", transition: "fade", textAnim: "slide-left" };
+
+// The presenter now and the one after. Also the templates in Flows, see lib/nowNext.js.
+export const NEXT_PRESETS = [
+  { id: "next-rings", name: "Now large, next small", hint: "GRK blue with rings: who is live with the bar, and below it who comes after", width: 1920, height: 1080,
+    style: { ...GRK_BLUE, content: "next", photoShape: "rings", photoSize: 62, photoX: 26, photoY: 50, photoBg: "#1d5fa8", pTextX: 49, pTextY: 29, pTextW: 47,
+      pLabel: line(34, { show: true, text: "Nu live" }), pName: line(100), pShow: line(56), barX: 49, barY: 48, barW: 45, barH: 16, barTime: line(34),
+      nPhotoSize: 25, nPhotoX: 56.5, nPhotoY: 77, nPhotoBg: "#1d5fa8", nTextX: 66, nTextY: 77, nTextW: 31, nLabel: line(28, { text: "Straks" }), nName: line(56), nShow: line(36), nTime: line(32) } },
+  { id: "next-side", name: "Side by side", hint: "Two presenters next to each other, equally large", width: 1920, height: 1080,
+    style: { ...GRK_BLUE, content: "next", ringCount: 5, photoShape: "rings", photoSize: 50, photoX: 27, photoY: 40, photoBg: "#1d5fa8", pTextX: 6, pTextY: 80, pTextW: 42, pAlign: "center",
+      pLabel: line(34, { show: true, text: "Nu live" }), pName: line(68), pShow: line(42), pTime: line(34, { show: true }), showBar: false,
+      nPhotoSize: 50, nPhotoX: 73, nPhotoY: 40, nPhotoBg: "#2b7a78", nTextX: 52, nTextY: 80, nTextW: 42, nAlign: "center", nLabel: line(34, { text: "Straks" }), nName: line(68), nShow: line(42), nTime: line(34) } },
+  { id: "next-bar", name: "Lower third, now and next", hint: "A bar over the picture with both presenters", width: 1760, height: 260,
+    style: { ...CLEAN, content: "next", photoSize: 96, photoX: 7.5, photoY: 52, background: "color", bgColor: "#0a3a6b", bgOpacity: 0.94, radius: 28, gap: 2,
+      pTextX: 15.5, pTextY: 38, pTextW: 40, pLabel: line(24, { show: true, text: "Nu live" }), pName: line(58), pShow: line(34), barX: 15.5, barY: 82, barW: 38, barH: 10, barTime: line(24),
+      nPhotoSize: 74, nPhotoX: 64, nPhotoY: 63, nTextX: 70.5, nTextY: 50, nTextW: 27.5, nLabel: line(24, { text: "Straks" }), nName: line(42), nShow: line(28), nTime: line(26) } },
+  { id: "next-corner", name: "Card in a corner", hint: "A small card that leaves most of the picture free", width: 640, height: 720,
+    style: { ...CLEAN, content: "next", photoShape: "circle", photoSize: 36, photoX: 50, photoY: 25, photoBg: "#e8452c", background: "color", bgColor: "#10131c", bgOpacity: 0.95, radius: 36, gap: 2, accent: "#ff8a5c", textAnim: "slide-up",
+      pTextX: 6, pTextY: 54, pTextW: 88, pAlign: "center", pLabel: line(24, { show: true, text: "Nu live" }), pName: line(52), pShow: line(32), barX: 8, barY: 69, barW: 84, barH: 10, barTime: line(22),
+      nPhotoSize: 17, nPhotoX: 17, nPhotoY: 87, nPhotoBg: "#3a4157", nTextX: 30, nTextY: 86, nTextW: 65, nLabel: line(20, { text: "Straks" }), nName: line(34), nShow: line(24), nTime: line(22) } },
+  { id: "next-text", name: "Only text", hint: "Large names without photos", width: 1920, height: 1080,
+    style: { ...CLEAN, content: "next", showPhoto: false, nShowPhoto: false, background: "color", bgColor: "#0b1020", gap: 6, accent: "#ffc24b", textAnim: "slide-up",
+      pTextX: 9, pTextY: 32, pTextW: 82, pLabel: line(38, { show: true, text: "Nu live" }), pName: line(150), pShow: line(64), barX: 9, barY: 54, barW: 82, barH: 14, barTime: line(36),
+      nTextX: 9, nTextY: 78, nTextW: 82, nLabel: line(34, { text: "Straks" }), nName: line(84), nShow: line(46), nTime: line(38) } },
+];
+
 export const PRESETS = [
   { id: "song-presenter", name: "Song, then the presenter", hint: "The cover first, then the presenter who is live, with a bar that shows how far the show is", width: 1920, height: 1080,
     style: { ...GRK_BLUE, content: "both", coverSize: 54, coverX: 28, coverY: 50, textX: 51, textY: 50, textW: 43, label: line(34, { show: true, text: "Nu speelt" }), title: line(100), artist: line(58), ...GRK_PRESENTER } },
@@ -92,6 +118,7 @@ export const PRESETS = [
   { id: "bar", name: "Lower third", hint: "A bar with a blurred cover behind it", width: 1200, height: 240,
     style: { shape: "square", coverSize: 74, coverX: 10.5, coverY: 50, ringCount: 1, ringLine: 0, pulse: 1.5, shadow: true, background: "cover", bgColor: "#0b1020", radius: 28, transition: "fade",
       textX: 21, textY: 50, textW: 75, gap: 4, textAnim: "slide-left", title: line(60), artist: line(38) } },
+  ...NEXT_PRESETS,
 ];
 
 // Songs to try a design with, so a change of song can be seen without waiting for the radio.
@@ -106,6 +133,12 @@ export function sampleSong(i) {
   const { colors: [a, b, c], title, artist } = SAMPLES[n];
   covers[n] = covers[n] || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="600" fill="url(#g)"/><circle cx="410" cy="200" r="120" fill="${c}"/><path d="M0 430 150 300 290 420 430 330 600 470V600H0Z" fill="${b}"/><path d="M0 520 210 420 380 530 600 440V600H0Z" fill="${a}" opacity=".7"/></svg>`)}`;
   return { title, artist, artwork: covers[n] };
+}
+
+/** What a design that needs a presenter gets in a preview: who is live, or somebody to look at. */
+export function previewShow(design, onAir) {
+  if (design.style?.content !== "next") return onAir?.presenter ? onAir : sampleShow();
+  return onAir?.presenter && onAir.next?.show ? onAir : { ...sampleShow(), ...(onAir?.presenter && { ...onAir, next: SAMPLE_NEXT }) };
 }
 
 /** The settings for the presenter when a design that only had a song gets one: in the places and colours of the song. */
@@ -129,4 +162,5 @@ export function presenterStart(s, height) {
 // A presenter to try a design with, for when nobody is live.
 const PERSON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="700" height="940" viewBox="0 0 700 940"><path d="M20 940C10 640 60 520 210 480L350 450 490 480C640 520 690 640 680 940Z" fill="#27364f"/><path d="M270 400H430V500Q350 580 270 500Z" fill="#d99f7c"/><ellipse cx="350" cy="250" rx="138" ry="176" fill="#efb995"/><path d="M200 260C170 60 290 10 370 20 500 20 540 130 500 260 480 170 430 150 350 150 260 150 220 180 200 260Z" fill="#4a2f22"/><path d="M285 320Q350 380 415 320" fill="none" stroke="#a35f43" stroke-width="10" stroke-linecap="round"/><circle cx="298" cy="245" r="12" fill="#33241d"/><circle cx="402" cy="245" r="12" fill="#33241d"/></svg>')}`;
 const opened = Date.now();
-export const sampleShow = () => ({ presenter: "Sam Peeters", show: "De Namiddagshow", photos: [PERSON], start: "16:00", end: "18:00", startAt: opened - 70 * 60000, endAt: opened + 50 * 60000 });
+const SAMPLE_NEXT = { presenter: "Noor & Elias", show: "Avondeditie", photos: [PERSON.replace("%2327364f", "%23803a4b").replace("%234a2f22", "%23c98f4e")], start: "18:00", end: "20:00", startAt: opened + 50 * 60000, endAt: opened + 170 * 60000 };
+export const sampleShow = () => ({ next: SAMPLE_NEXT, presenter: "Sam Peeters", show: "De Namiddagshow", photos: [PERSON], start: "16:00", end: "18:00", startAt: opened - 70 * 60000, endAt: opened + 50 * 60000 });

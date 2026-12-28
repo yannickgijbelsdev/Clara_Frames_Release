@@ -6,6 +6,7 @@ import StreamMonitor from "@/components/StreamMonitor";
 import { ListCard, ListRow, Pill, RowButton, Section } from "@/components/shell/Overview";
 import ShowList, { useShows } from "@/components/show/ShowList";
 import AutoHold from "@/components/flow/AutoHold";
+import FlowButtons from "@/components/flow/FlowButtons";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { flowSeconds, nextStartMs } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
@@ -71,7 +72,7 @@ function DataSources({ sources, values }) {
 
 /** Everything around the cameras: flows, data and streams of this environment. */
 export default function OperatorPanels({ workspaceId }) {
-  const { flows, scenes, sources, sourceValues, reload, patchFlow } = useFlowData(workspaceId);
+  const { flows, scenes, sources, panById, sourceValues, reload, patchFlow } = useFlowData(workspaceId);
   const controls = useFlowControls(patchFlow);
   const [streams, setStreams] = useState([]);
   const { shows, reload: reloadShows } = useShows(workspaceId);
@@ -85,6 +86,7 @@ export default function OperatorPanels({ workspaceId }) {
   return (
     <>
       <AutoHold workspaceId={workspaceId} />
+      <FlowButtons flows={flows} scenes={scenes} panById={panById} sourceValues={sourceValues} onChange={patchFlow} />
       {shows?.length > 0 && <ShowList shows={shows} reload={reloadShows} />}
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <FlowList flows={flows} scenes={scenes} controls={controls} />
