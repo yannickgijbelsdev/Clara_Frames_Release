@@ -1,8 +1,9 @@
 import fs from "fs";
 import path from "path";
 import { KINDS, MOST_PARTS, PART_KINDS, SCREENS_VERSION, arrange, newItem, newPart, newScreen, toFree, usesShows } from "@/lib/screens";
-import { SCREEN_TEMPLATES, WALL_TEMPLATES, fromTemplate, placesOn } from "@/lib/screenTemplates";
+import { SCREEN_TEMPLATES, WALL_TEMPLATES, applyToWall, fromTemplate, placesOn } from "@/lib/screenTemplates";
 
+jest.mock("@/context/WorkspaceContext", () => ({ useWorkspace: () => ({ list: [], current: null }) }));
 jest.mock("@/lib/api", () => ({ __esModule: true, default: {}, BACKEND: "" }));
 
 global.crypto = global.crypto || {};  // jsdom has none
@@ -57,6 +58,21 @@ test("every template fills every number of screens with known kinds", () => {
   })));
   SCREEN_TEMPLATES.forEach((t) => [16 / 9, 9 / 16, 1, 32 / 9].forEach((r) => expect(good(fromTemplate(t, r))).toBe(true)));
   expect(newItem("title").size).toBe(100);
+});
+
+test("a template follows the branding, and keeps its own look without one", () => {
+  const b = { background: "#112211", main: "#ffee00", accent: "#ff8800", text: "#fefefe", soft: "#cccccc", logo: "/logo.png", logoRatio: 3, logoLight: "", logoOn: true, logoPlace: "right", titleFont: "Big", textFont: "" };
+  const looks = SCREEN_TEMPLATES.flatMap((t) => [1.78, 0.56].flatMap((r) => fromTemplate(t, r, b).parts.flatMap((p) => [p.color, p.accent, ...(p.kind === "box" ? [p.background] : [])])));
+  // Almost black is for a text that can't be read otherwise; logo pictures have no colours of their own.
+  expect([...new Set(looks)].filter((c) => !["#0b1020", "#ffffff", "#5fa8ff", ...Object.values(b)].includes(c))).toEqual([]);
+  const next = fromTemplate(SCREEN_TEMPLATES.find((t) => t.id === "live"), 16 / 9, b);
+  expect(next.background).toBe("#112211");
+  expect(next.parts[next.parts.length - 1]).toMatchObject({ kind: "image", url: "/logo.png" });
+  // White can't be read on the yellow of the ticker.
+  const wall = applyToWall(WALL_TEMPLATES.find((t) => t.id === "words"), arrange([1, 2].map((n) => newScreen(n)), "row", 2, engine.sizeOf), engine, b);
+  expect(wall.items[0].parts.find((p) => p.run && p.text.includes("{title}")).color).toBe("#0b1020");
+  const strip = (x) => JSON.stringify(x).replace(/"id":"[^"]*"/g, "");
+  SCREEN_TEMPLATES.forEach((t) => expect(strip(fromTemplate(t, 1, null))).toBe(strip(fromTemplate(t, 1))));
 });
 
 test("what a screen shows becomes a free layout with the same look", () => {

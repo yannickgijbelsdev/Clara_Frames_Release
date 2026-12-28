@@ -5,7 +5,8 @@ import api from "@/lib/api";
 import WallView from "@/components/screens/WallView";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { uid } from "@/lib/elementDefs";
-import { SCREEN_TEMPLATES, WALL_TEMPLATES, fromTemplate } from "@/lib/screenTemplates";
+import { useBranding } from "@/lib/branding";
+import { SCREEN_TEMPLATES, WALL_TEMPLATES, applyToWall, fromTemplate } from "@/lib/screenTemplates";
 
 /** An item that somebody saved, with ids of its own. */
 const copyOf = (item) => ({ ...item, id: uid(), parts: (item.parts || []).map((p) => ({ ...p, id: uid() })) });
@@ -14,6 +15,7 @@ const copyOf = (item) => ({ ...item, id: uid(), parts: (item.parts || []).map((p
 export default function TemplatesDialog({ open, onOpenChange, engine, wall, screen, lib, values, onChoose }) {
   const [mine, setMine] = useState([]);
   const ws = wall.workspace_id;
+  const branding = useBranding(ws);
   useEffect(() => {
     if (open) api.get(`/screen-templates?workspace_id=${ws}`).then(({ data }) => setMine(data)).catch(() => toast.error("Your own templates could not be loaded"));
   }, [open, ws]);
@@ -21,12 +23,12 @@ export default function TemplatesDialog({ open, onOpenChange, engine, wall, scre
   const options = useMemo(() => {
     if (!open) return [];
     const saved = mine.filter((t) => t.wall === !screen).map((t) => ({ id: t.id, name: t.name, own: true, made: { items: [copyOf(t.item)] } }));
-    if (!screen) return [...saved, ...WALL_TEMPLATES.map((t) => ({ ...t, made: t.apply(wall.screens, engine) }))];
+    if (!screen) return [...saved, ...WALL_TEMPLATES.map((t) => ({ ...t, made: applyToWall(t, wall.screens, engine, branding) }))];
     const z = engine.sizeOf(screen);
-    return [...saved, ...SCREEN_TEMPLATES.map((t) => ({ ...t, made: { items: [fromTemplate(t, z.w / z.h)] } }))];
+    return [...saved, ...SCREEN_TEMPLATES.map((t) => ({ ...t, made: { items: [fromTemplate(t, z.w / z.h, branding)] } }))];
     // The previews are those of the moment that it opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mine, engine, screen?.id]);
+  }, [open, mine, engine, screen?.id, branding]);
 
   const wallOf = ({ made }) => {
     if (screen) return { ...wall, off: false, screens: [{ ...screen, x: 0, y: 0, use: "own", items: made.items }] };

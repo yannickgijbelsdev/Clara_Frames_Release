@@ -13,7 +13,8 @@ import { uid } from "@/lib/elementDefs";
 import { useSafeArea } from "@/lib/safeArea";
 import { boxOf, dragPart, fixLayout, layoutProblems, percentOf, resizePart, sizeFor } from "@/lib/screenLayout";
 import { KIND_LABEL, MOST_PARTS, PART_KINDS, WHEN, isText, newPart, resolveWall, usesShows } from "@/lib/screens";
-import { placesOn } from "@/lib/screenTemplates";
+import { useBranding } from "@/lib/branding";
+import { brandContent, placesOn } from "@/lib/screenTemplates";
 
 const nameOf = (p) => (p.kind === "text" ? p.text.trim().split("\n")[0].slice(0, 26) || "Text" : KIND_LABEL[p.kind]);
 const roundButton = "h-9 w-9 inline-flex items-center justify-center rounded-full text-zinc-500 hover:bg-white";
@@ -29,6 +30,7 @@ export default function LayoutEditor({ engine, wall, screen, item, lib, values, 
   const [safe, setSafe] = useSafeArea();
   const [lines, setLines] = useState({ on: null, lines: {} });
   const [saving, setSaving] = useState(null); // the name of a new template
+  const branding = useBranding(wall.workspace_id);
   const stage = useRef(null);
   const drag = useRef(null);
 
@@ -93,7 +95,7 @@ export default function LayoutEditor({ engine, wall, screen, item, lib, values, 
     const home = places[0], z = { r: (home.w * ratio) / home.h };
     // Half of a screen in the middle of the first one. A cover or photo is square.
     const [w, h] = keepsShape({ kind }) ? (z.r > 1 ? [50 / z.r, 50] : [50, 50 * z.r]) : FRESH[kind];
-    const p = newPart(kind, { x: home.x + ((50 - w / 2) * home.w) / 100, y: home.y + ((50 - h / 2) * home.h) / 100, w: (w * home.w) / 100, h: (h * home.h) / 100, ...extra });
+    const p = brandContent(newPart(kind, { x: home.x + ((50 - w / 2) * home.w) / 100, y: home.y + ((50 - h / 2) * home.h) / 100, w: (w * home.w) / 100, h: (h * home.h) / 100, ...extra }), branding, item.backdrop === "cover" ? "#222222" : item.background);
     put([...parts, p]);
     setSelected(p.id);
   };

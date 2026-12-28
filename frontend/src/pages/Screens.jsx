@@ -14,7 +14,8 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
 import { ensureShowSource, firstSongSource } from "@/lib/nowPlaying";
 import { ARRANGEMENTS, SIZES, arrange, newScreen, useScreensEngine, useScreensLibrary, wallUsesShows } from "@/lib/screens";
-import { WALL_TEMPLATES } from "@/lib/screenTemplates";
+import { useBranding } from "@/lib/branding";
+import { WALL_TEMPLATES, applyToWall } from "@/lib/screenTemplates";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
 const wallpaper = "rounded-2xl bg-zinc-200 ring-1 ring-zinc-200";
@@ -27,6 +28,7 @@ function NewScreens({ engine, lib, values, onCreate }) {
   const [how, setHow] = useState("row");
   const [start, setStart] = useState(WALL_TEMPLATES[0].id);
   const [busy, setBusy] = useState(false);
+  const branding = useBranding();
   const n = Math.round(Number(count));
   const size = Number(inch);
   const valid = n >= 1 && n <= 50 && size >= 3 && size <= 1000;
@@ -34,8 +36,8 @@ function NewScreens({ engine, lib, values, onCreate }) {
   const wall = useMemo(() => {
     if (!valid) return null;
     const screens = arrange(Array.from({ length: n }, (_, i) => newScreen(i + 1, { inch: size, portrait })), how, 2, engine.sizeOf);
-    return { source_id: "", fields: {}, ...WALL_TEMPLATES.find((s) => s.id === start).apply(screens, engine) };
-  }, [engine, valid, n, size, portrait, how, start]);
+    return { source_id: "", fields: {}, ...applyToWall(WALL_TEMPLATES.find((s) => s.id === start), screens, engine, branding) };
+  }, [engine, valid, n, size, portrait, how, start, branding]);
 
   return (
     <div className="space-y-4">

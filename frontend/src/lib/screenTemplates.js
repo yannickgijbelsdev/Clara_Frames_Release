@@ -1,10 +1,11 @@
-import { newItem, newPart } from "@/lib/screens";
+import { logoFor, readable } from "@/lib/branding";
+import { isText, newItem, newPart } from "@/lib/screens";
 
 /*
  * Ready-made layouts. `r` is the width of the picture divided by its height: every template has a version for
  * a screen that lies down and one for a screen that stands up. Places are in % of the picture.
  */
-const BLUE = "#0a3a6b", NIGHT = "#0b1020", SOFT = "#d5def0", SKY = "#8ec2ff";
+const BLUE = "#0a3a6b", NIGHT = "#0b1020", SOFT = "#d5def0", SKY = "#8ec2ff", AREA = "#1d5fa8";
 const tall = (r) => r < 1;
 const at = (x, y, w, h) => ({ x, y, w, h });
 /** A square around (cx, cy) that is `size` % of the shortest side. */
@@ -21,7 +22,7 @@ const meanwhile = (cover, words, title, artist, extra) => [
   line("title", title, { ...extra, when: "not_live" }), line("artist", artist, { ...quiet, ...extra, when: "not_live" }),
 ];
 const ticker = (extra) => [
-  newPart("box", { x: 0, y: 88, w: 100, h: 12, background: "#1d5fa8" }),
+  newPart("box", { x: 0, y: 88, w: 100, h: 12, background: AREA }),
   text("Nu op de radio: {title} van {artist}", at(0, 88.5, 100, 11), { run: true, speed: 20, ...extra }),
 ];
 
@@ -35,7 +36,7 @@ export const SCREEN_TEMPLATES = [
     label("Nu op de radio", at(52, 27, 42, 5.5), song),
     line("title", at(52, 34, 42, 26), { valign: "top" }), line("artist", at(52, 63, 42, 10), quiet),
   ]) },
-  { id: "rings", name: "Song in the rings", hint: "The cover in the moving GRK rings, on blue", background: BLUE, parts: (r) => (tall(r) ? [
+  { id: "rings", name: "Song in the rings", hint: "The cover in the moving GRK rings", background: BLUE, parts: (r) => (tall(r) ? [
     newPart("cover", { look: "rings", size: 30, ...square(r, 50, 36, 210) }),
     line("title", at(8, 68, 84, 13), centred), line("artist", at(8, 82, 84, 6), { ...quiet, ...centred }),
   ] : [
@@ -116,8 +117,51 @@ export const SCREEN_TEMPLATES = [
   ] },
 ];
 
-export const fromTemplate = (t, r) => newItem("free", { background: t.background || NIGHT, backdrop: t.backdrop || "color", parts: t.parts(r) });
-const one = (id, r) => fromTemplate(SCREEN_TEMPLATES.find((t) => t.id === id), r);
+const made = (t, r) => newItem("free", { background: t.background || NIGHT, backdrop: t.backdrop || "color", parts: t.parts(r) });
+const one = (id, r) => made(SCREEN_TEMPLATES.find((t) => t.id === id), r);
+
+// The colours of the templates, by what they are for in the branding.
+const ROLES = { [BLUE]: "background", [NIGHT]: "background", [AREA]: "main", "#12305c": "background", [SKY]: "accent", "#5fa8ff": "accent", "#ffc24b": "accent", "#ffffff": "text", [SOFT]: "soft" };
+const DARK = "#222222"; // what a blurred cover looks like behind a text
+
+/** A part or an item in the branding `b`, on the colour `back`: its place and size stay. */
+export function brandContent(p, b, back = b?.background) {
+  if (!b) return p;
+  const to = (c) => b[ROLES[(c || "").toLowerCase()]] || c, on = p.backdrop === "color" ? to(p.background) : back;
+  const font = isText(p.kind) && !p.font ? ((p.weight || 700) >= 700 && p.color.toLowerCase() !== SOFT ? b.titleFont : b.textFont) : p.font;
+  return { ...p, background: to(p.background), accent: to(p.accent), color: isText(p.kind) ? readable(on, to(p.color), b.text) : to(p.color), font: font || p.font || "" };
+}
+
+const cross = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+// What a logo may lie on: a coloured area, the rings, and a picture behind everything.
+const isBehind = (p) => p.kind === "box" || p.kind === "image" || (p.kind === "cover" && p.look === "rings");
+/** The logo in a corner of screen `place` where nothing else is, on the side of the branding when there is room. */
+function logoPart(parts, b, back, ratio, place) {
+  const logo = b.logoOn && logoFor(b, back);
+  if (!logo) return [];
+  const r = (ratio * place.w) / place.h, h = Math.min(9, (22 * r) / logo.ratio), w = (h * logo.ratio) / r;
+  const left = b.logoPlace === "left" ? [5, 95 - w] : [95 - w, 5];
+  const spots = [6, 94 - h].flatMap((y) => left.map((x) => putInto([at(x, y, w, h)], place)[0]));
+  const free = spots.find((s) => !parts.some((p) => !isBehind(p) && cross(s, p)) && !parts.some((p) => p.kind === "box" && (p.opacity ?? 1) === 1 && cross(s, p)));
+  return free ? [newPart("image", { ...free, url: logo.src, fit: "contain" })] : [];
+}
+
+/** An item in the branding. `places` are the screens that it runs over. */
+function brandItem(item, b, ratio, places) {
+  if (!b) return item;
+  const back = item.backdrop === "cover" ? DARK : b.background;
+  if (item.kind !== "free") return brandContent(item, b, back);
+  // A text on an area, such as the ticker, has to be readable there.
+  const under = (p, i) => item.parts.slice(0, i).reverse().find((x) => x.kind === "box" && (x.opacity ?? 1) === 1 && x.h >= p.h && cross(x, p) && x.y <= p.y + 0.01 && x.y + x.h >= p.y + p.h - 0.01);
+  const parts = item.parts.map((p, i) => brandContent(p, b, under(p, i) ? b[ROLES[under(p, i).background]] || under(p, i).background : back));
+  const home = places[b.logoPlace === "left" ? 0 : places.length - 1];
+  return { ...item, background: brandContent(item, b).background, parts: [...parts, ...logoPart(item.parts, b, back, ratio, home)] };
+}
+const WHOLE = [{ x: 0, y: 0, w: 100, h: 100 }];
+
+/** A template for one screen of this shape, in the branding when there is one. */
+export const fromTemplate = (t, r, b) => brandItem(made(t, r), b, r, WHOLE);
+
 const ratioOf = (engine, screen) => { const z = engine.sizeOf(screen); return z.w / z.h; };
 
 /** The screens on the picture that runs over all of them, in % of it. */
@@ -170,3 +214,12 @@ export const WALL_TEMPLATES = [
   { id: "run", name: "Running title", hint: "Title and artist run from screen to screen",
     apply: (screens) => overAll(screens, newItem("song", { run: true, backdrop: "cover", size: 70 })) },
 ];
+
+/** What a template for all screens puts on them, in the branding when there is one. */
+export function applyToWall(t, screens, engine, b) {
+  const done = t.apply(screens, engine);
+  if (!b) return done;
+  const on = done.screens.filter((s) => s.use === "wall"), area = on.length ? engine.areaOf({ screens: on }, on[0]) : null;
+  return { items: done.items.map((i) => brandItem(i, b, area ? area.w / area.h : 1, on.length ? placesOn(engine, on) : WHOLE)),
+    screens: done.screens.map((s) => (s.use === "own" ? { ...s, items: s.items.map((i) => brandItem(i, b, ratioOf(engine, s), WHOLE)) } : s)) };
+}
