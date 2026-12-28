@@ -81,3 +81,8 @@ android-sdk/
 credentials.json
 *.key
 .credentials
+/backend/studio/installer/app/
+/backend/studio/installer/out/
+/backend/studio/installer/uv/
+/backend/studio/installer/uv.zip
+/backend/studio/installer/pythons/

@@ -609,8 +609,8 @@ const download = `${BACKEND || ""}/api/studio/download`;
 
 function Install() {
   const steps = [
-    ["Install", "Unpack the zip on the computer that has your cameras and open “Install Clara Frames Studio”. It needs Windows 10 or 11."],
-    ["Start", "Start Clara Frames Studio from the Start menu. Its window shows if it is connected. Leave it open or minimise it. Windows may ask if you trust the installer."],
+    ["Install", "Open the downloaded file on the computer that has your cameras. It needs Windows 10 or 11. If Windows shows a blue warning, choose More info and then Run anyway."],
+    ["Start", "Start Clara Frames Studio from the Start menu. Its window shows if it is connected. Leave it open or minimise it."],
     ["Connect", "Open this page in Chrome or Edge on that same computer. Allow the browser to connect to apps on this device when it asks."],
   ];
   return (

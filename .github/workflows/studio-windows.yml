@@ -1,4 +1,5 @@
-# Installs Clara Frames Studio on a real Windows machine and broadcasts test pictures with it.
+# Builds the installer of Clara Frames Studio on a real Windows machine, installs it there, broadcasts test pictures with it
+# and removes it again. From main it becomes the download on the Studio page.
 name: Studio on Windows
 on:
   push:
@@ -8,29 +9,76 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: backend/studio
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - name: Install Clara Frames Studio
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoStart
+      - name: Build the installer
+        run: |
+          installer\build.ps1 | Tee-Object built.txt
+          "::notice title=Installer::$((Get-Content built.txt | Select-Object -Last 1))"
+      - name: Install
+        run: |
+          # What the installation with scripts left behind.
+          $old = "$env:LOCALAPPDATA\Clara Frames Studio"
+          New-Item -ItemType Directory -Force "$old\.venv", "$old\clara_studio" | Out-Null
+          $p = Start-Process installer\out\Clara-Frames-Studio-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /LOG=install.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content install.log -Tail 30; throw "The installer stopped with $($p.ExitCode)" }
+          if (Test-Path $old) { throw "The old installation is still there" }
+          foreach ($folder in "Programs", "Desktop") {
+            if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath($folder)) "Clara Frames Studio.lnk"))) { throw "No shortcut in $folder" }
+          }
       - name: Test
-        shell: pwsh
         run: |
           choco install ffmpeg -y --no-progress | Out-Null
-          $app = "$env:LOCALAPPDATA\Clara Frames Studio"
-          & "$app\uv.exe" pip install --quiet --python "$app\.venv\Scripts\python.exe" pytest
-          & "$app\.venv\Scripts\python.exe" -m pytest tests -q -rA 2>&1 | Tee-Object out.txt
+          $env:CLARA_STUDIO_APP = "$env:LOCALAPPDATA\Programs\Clara Frames Studio"
+          $python = "$env:CLARA_STUDIO_APP\python\python.exe"
+          installer\uv\uv.exe pip install --quiet --python $python --system pytest
+          & $python -m pytest tests -q -rA 2>&1 | Tee-Object out.txt
           $code = $LASTEXITCODE
           $text = ((Select-String -Path out.txt -Pattern "^(E  |The page was|FAILED|PASSED|ERROR|WARNING|\d+ (passed|failed))" | Select-Object -Last 45 | ForEach-Object { $_.Line }) -join "%0A")
           if ($code) { "::error title=Tests::$text" } else { "::notice title=Tests::$text" }
           exit $code
-      - name: Keep the picture of the window
+      - name: Remove
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Clara Frames Studio"
+          Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { Get-ChildItem $app -Recurse | Select-Object -First 20 FullName; throw "Files stay behind" }
+      - name: Keep the installer and the picture of the window
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: window
-          path: backend/studio/window*.png
+          name: studio
+          path: |
+            backend/studio/installer/out/*.exe
+            backend/studio/window*.png
           if-no-files-found: ignore
+          retention-days: 7
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio
+          path: studio
+      - name: Put it online
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/studio/clara_studio/__init__.py)
+          file=$(find studio -name Clara-Frames-Studio-Setup.exe)
+          if gh release view "studio-v$version" > /dev/null 2>&1; then
+            gh release upload "studio-v$version" "$file" --clobber
+          else
+            gh release create "studio-v$version" "$file" --target "$GITHUB_SHA" --latest --title "Clara Frames Studio $version" \
+              --notes "Installer for Windows 10 and 11. Download it on the Studio page of Clara Frames."
+          fi

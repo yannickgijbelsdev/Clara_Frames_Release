@@ -4036,22 +4036,11 @@ async def public_submit_form(token: str, payload: Dict[str, Any], request: Reque
 # Studio: the program for the studio computer that mixes and broadcasts without vMix
 # ---------------------------------------------------------------------------
 STUDIO_DIR = ROOT_DIR / "studio"
-STUDIO_FILES = ("Install Clara Frames Studio.cmd", "install.ps1", "requirements.txt")
+# The installer that the workflow "Studio on Windows" builds, tests and publishes from main.
+STUDIO_INSTALLER = "https://github.com/yannickgijbelsdev/Clara_Frames_Release/releases/latest/download/Clara-Frames-Studio-Setup.exe"
 
 def _studio_version() -> str:
     return re.search(r'__version__ = "([^"]+)"', (STUDIO_DIR / "clara_studio" / "__init__.py").read_text("utf-8"))[1]
-
-def _studio_zip() -> bytes:
-    out = io.BytesIO()
-    files = [STUDIO_DIR / name for name in STUDIO_FILES] + sorted(
-        p for p in (STUDIO_DIR / "clara_studio").rglob("*") if p.suffix in (".py", ".html", ".png", ".ico"))
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in files:
-            data = path.read_bytes()
-            if path.suffix in (".cmd", ".ps1"):  # Windows wants its own line endings here
-                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-            z.writestr(f"Clara Frames Studio/{path.relative_to(STUDIO_DIR).as_posix()}", data)
-    return out.getvalue()
 
 @api_router.get("/studio/version")
 async def studio_version(user: dict = Depends(allow("studio"))):
@@ -4059,8 +4048,7 @@ async def studio_version(user: dict = Depends(allow("studio"))):
 
 @api_router.get("/studio/download")
 async def studio_download(user: dict = Depends(allow("studio"))):
-    return Response(_studio_zip(), media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="Clara Frames Studio.zip"'})
+    return RedirectResponse(STUDIO_INSTALLER, status_code=302)
 
 # ---- Which camera is live, for presenters on another device ----
 # The Studio tells it with a key of its own, that can do nothing else.

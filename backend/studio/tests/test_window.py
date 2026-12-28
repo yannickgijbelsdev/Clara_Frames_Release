@@ -73,9 +73,9 @@ def test_the_window_on_windows(tmp_path):
     """Starts the program like the shortcut does, takes a picture of it and closes it."""
     user32 = ctypes.windll.user32
     user32.FindWindowW.restype = ctypes.c_void_p
-    program = Path(sys.executable).with_name("pythonw.exe")
+    folder = Path(os.environ["CLARA_STUDIO_APP"])
     env = {**os.environ, "CLARA_STUDIO_HOME": str(tmp_path)}
-    start = lambda: subprocess.Popen([str(program), "-m", "clara_studio"], cwd=Path(__file__).parents[1], env=env)
+    start = lambda: subprocess.Popen([str(folder / "Clara Frames Studio.exe")], env=env)
     log = lambda: (tmp_path / "studio.log").read_text("utf-8")[-3000:]
 
     def status():
@@ -91,7 +91,8 @@ def test_the_window_on_windows(tmp_path):
                 return found
             time.sleep(0.5)
         raise AssertionError(log())
-    process = start()
+    assert start().wait(20) == 0    # it leaves the work to the Python next to it
+    window = None
     try:
         window = ctypes.c_void_p(wait(lambda: user32.FindWindowW(None, "Clara Frames Studio"), 60))
         wait(status, 60)
@@ -114,12 +115,12 @@ def test_the_window_on_windows(tmp_path):
         except AssertionError:
             raise AssertionError(f"the page is not in the window: {looks[::10]}") from None
         assert "The window does not open" not in log()
-        second = start()    # only shows the first one
-        assert second.wait(60) == 0
-        assert process.poll() is None and status()
+        assert start().wait(20) == 0    # only shows the first one
+        time.sleep(5)
+        assert status() and user32.FindWindowW(None, "Clara Frames Studio") == window.value
         user32.PostMessageW(window, 0x10, 0, 0)
-        assert process.wait(30) == 0
+        wait(lambda: not status() and not user32.FindWindowW(None, "Clara Frames Studio"), 30)
         print(f"The page was there after {looks[-1][0]} seconds")
-        assert status() is None
     finally:
-        process.kill()
+        if window:
+            user32.PostMessageW(window, 0x10, 0, 0)
