@@ -95,21 +95,30 @@ def test_the_window_on_windows(tmp_path):
     try:
         window = ctypes.c_void_p(wait(lambda: user32.FindWindowW(None, "Clara Frames Studio"), 60))
         wait(status, 60)
-        time.sleep(8)
+        looks = []
+
+        def drawn():
+            """A slow computer needs a while before the page is there."""
+            user32.SetForegroundWindow(window)
+            box = (ctypes.c_long * 4)()
+            user32.GetWindowRect(window, ctypes.byref(box))
+            picture = ImageGrab.grab(tuple(box), all_screens=True).convert("RGB")
+            picture.save("window.png")
+            colours = {c: n for n, c in picture.getcolors(1 << 24)}
+            looks.append((round(time.monotonic() - begun), tuple(box), sorted(colours.items(), key=lambda c: -c[1])[:4]))
+            return (0x5f, 0x6d, 0xa6) in colours or (0x8b, 0x97, 0xc9) in colours    # the button
+        begun = time.monotonic()
+        try:
+            wait(drawn, 60)
+        except AssertionError:
+            raise AssertionError(f"the page is not in the window: {looks[::10]}") from None
         assert "The window does not open" not in log()
-        user32.SetForegroundWindow(window)
-        time.sleep(1)
-        box = (ctypes.c_long * 4)()
-        user32.GetWindowRect(window, ctypes.byref(box))
-        picture = ImageGrab.grab(tuple(box), all_screens=True).convert("RGB")
-        picture.save("window.png")
-        colours = {c for _, c in picture.getcolors(1 << 24)}
-        assert (0x5f, 0x6d, 0xa6) in colours or (0x8b, 0x97, 0xc9) in colours, "the button of the page is not there"
         second = start()    # only shows the first one
         assert second.wait(60) == 0
         assert process.poll() is None and status()
         user32.PostMessageW(window, 0x10, 0, 0)
         assert process.wait(30) == 0
+        print(f"The page was there after {looks[-1][0]} seconds")
         assert status() is None
     finally:
         process.kill()
