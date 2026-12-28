@@ -1,14 +1,14 @@
 /*
  * Draws a "Now playing" design: the cover in a moving shape, with title and artist, and when the song leaves
  * the screen the presenter who is live: photo, name, show, and a bar that shows how far the show is. It can
- * also show the presenter who comes after.
+ * also show the presenter who comes after, or page through the programme of a day or a week.
  * One file for both the editor (src/components/NowPlayingView.jsx) and the vMix page (OVERLAY_HTML in
  * backend/server.py), so they can't look different. After a change, raise VERSION here and in both of
  * those places: browsers and vMix keep an old copy otherwise (now-playing.test.js checks it).
  */
 (function (root) {
   'use strict';
-  var VERSION = '5';
+  var VERSION = '6';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -48,7 +48,7 @@
     // Without a song
     whenEmpty: 'hide',
     // What the design shows: only the 'song', 'both' (the song and then the presenter), only the 'presenter',
-    // or the presenter and the 'next' one
+    // the presenter and the 'next' one, or the 'schedule' of a day or a week
     content: 'song', songSec: 20, noPresenter: 'song',
     // Photo of the presenter. Rings, movement, effects and background are those of the song.
     showPhoto: true, photoShape: 'rings', photoSize: 50, photoX: 50, photoY: 50, photoZoom: 1, photoPop: true, photoBg: '#1d5fa8', fallbackPhoto: '',
@@ -63,6 +63,15 @@
     nName: { show: true, color: '#ffffff', size: 52, weight: 800, font: '', upper: false, accent: false },
     nShow: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
     nTime: { show: true, color: '#d5def0', size: 30, weight: 500, font: '', upper: false, accent: false },
+    // The programme. Background, effects and the rings behind it are those of the song.
+    gSpan: 'today', gLook: 'list', gRows: 5, gSec: 10, gPast: false, gX: 5, gY: 6, gW: 90, gH: 88, gGap: 14, gRings: false,
+    gLabel: { show: true, text: 'Programma', color: '#ffffff', size: 32, weight: 600, font: '', upper: false, accent: true },
+    gDay: { show: true, color: '#ffffff', size: 84, weight: 800, font: '', upper: false, accent: false },
+    gDate: { show: true, color: '#d5def0', size: 40, weight: 500, font: '', upper: false, accent: false },
+    gTime: { show: true, color: '#ffffff', size: 40, weight: 700, font: '', upper: false, accent: true },
+    gShow: { show: true, color: '#ffffff', size: 48, weight: 700, font: '', upper: false, accent: false },
+    gWho: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
+    gToday: 'Vandaag', gPhoto: true, gPhotoBg: '#1d5fa8', gBox: '#ffffff', gBoxOpacity: 0.08, gRound: 22, gNow: true, gNowText: 'Nu live', gDots: true,
     // The bar: how far the show is
     showBar: true, barX: 25, barY: 90, barW: 50, barH: 14, barAccent: true, barColor: '#ffffff', barTrack: '#ffffff', barTrackOpacity: 0.22, barRound: true,
     barMarker: 'dot', barShine: true, barTimes: 'ends', barPlace: 'side',
@@ -74,6 +83,7 @@
     ringWidth: [0.5, 80], bandFade: [0, 1], twist: [0, 90], pulse: [0, 40], speed: [0.5, 60], delay: [0, 5], spin: [0, 120], glow: [0, 1],
     snow: [0, 200], transitionSec: [0.1, 6], bgOpacity: [0, 1], radius: [0, 2000], textX: [-50, 150], textY: [-50, 150], textW: [5, 150], gap: [0, 200],
     songSec: [3, 600], photoSize: [5, 200], photoX: [-50, 150], photoY: [-50, 150], photoZoom: [0.3, 3], pTextX: [-50, 150], pTextY: [-50, 150], pTextW: [5, 150],
+    gRows: [1, 12], gSec: [3, 120], gX: [0, 95], gY: [0, 95], gW: [5, 100], gH: [5, 100], gGap: [0, 100], gBoxOpacity: [0, 1], gRound: [0, 200],
     nPhotoSize: [5, 200], nPhotoX: [-50, 150], nPhotoY: [-50, 150], nTextX: [-50, 150], nTextY: [-50, 150], nTextW: [5, 150],
     barX: [-50, 150], barY: [-50, 150], barW: [5, 150], barH: [2, 120], barTrackOpacity: [0, 1]
   };
@@ -89,7 +99,7 @@
       else if (typeof d === 'number') { var n = parseFloat(v); out[k] = isFinite(n) ? n : d; if (LIMITS[k]) out[k] = clamp(out[k], LIMITS[k][0], LIMITS[k][1]); }
       else out[k] = typeof v === typeof d ? v : d;
     });
-    out.ringCount = Math.round(out.ringCount);
+    out.ringCount = Math.round(out.ringCount); out.gRows = Math.round(out.gRows);
     return out;
   }
 
@@ -230,12 +240,40 @@
     return now || !next ? [now, next] : [Object.assign({ later: true }, next), null];
   }
 
+  var DAYS = ['Zondag', 'Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag'];
+  var MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+  function dayAfter(day, n) { return new Date(Date.parse(day + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
+  // A day like 2026-12-28 in words: {day: 'Vandaag', name: 'Maandag', date: '28 december'}
+  function dayWords(day, today, s) {
+    var d = new Date(day + 'T12:00:00Z'), name = DAYS[d.getUTCDay()], date = d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()];
+    var word = day === today ? s.gToday : day === dayAfter(today, 1) ? s.nextDay : '';
+    return { day: word || name, name: name, date: word ? name + ' ' + date : date };
+  }
+  /**
+   * The pages of the programme at time t (seconds): [{days: [day], shows: [show]}]. `guide` is {today, shows} from the server.
+   * What is over is left out, and when nothing is left today, tomorrow comes on.
+   */
+  function pagesOf(s, guide, t) {
+    if (!guide || !guide.today || !guide.shows) return [];
+    var left = guide.shows.filter(function (x) { return x.day >= guide.today && (s.gPast || !(x.endAt <= t * 1000)); });
+    var of = function (day) { return left.filter(function (x) { return x.day === day; }); }, days = [], out = [], i;
+    if (s.gSpan === 'week') for (i = 0; i < 7; i++) days.push(dayAfter(guide.today, i));
+    else {
+      var day = dayAfter(guide.today, s.gSpan === 'tomorrow' ? 1 : 0);
+      days = [of(day).length ? day : dayAfter(day, 1)];
+    }
+    if (s.gLook === 'week') return left.some(function (x) { return days.indexOf(x.day) >= 0; }) ? [{ days: days, shows: left.filter(function (x) { return days.indexOf(x.day) >= 0; }) }] : [];
+    days.forEach(function (day) { var all = of(day); for (i = 0; i < all.length; i += s.gRows) out.push({ days: [day], shows: all.slice(i, i + s.gRows) }); });
+    return out;
+  }
+
   /**
    * What has to be on screen: 'song', 'presenter' or 'none'. `state` is {hasSong, songFor: seconds that this song is on,
    * onAir, now}. A show without a presenter counts only when the design says so.
    */
   function phaseOf(s, state) {
     if (s.content === 'song') return 'song';
+    if (s.content === 'schedule') return state.pages ? 'schedule' : 'none';
     var alone = s.content === 'presenter' || s.content === 'next';
     var o = state.onAir, live = !!(o && (o.presenter || ((s.content === 'next' || s.noPresenter === 'show') && o.show)) && !(o.endAt && state.now * 1000 > o.endAt + 30000));
     if (alone) return live ? 'presenter' : 'none';
@@ -286,9 +324,9 @@
       });
       return g;
     }
-    var songText = textBlock(LINES), showText = textBlock(SHOW_LINES), bar = makeBar();
+    var songText = textBlock(LINES), showText = textBlock(SHOW_LINES), bar = makeBar(), guide = makeGuide();
     loadFonts();
-    [canvas, songText.el, showText.el, bar.el].forEach(function (n) { box.appendChild(n); });
+    [canvas, songText.el, showText.el, bar.el, guide.el].forEach(function (n) { box.appendChild(n); });
     host.appendChild(box);
     var ctx = canvas.getContext('2d'), k = 1;
     // Everything below counts from the corner of the design, also when the canvas is only a part of it.
@@ -345,7 +383,8 @@
 
     function setPlaces(o) {
       latest = o || {};
-      var places = s.content === 'next' ? placesOf(o) : [o, null];
+      guide.update(s.content === 'schedule' && o ? o.guide : null);
+      var places = s.content === 'schedule' ? [null, null] : s.content === 'next' ? placesOf(o) : [o, null];
       if (after) after.update({ onAir: places[1] });
       setOnAir(places[0]);
     }
@@ -365,7 +404,7 @@
           row.overflow = s.textShadow && s.longText !== 'scroll' ? 'visible' : 'hidden';
         });
       });
-      bar.style();
+      bar.style(); guide.style();
     }
 
     function writeText() {
@@ -468,13 +507,161 @@
       };
     }
 
+    // The programme: a page for every day, or more when a day has many shows.
+    function makeGuide() {
+      var div = function (css, into) { var n = document.createElement('div'); n.style.cssText = css; if (into) into.appendChild(n); return n; };
+      var el = div('position:absolute;transition:opacity .45s;opacity:0;font-variant-numeric:tabular-nums;white-space:nowrap'), raw = '', data = null, pages = [], at = 0, since = 0, drawn = '', kept = false, photos = {}, looked = 0;
+
+      function text(k, words, into) {
+        if (!s[k].show || !words) return null;
+        var l = s[k], row = div('overflow:hidden;white-space:nowrap;line-height:1.18;min-width:0;max-width:100%', into), span = document.createElement('span');
+        row.style.fontSize = l.size + 'px'; row.style.fontWeight = l.weight; row.style.fontFamily = fontOf(l); row.style.color = l.accent ? s.accent : l.color;
+        row.style.textTransform = l.upper ? 'uppercase' : 'none';
+        if (s.textShadow) row.style.textShadow = '0 2px 14px rgba(0,0,0,.55)';
+        span.style.display = 'inline-block'; span.textContent = words; row.appendChild(span); row.setAttribute('data-fit', '');
+        return row;
+      }
+      // Long names get smaller, and end in dots when that is not enough.
+      function fit(k) {
+        [].forEach.call(el.querySelectorAll('[data-fit]'), function (row) {
+          var span = row.firstChild, size = parseFloat(row.style.fontSize) * k, room;
+          row.style.fontSize = size + 'px'; room = row.clientWidth;
+          if (!room || span.offsetWidth <= room) return;
+          row.style.fontSize = Math.max(size * (s.gLook === 'week' ? 0.82 : 0.6), size * room / span.offsetWidth * 0.99) + 'px';
+          if (span.offsetWidth > room) { span.style.display = 'block'; span.style.overflow = 'hidden'; span.style.textOverflow = 'ellipsis'; }
+        });
+      }
+      function face(show, into, w, h) {
+        var cv = document.createElement('canvas'), key = show.photos.join(' '), z = 1.5;
+        cv.width = Math.max(1, Math.round(w * z)); cv.height = Math.max(1, Math.round(h * z)); cv.style.cssText = 'position:absolute;left:0;bottom:0;width:' + w + 'px;height:' + h + 'px';
+        into.appendChild(cv);
+        var draw = function (pic) {
+          if (!pic || dead) return;
+          var x = cv.getContext('2d'), ph, pw;
+          if (pic.solid) { ph = Math.max(cv.height, cv.width * pic.h / pic.w); pw = ph * pic.w / pic.h; x.drawImage(pic.img, (cv.width - pw) / 2, 0, pw, ph); return; }
+          // Head and shoulders of one person; a group as wide as there is room.
+          ph = Math.min(cv.height * 1.45, cv.width * 1.2 * pic.h / pic.w); pw = ph * pic.w / pic.h;
+          x.drawImage(pic.img, (cv.width - pw) / 2, Math.max(cv.height * 0.06, cv.height - ph), pw, ph);
+        };
+        var use = show.photos.length ? show.photos : s.fallbackPhoto ? [s.fallbackPhoto] : [];
+        if (photos[key] && photos[key].pic) { draw(photos[key].pic); return; }
+        if (photos[key] && photos[key].wait) { photos[key].wait.push(draw); return; }
+        var item = photos[key] = { wait: [draw] };
+        loadPeople(use, function (pic) { item.pic = pic; var all = item.wait; item.wait = null; all.forEach(function (f) { f(pic); }); });
+      }
+      function box(into, css, live) {
+        var n = div('position:relative;overflow:hidden;min-width:0;box-sizing:border-box;' + css, into), back = div('position:absolute;inset:0', n);
+        back.style.background = live ? s.accent : s.gBox; back.style.opacity = live ? Math.max(0.3, s.gBoxOpacity) : s.gBoxOpacity;
+        n.style.borderRadius = s.gRound + 'px';
+        if (live) n.style.boxShadow = 'inset 0 0 0 3px ' + s.accent;
+        return n;
+      }
+      function badge(into) {
+        var n = div('flex:none;border-radius:99px;padding:.18em .7em;color:#fff;font-weight:700;line-height:1.2;white-space:nowrap', into);
+        n.style.background = s.accent; n.style.color = '#0b1020'; n.style.fontSize = Math.max(16, s.gWho.size * 0.72) + 'px'; n.style.fontFamily = fontOf(s.gWho); n.textContent = s.gNowText;
+      }
+      var times = function (x) { return x.start + (x.end ? ' - ' + x.end : ''); };
+
+      function draw(page, t, quiet) {
+        var w = W * s.gW / 100, h = H * s.gH / 100, live = function (x) { return s.gNow && x.startAt <= t * 1000 && t * 1000 < x.endAt; };
+        el.textContent = '';
+        el.style.left = s.gX + '%'; el.style.top = s.gY + '%'; el.style.width = w + 'px'; el.style.height = h + 'px';
+        var column = div('position:absolute;inset:0;display:flex;flex-direction:column', el), head = div('flex:none;min-width:0', column), week = s.gLook === 'week';
+        var words = week ? null : dayWords(page.days[0], data.today, s);
+        text('gLabel', s.gLabel.text, head);
+        if (words) { text('gDay', words.day, head); text('gDate', words.date, head); }
+        if (head.firstChild) head.style.marginBottom = s.gGap * 1.6 + 'px';
+        var body = div('flex:1 1 0;min-height:0;display:flex;gap:' + s.gGap + 'px', column), items = [], k = 1;
+        var room = h - head.offsetHeight - (head.firstChild ? s.gGap * 1.6 : 0);
+        var dots = !week && s.gDots && pages.length > 1; if (dots) room -= s.gGap + 12;
+        var tall = function (l) { return s[l].show ? s[l].size * 1.18 : 0; };
+        if (week) {
+          var most = Math.max.apply(null, page.days.map(function (d) { return page.shows.filter(function (x) { return x.day === d; }).length; }).concat(1));
+          var top = tall('gDay') + tall('gDate'), pad = 12, cell = (room - top - s.gGap - (most - 1) * s.gGap * 0.6) / most;
+          k = Math.min(1, (cell - pad) / (tall('gTime') + tall('gShow') + tall('gWho')));
+          page.days.forEach(function (d) {
+            var col = div('flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:' + s.gGap * 0.6 + 'px', body), q = dayWords(d, data.today, s), title = div('flex:none;min-width:0;padding:0 4px;height:' + top + 'px', col);
+            [text('gDay', q.name, title), text('gDate', q.date.replace(q.name + ' ', ''), title)].forEach(function (n) { if (n) n.style.fontSize = parseFloat(n.style.fontSize) / k + 'px'; });
+            page.shows.filter(function (x) { return x.day === d; }).forEach(function (x) {
+              var n = box(col, 'flex:none;padding:0 10px;display:flex;flex-direction:column;justify-content:center;height:' + cell + 'px', live(x)), inner = div('position:relative;min-width:0', n);
+              text('gTime', times(x), inner); text('gShow', x.show, inner); text('gWho', x.presenter, inner); items.push(n);
+            });
+          });
+        } else if (s.gLook === 'cards') {
+          var cw = (w - (s.gRows - 1) * s.gGap) / s.gRows, need = tall('gTime') + tall('gShow') + tall('gWho') + s.gGap * 2;
+          page.shows.forEach(function (x) {
+            var n = box(body, 'flex:none;width:' + cw + 'px;height:' + room + 'px', live(x)), ph = Math.max(0, room - need);
+            if (s.gPhoto && ph > 40) { var p = div('position:absolute;left:0;top:0;right:0;height:' + ph + 'px;overflow:hidden;background:linear-gradient(rgba(255,255,255,.2),rgba(0,0,0,.2)),' + s.gPhotoBg, n); if (x.photos.length || s.fallbackPhoto) face(x, p, cw, ph); }
+            var info = div('position:absolute;left:' + s.gGap * 1.4 + 'px;right:' + s.gGap * 1.4 + 'px;bottom:0;height:' + need + 'px;display:flex;flex-direction:column;justify-content:center;min-width:0', n);
+            text('gTime', times(x), info); text('gShow', x.show, info); text('gWho', x.presenter, info);
+            if (live(x) && s.gNowText) badge(div('position:absolute;top:' + s.gGap + 'px;left:' + s.gGap + 'px', n));
+            items.push(n);
+          });
+        } else {
+          body.style.flexDirection = 'column';
+          var rh = (room - (s.gRows - 1) * s.gGap) / s.gRows, lines = tall('gShow') + tall('gWho'), narrow = w < (tall('gShow') + tall('gTime')) * 11;
+          k = Math.min(1, rh * 0.86 / (lines + (narrow ? tall('gTime') : 0)));
+          page.shows.forEach(function (x) {
+            var n = box(body, 'flex:none;display:flex;align-items:center;gap:' + rh * 0.2 + 'px;padding-right:' + rh * 0.24 + 'px;height:' + rh + 'px' + (s.gPhoto ? '' : ';padding-left:' + rh * 0.24 + 'px'), live(x));
+            if (s.gPhoto) { var p = div('position:relative;flex:none;align-self:stretch;overflow:hidden;width:' + rh * 1.05 + 'px;background:linear-gradient(rgba(255,255,255,.2),rgba(0,0,0,.2)),' + s.gPhotoBg, n); if (x.photos.length || s.fallbackPhoto) face(x, p, rh * 1.05, rh); }
+            if (!narrow && s.gTime.show) { var a = div('position:relative;flex:none;width:' + s.gTime.size * k * 6.6 + 'px', n); text('gTime', times(x), a); }
+            var info = div('position:relative;flex:1 1 0;min-width:0', n);
+            if (narrow) text('gTime', times(x), info);
+            text('gShow', x.show, info); text('gWho', x.presenter, info);
+            if (live(x) && s.gNowText && !narrow) badge(div('position:relative;flex:none', n));
+            items.push(n);
+          });
+        }
+        if (dots) {
+          var line = div('flex:none;display:flex;gap:10px;height:12px;align-items:center;margin-top:' + s.gGap + 'px', column);
+          pages.forEach(function (_, i) { div('height:8px;border-radius:9px;background:' + s.accent + ';width:' + (i === at ? 40 : 8) + 'px;opacity:' + (i === at ? 1 : 0.4), line); });
+        }
+        fit(1);
+        // The lines in a box shrink together when the box is too low; the heads above them do not.
+        if (k < 1) items.forEach(function (n) { [].forEach.call(n.querySelectorAll('[data-fit]'), function (row) { row.style.fontSize = parseFloat(row.style.fontSize) * k + 'px'; }); });
+        if (quiet || s.textAnim === 'none') return;
+        var from = { 'slide-up': 'translateY(40px)', 'slide-left': 'translateX(60px)', zoom: 'scale(.9)', wipe: 'translateX(-60px)' }[s.textAnim] || 'none';
+        [head].concat(items).forEach(function (n, i) { n.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: 600, delay: i * (week ? 18 : 80), easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); });
+      }
+      function refresh(t, quiet) {
+        pages = pagesOf(s, data, t);
+        if (!pages.length) { drawn = ''; return; }  // it fades out as it was
+        at = Math.min(at, pages.length - 1);
+        var page = pages[at], key = JSON.stringify([page, pages.length, at, page.shows.map(function (x) { return x.startAt <= t * 1000 && t * 1000 < x.endAt; })]);
+        if (key === drawn) return;
+        drawn = key; draw(page, t, quiet);
+      }
+      return {
+        el: el,
+        pages: function () { return pages.length; },
+        style: function () { el.style.display = s.content === 'schedule' ? 'block' : 'none'; el.toggleAttribute('data-clara-series', s.content === 'schedule'); drawn = ''; if (s.content === 'schedule') refresh(now(), true); },
+        update: function (given) {
+          given = given || '';
+          if (given === raw) return;
+          raw = given;
+          try { data = raw ? JSON.parse(raw) : null; } catch (e) { data = null; }
+          if (data && Array.isArray(data.shows)) data.shows.forEach(function (x) { x.startAt = Date.parse(x.start_at) || 0; x.endAt = Date.parse(x.end_at) || 0; x.photos = Array.isArray(x.photos) ? x.photos : []; }); else data = null;
+          if (!pages.length) { at = 0; since = now(); refresh(since, false); } else refresh(now(), true);
+        },
+        tick: function (t) {
+          if (kept) return;
+          if (t - since < s.gSec) { if (t - looked > 5) { looked = t; refresh(t, true); } return; }
+          // The last page was on: a flow that waits for it goes on, and this page stays until it is gone.
+          if (at + 1 >= pages.length && !el.dispatchEvent(new CustomEvent('clara-series-end', { bubbles: true, cancelable: true }))) { kept = true; return; }
+          at = (at + 1) % Math.max(1, pages.length); since = t; refresh(t, false);
+        },
+        refit: function () { drawn = ''; refresh(now(), true); }
+      };
+    }
+
     function hasSong(v) { return !!(v && (v.title || v.artist)); }
     function show() {
-      var presenter = phase === 'presenter';
-      shown = presenter || (phase === 'song' && (hasSong(song) || s.whenEmpty === 'keep'));
+      var presenter = phase === 'presenter', schedule = phase === 'schedule';
+      shown = presenter || schedule || (phase === 'song' && (hasSong(song) || s.whenEmpty === 'keep'));
       box.style.opacity = shown ? 1 : 0;
       if (phase === 'none') return;  // it fades out as it was
-      songText.el.style.opacity = presenter ? 0 : 1;
+      songText.el.style.opacity = presenter || schedule ? 0 : 1;
+      guide.el.style.opacity = schedule ? 1 : 0;
       showText.el.style.opacity = presenter ? 1 : 0;
       bar.el.style.opacity = presenter && onAir && !onAir.later && onAir.endAt > onAir.startAt ? 1 : 0;
     }
@@ -487,7 +674,7 @@
     // Song or presenter? Asked all the time: a song leaves the screen by the clock.
     function decide() {
       if (!s) return;
-      var t = now(), want = held && (held === 'song' || onAir) ? held : phaseOf(s, { hasSong: hasSong(song), songFor: t - songAt, onAir: onAir, now: t });
+      var t = now(), want = s.content !== 'schedule' && held && (held === 'song' || onAir) ? held : phaseOf(s, { hasSong: hasSong(song), songFor: t - songAt, onAir: onAir, now: t, pages: guide.pages() });
       if (s.content === 'both' && !settled && !held) want = 'none';  // first find out if there is a song
       if (want === phase) return;
       phase = want;
@@ -576,8 +763,8 @@
       return p;
     }
     function shapeOf(a) { return a.kind === 'presenter' ? s.photoShape : s.shape; }
-    function fillOf(a) { return a.kind === 'presenter' ? 'inside' : s.fill; }
-    function isOn(a) { return a.kind === 'presenter' ? s.showPhoto : s.showCover; }
+    function fillOf(a) { return a.kind !== 'song' ? 'inside' : s.fill; }
+    function isOn(a) { return a.kind === 'schedule' ? s.gRings : a.kind === 'presenter' ? s.showPhoto : s.showCover; }
     function placeOf(a) { return a.kind === 'presenter' ? [s.photoX, s.photoY, s.photoSize] : [s.coverX, s.coverY, s.coverSize]; }
 
     // Puts the origin at the cover and scales so that path i has its size; returns the reach of that ring.
@@ -635,7 +822,7 @@
 
     // The cover in its shape. `zoom`, `squash` and `alpha` come from the change to a new song.
     function drawArt(a, t, R, k, alpha, zoom, squash) {
-      if (!a || !isOn(a)) return;
+      if (!a || !isOn(a) || a.kind === 'schedule') return;
       paths = pathsOf(shapeOf(a));
       if (a.kind === 'presenter') { drawPeople(a.pic, t, R, k, alpha, zoom, squash); return; }
       var c = a.pic;
@@ -748,7 +935,7 @@
         if (s.ringLine > 0 && fill !== 'lines') {
           for (i = s.ringCount - 1; i >= 1; i--) strokeRing(i, t, R, k, fill === 'bands' ? ball : 1, dim);
         }
-        if (s.shadow && shapeOf(main) !== 'free') {
+        if (s.shadow && shapeOf(main) !== 'free' && main.kind !== 'schedule') {
           ctx.save(); onRing(0, t, R, k); ctx.scale(ball, ball); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = R * 0.22 * k; ctx.shadowOffsetY = R * 0.07 * k;
           ctx.fillStyle = '#000'; ctx.globalAlpha = 0.9 * dim; if (fill !== 'lines') ctx.fill(paths[0]); ctx.restore();
         }
@@ -807,6 +994,7 @@
       if (seen) {
         if (frame % 6 === 0) [songText, showText].forEach(function (g) { if (g.el.clientWidth !== g.fitted) fitBlock(g); });  // it was hidden until now
         if (phase === 'presenter') bar.tick(now());
+        if (phase === 'schedule') guide.tick(now());
         paint();
       }
       raf = root.requestAnimationFrame(loop);
@@ -815,7 +1003,7 @@
     var io = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(function (l) { seen = l[l.length - 1].isIntersecting; });
     if (io) io.observe(canvas);
     // A font that arrives later has another width.
-    var refit = function () { clearTimeout(fitTimer); fitTimer = setTimeout(function () { if (!dead) fitText(); }, 60); };
+    var refit = function () { clearTimeout(fitTimer); fitTimer = setTimeout(function () { if (!dead) { fitText(); if (s.content === 'schedule') guide.refit(); } }, 60); };
     if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit);
 
     function destroy() {
@@ -840,6 +1028,7 @@
       return { presenter: of('presenter'), show: of('show'), photos: [of('photo'), of('photo2'), of('photo3')].filter(Boolean),
         start: of('start'), end: of('end'), startAt: Date.parse(of('start_at')) || 0, endAt: Date.parse(of('end_at')) || 0 };
     };
+    if (content === 'schedule') out.onAir = { guide: v[design.show_source_id + ':programme'] || '' };
     if (content === 'both' || content === 'presenter' || content === 'next') {
       out.onAir = showOf(function (k) { return v[design.show_source_id + ':' + k] || ''; });
       if (content === 'next') out.onAir.next = showOf(function (k) { return v[design.show_source_id + ':next_' + k] || ''; });
@@ -847,5 +1036,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -11,7 +11,7 @@ import NowPlayingView from "@/components/NowPlayingView";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
-import { PRESETS, ensureShowSource, firstSongSource, previewShow, sampleShow, sampleSong, useEngine } from "@/lib/nowPlaying";
+import { PRESETS, ensureShowSource, firstSongSource, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
 const stage = { background: "#0f172a" };
@@ -39,7 +39,7 @@ export default function NowPlaying() {
 
   const songFor = (design) => {
     const song = engine?.songOf(design, values);
-    const show = ["presenter", "next"].includes(design.style?.content) && values ? previewShow(design, song?.onAir) : song?.onAir;
+    const show = withoutSong(design) && values ? previewShow(design, song?.onAir) : song?.onAir;
     return { ...(song?.title || song?.artist ? song : sampleSong(0)), onAir: show };
   };
 
@@ -67,7 +67,7 @@ export default function NowPlaying() {
   if (!items) return <AppLayout loading />;
 
   return (
-    <AppLayout title="Now playing" subtitle="Designs for the song on air and the presenter who is live. Use them on their own in vMix, or as an element in overlays and scenes."
+    <AppLayout title="Now playing" subtitle="Designs for the song on air, the presenters and the programme. Use them on their own in vMix, or as an element in overlays and scenes."
       actions={<PrimaryButton data-testid="new-now-playing" onClick={() => setChoosing(true)}>New design</PrimaryButton>}>
       {items.length === 0 ? (
         <EmptyState title="No designs yet" hint="Start from the GRK rings, a record or a lower third, and style it your way." />
@@ -103,7 +103,7 @@ export default function NowPlaying() {
             {PRESETS.map((p) => (
               <button key={p.id} type="button" data-testid={`preset-${p.id}`} onClick={() => create(p)}
                 className="flex flex-col justify-start items-stretch text-left rounded-2xl border border-zinc-200 p-2 hover:border-brand-400 hover:bg-brand-50/40 transition-colors">
-                <div className="relative aspect-video rounded-xl overflow-hidden" style={stage}><NowPlayingView design={p} song={{ ...sampleSong(0), onAir: ["presenter", "next"].includes(p.style.content) ? sampleShow() : null }} /></div>
+                <div className="relative aspect-video rounded-xl overflow-hidden" style={stage}><NowPlayingView design={p} song={{ ...sampleSong(0), onAir: withoutSong(p) ? previewShow(p) : null }} /></div>
                 <div className="px-1.5 pt-2 pb-1">
                   <div className="text-sm font-semibold text-zinc-900">{p.name}</div>
                   <div className="text-xs text-zinc-500">{p.hint}</div>

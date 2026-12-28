@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "5";
+export const ENGINE_VERSION = "6";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -96,6 +96,26 @@ export const NEXT_PRESETS = [
       nTextX: 9, nTextY: 78, nTextW: 82, nLabel: line(34, { text: "Straks" }), nName: line(84), nShow: line(46), nTime: line(38) } },
 ];
 
+const GUIDE = { content: "schedule", showCover: false, showPhoto: false, background: "color", bgColor: "#0a3a6b", textAnim: "slide-up" };
+const GUIDE_FULL = { ...GUIDE, gRings: true, coverX: 88, coverY: 12, coverSize: 34, ringLine: 0.18, snow: 40 };
+
+// The programme of a day or a week, in pages that follow each other.
+export const GUIDE_PRESETS = [
+  { id: "guide-today", name: "Today, list", hint: "What is still to come today, five shows on a page", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "today", gLook: "list" } },
+  { id: "guide-cards", name: "Today, with large photos", hint: "Four presenters next to each other on a page", width: 1920, height: 1080,
+    style: { ...GUIDE_FULL, gSpan: "today", gLook: "cards", gRows: 4, gGap: 20, gTime: line(34, { accent: true, weight: 700 }), gShow: line(40), gWho: line(30) } },
+  { id: "guide-days", name: "Week, day by day", hint: "Seven days after each other, every day on pages of its own", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "week", gLook: "list", gRows: 7, gGap: 10 } },
+  { id: "guide-week", name: "Week on one page", hint: "All seven days next to each other", width: 1920, height: 1080,
+    style: { ...GUIDE, bgColor: "#0b1020", accent: "#ffc24b", gSpan: "week", gLook: "week", gX: 2.5, gY: 4, gW: 95, gH: 92, gGap: 10, gRound: 12, gSec: 20, gLabel: line(44, { text: "Het programma van deze week", accent: false, weight: 800 }),
+      gDay: line(32), gDate: line(22), gTime: line(24, { accent: true, weight: 700 }), gShow: line(27), gWho: line(21) } },
+  { id: "guide-side", name: "Panel at the side", hint: "Today's shows beside the picture", width: 620, height: 940,
+    style: { ...GUIDE, bgOpacity: 0.94, radius: 32, gSpan: "today", gLook: "list", gRows: 5, gX: 6, gY: 4, gW: 88, gH: 92, gGap: 10, gRound: 16, textAnim: "slide-left", gLabel: line(24, { text: "Programma", accent: true }),
+      gDay: line(56), gDate: line(26), gTime: line(24, { accent: true, weight: 700 }), gShow: line(30), gWho: line(22) } },
+  { id: "guide-bar", name: "Lower third, one by one", hint: "One show at a time at the bottom of the picture", width: 1300, height: 200,
+    style: { ...GUIDE, bgOpacity: 0.94, radius: 28, gSpan: "today", gLook: "list", gRows: 1, gSec: 6, gX: 0, gY: 0, gW: 100, gH: 100, gRound: 28, gBoxOpacity: 0, gDots: false, textAnim: "slide-left",
+      gLabel: { show: false }, gDay: { show: false }, gDate: { show: false }, gTime: line(42, { accent: true, weight: 700 }), gShow: line(54), gWho: line(34) } },
+];
+
 export const PRESETS = [
   { id: "song-presenter", name: "Song, then the presenter", hint: "The cover first, then the presenter who is live, with a bar that shows how far the show is", width: 1920, height: 1080,
     style: { ...GRK_BLUE, content: "both", coverSize: 54, coverX: 28, coverY: 50, textX: 51, textY: 50, textW: 43, label: line(34, { show: true, text: "Nu speelt" }), title: line(100), artist: line(58), ...GRK_PRESENTER } },
@@ -119,6 +139,7 @@ export const PRESETS = [
     style: { shape: "square", coverSize: 74, coverX: 10.5, coverY: 50, ringCount: 1, ringLine: 0, pulse: 1.5, shadow: true, background: "cover", bgColor: "#0b1020", radius: 28, transition: "fade",
       textX: 21, textY: 50, textW: 75, gap: 4, textAnim: "slide-left", title: line(60), artist: line(38) } },
   ...NEXT_PRESETS,
+  ...GUIDE_PRESETS,
 ];
 
 // Songs to try a design with, so a change of song can be seen without waiting for the radio.
@@ -135,8 +156,23 @@ export function sampleSong(i) {
   return { title, artist, artwork: covers[n] };
 }
 
+// A week to try the programme with.
+const SAMPLE_SHOWS = [["07:00", "10:00", "Wakker Worden", "Sam Peeters"], ["10:00", "12:00", "Koffietijd", "Noor Jacobs"], ["12:00", "14:00", "Middagpauze", "Elias Maes"], ["14:00", "16:00", "De Verzoekjes", "Lotte Claes"], ["16:00", "18:00", "De Namiddagshow", "Sam Peeters"], ["18:00", "20:00", "Avondeditie", "Noor & Elias"], ["20:00", "22:00", "Vinyl op Zolder", "Jef Willems"]];
+export function sampleGuide() {
+  const now = new Date(), two = (n) => String(n).padStart(2, "0");
+  const dayOf = (n) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, 12); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+  // Today they are all still to come, or the sample would be empty at night.
+  const shows = Array.from({ length: 7 }, (_, n) => SAMPLE_SHOWS.map(([start, end, show, presenter], i) => ({ day: dayOf(n), start, end, show, presenter, photos: [i % 2 ? SAMPLE_NEXT.photos[0] : PERSON],
+    ...(n ? { start_at: `${dayOf(n)}T${start}:00`, end_at: `${dayOf(n)}T${end}:00` } : { start_at: "2999-01-01T00:00:00", end_at: "2999-01-01T01:00:00" }) }))).flat();
+  return { guide: JSON.stringify({ today: dayOf(0), shows }) };
+}
+
+/** Whether a design shows nothing about the song, so its preview needs a presenter or a programme. */
+export const withoutSong = (design) => ["presenter", "next", "schedule"].includes(design.style?.content);
+
 /** What a design that needs a presenter gets in a preview: who is live, or somebody to look at. */
 export function previewShow(design, onAir) {
+  if (design.style?.content === "schedule") return onAir?.guide?.includes('"show"') ? onAir : sampleGuide();
   if (design.style?.content !== "next") return onAir?.presenter ? onAir : sampleShow();
   return onAir?.presenter && onAir.next?.show ? onAir : { ...sampleShow(), ...(onAir?.presenter && { ...onAir, next: SAMPLE_NEXT }) };
 }

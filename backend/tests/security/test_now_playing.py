@@ -105,7 +105,7 @@ def test_who_is_live():
     assert at(25, "03:00")["show"] == "Nacht"
     party = at(26, "15:00")
     assert party["presenter"] == "Ann, Bo, Cas & Dee" and party["photo3"].split("?")[0].endswith("/3.png")
-    assert set(at(26, "18:00").values()) == {""}
+    assert {v for k, v in at(26, "18:00").items() if k != "programme"} == {""}
     # Who comes after: also with a gap in between, across midnight, and with nobody live
     after = lambda day, clock: tuple(at(day, clock)[f"next_{k}"] for k in ("presenter", "show", "start", "end"))
     assert after(24, "17:00") == ("", "Kerst", "18:00", "01:00") and after(24, "12:00") == ("Ann", "Onderweg", "16:00", "18:00")
@@ -116,6 +116,15 @@ def test_who_is_live():
     assert [(then(c)["show"], then(c)["next_show"], then(c)["next_start"]) for c in ("11:00", "12:30", "13:30")] == [("Lang", "Special", "12:00"), ("Special", "Lang", "13:00"), ("Lang", "", "")]
     for odd in (None, [], {"days": None}, {"days": ["x", {"shows": None}]}, {"_text": "down"}):
         assert server.on_air_values(BASE, odd, datetime.now(timezone.utc))["show"] == ""
+
+
+def test_the_programme_has_the_days_to_come():
+    raw = clara(("2026-12-23", "10:00", "11:00", "Gisteren", ["Ann"]), ("2026-12-23", "22:00", "00:00", "Nacht", ["Bo"]), ("2026-12-24", "00:01", "02:00", "Nacht", ["Bo"]),
+                ("2026-12-24", "08:00", "09:00", "Vroeg", ["Ann", "Cas"]), ("2026-12-25", "10:00", "12:00", "Morgen", []))
+    rows = lambda clock: [(r["day"], r["show"], r["start"], r["end"], len(r["photos"])) for r in json.loads(server.on_air_values(BASE, raw, datetime.fromisoformat(f"2026-12-24T{clock}:00+01:00"))["programme"])["shows"]]
+    later = [("2026-12-24", "Vroeg", "08:00", "09:00", 2), ("2026-12-25", "Morgen", "10:00", "12:00", 0)]
+    assert rows("01:00") == [("2026-12-24", "Nacht", "22:00", "02:00", 1), *later]  # still on, so it belongs to today
+    assert rows("12:00") == later
 
 
 def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
@@ -129,7 +138,7 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     assert scene_in(anyone.get(f"{base}/overlay").text)["elements"][0]["_design"]["show_source_id"] == src["id"]
     values = anyone.get(f"{base}/values.json").json()
     assert values[f"{src['id']}:presenter"] == "Ann" and values[f"{src['id']}:end"] == "00:00" and values[f"{song}:title"] == "Song"
-    assert asked == [f"{BASE}/range?from={today - timedelta(days=1)}&to={today + timedelta(days=1)}"]  # one question for all fields
+    assert asked == [f"{BASE}/range?from={today - timedelta(days=1)}&to={today + timedelta(days=7)}"]  # one question for all fields
     s = victim.post("/api/scenes", json={"name": "s", "elements": [element(d)]}).json()
     assert anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]["np_show"] == "Show"
     # The next presenter only goes out with a design that shows them
@@ -137,6 +146,8 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "next"}})
     assert f"{src['id']}:next_show" in anyone.get(f"{base}/values.json").json()
     assert "np_next_show" in anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]
+    victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "schedule"}})
+    assert set(anyone.get(f"{base}/values.json").json()) == {f"{src['id']}:programme"}
     # Only the song: nothing about the presenter goes out
     victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "song"}})
     assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork"}

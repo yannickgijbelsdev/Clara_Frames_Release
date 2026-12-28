@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { movedElements, placeFor } from "@/lib/nowNext";
-import { ENGINE_VERSION, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
+import { ENGINE_VERSION, GUIDE_PRESETS, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
 // eslint-disable-next-line no-new-func
@@ -123,4 +123,28 @@ test("a preview fills in who is missing", () => {
   expect(previewShow(next, live)).toBe(live);
   expect(previewShow(next, { ...live, next: { show: "" } })).toMatchObject({ presenter: "A", next: sampleShow().next });
   expect(previewShow(next, null).presenter).toBe(sampleShow().presenter);
+});
+
+test("the programme goes in pages, a day never shares one", () => {
+  const show = (day, start, end) => ({ day, show: start, startAt: Date.parse(`${day}T${start}:00Z`), endAt: Date.parse(`${day}T${end}:00Z`) });
+  const shows = [show("2026-12-28", "08:00", "09:00"), show("2026-12-28", "10:00", "12:00"), show("2026-12-28", "12:00", "14:00"), show("2026-12-29", "09:00", "10:00"), show("2026-12-31", "09:00", "10:00")];
+  const at = (iso) => Date.parse(iso) / 1000, noon = at("2026-12-28T11:00:00Z");
+  const pages = (style, t = noon) => engine.pagesOf(engine.settings({ content: "schedule", ...style }), { today: "2026-12-28", shows }, t).map((p) => [p.days.length > 1 ? "all" : p.days[0].slice(8), p.shows.length]);
+  expect(pages({})).toEqual([["28", 2]]); // the first is over
+  expect(pages({ gPast: true, gRows: 2 })).toEqual([["28", 2], ["28", 1]]);
+  expect(pages({}, at("2026-12-28T20:00:00Z"))).toEqual([["29", 1]]); // nothing left today
+  expect(pages({ gSpan: "tomorrow" })).toEqual([["29", 1]]);
+  expect(pages({ gSpan: "week" })).toEqual([["28", 2], ["29", 1], ["31", 1]]);
+  expect(pages({ gSpan: "week", gLook: "week" })).toEqual([["all", 4]]);
+  expect(engine.pagesOf(engine.settings({}), null, noon)).toEqual([]);
+  const words = (day) => Object.values(engine.dayWords(day, "2026-12-31", engine.settings({})));
+  expect([words("2026-12-31"), words("2027-01-01"), words("2027-01-02")]).toEqual([["Vandaag", "Donderdag", "Donderdag 31 december"], ["Morgen", "Vrijdag", "Vrijdag 1 januari"], ["Zaterdag", "Zaterdag", "2 januari"]]);
+});
+
+test("the templates for the programme have something to show", () => {
+  GUIDE_PRESETS.forEach((p) => {
+    const { onAir } = engine.songOf({ ...p, show_source_id: "s" }, { "s:programme": previewShow(p).guide }), guide = JSON.parse(onAir.guide);
+    expect(engine.pagesOf(engine.settings(p.style), guide, Date.now() / 1000).length).toBeGreaterThan(0);
+    const b = placeFor(p); expect(b.y >= 0 && b.y + b.h <= 1080).toBe(true);
+  });
 });

@@ -6,7 +6,7 @@ import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import AutoHold from "@/components/flow/AutoHold";
 import FlowButtons from "@/components/flow/FlowButtons";
-import NowNextSetup from "@/components/flow/NowNextSetup";
+import TemplateSetup from "@/components/flow/TemplateSetup";
 import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
 import { PageTabs } from "@/components/shell/PageHeader";
 import ShowList, { useShows } from "@/components/show/ShowList";
@@ -22,11 +22,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
-import { createNowNext } from "@/lib/nowNext";
-import { NEXT_PRESETS } from "@/lib/nowPlaying";
+import { createFromTemplate } from "@/lib/nowNext";
+import { GUIDE_PRESETS, NEXT_PRESETS } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 import { exampleShow, newBlock } from "@/lib/show";
 import { useFlowData, useNow } from "@/lib/useFlowData";
+
+// Flows that come from a template, with their design and overlay.
+const TEMPLATES = {
+  next: { name: "Now and next", presets: NEXT_PRESETS, hint: "The presenter who is live and the one who comes after, with a button to show and take off." },
+  guide: { name: "Programme", presets: GUIDE_PRESETS, hint: "The shows of today or the whole week from Clara, page after page, with a button to show and take off." },
+};
 
 /** The overlays of a flow side by side, as wide as the time they get. */
 function Film({ flow, panById, sourceValues }) {
@@ -50,7 +56,8 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const [type, setType] = useState("every");
   const [what, setWhat] = useState("show");
   const [example, setExample] = useState(true);
-  const [preset, setPreset] = useState(NEXT_PRESETS[0]);
+  const [chosen, setChosen] = useState({});
+  const template = TEMPLATES[what], preset = template && (chosen[what] || template.presets[0]);
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
   const scene = scenes.some((s) => s.id === picked) ? picked : scenes.length === 1 ? scenes[0].id : "";
@@ -60,8 +67,8 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
     if (busy || !name.trim()) return;
     setBusy(true);
     try {
-      if (what === "next") {
-        await createNowNext({ workspace: workspaceId, name: name.trim(), preset, scene });
+      if (template) {
+        await createFromTemplate({ workspace: workspaceId, name: name.trim(), preset, scene });
         toast.success("Ready. Its button is at the top of this page.");
         onCreated(); onClose();
         return;
@@ -86,12 +93,12 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
         <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
         <form onSubmit={create} className="space-y-4">
           <div>
-            <PageTabs value={what} onChange={(v) => { setWhat(v); if (v === "next") setName((n) => n || "Now and next"); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }]} />
-            <p className="text-xs text-zinc-500 mt-2">{what === "next" ? "The presenter who is live and the one who comes after, with a button to show and take off." : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
+            <PageTabs value={what} onChange={(v) => { setWhat(v); setName((n) => (!n || Object.values(TEMPLATES).some((t) => t.name === n) ? TEMPLATES[v]?.name || "" : n)); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }, { id: "guide", label: "Programme", testId: "new-what-guide" }]} />
+            <p className="text-xs text-zinc-500 mt-2">{template ? template.hint : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
           </div>
           <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
             <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>
-          {what === "next" ? <NowNextSetup preset={preset} onPreset={setPreset} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
+          {template ? <TemplateSetup key={what} presets={template.presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
                 <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}
@@ -118,7 +125,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
           </div>}
           <div className="flex justify-end gap-2">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
-            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !name.trim() || (what === "next" && scenes.length > 0 && !scene)}>Create</PrimaryButton>
+            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !name.trim() || (!!template && scenes.length > 0 && !scene)}>Create</PrimaryButton>
           </div>
         </form>
       </DialogContent>

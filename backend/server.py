@@ -21,7 +21,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from typing import Annotated, List, Literal, Optional, Any, Dict
 from urllib.parse import quote, urlsplit
 
@@ -1265,12 +1265,13 @@ def _split_now_playing(song: str, sep: str, reverse: bool):
 # Who is live, from the public schedule of Clara: the same address as the website of the radio uses.
 CLARA_SCHEDULE = "https://clr.koodh.com/api/public/schedule/grk/grk"
 CLARA_ZONE = ZoneInfo("Europe/Brussels")
+PROGRAMME_DAYS = 7
 MAX_PRESENTERS = 3  # Clara has a photo for the first three
 
 def on_air_url(base: str, now: datetime) -> str:
-    """Yesterday to tomorrow, so shows around midnight are complete."""
+    """Yesterday, so shows around midnight are complete, to a week from now for the programme."""
     day = now.astimezone(CLARA_ZONE).date()
-    return f"{base.rstrip('/')}/range?from={day - timedelta(days=1)}&to={day + timedelta(days=1)}"
+    return f"{base.rstrip('/')}/range?from={day - timedelta(days=1)}&to={day + timedelta(days=PROGRAMME_DAYS)}"
 
 def _show_times(show: dict) -> Optional[tuple]:
     try:
@@ -1302,6 +1303,8 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
     on_at = lambda at: min((s for s in joined if s["start"] <= at < s["end"]), key=lambda s: s["end"], default=None)
     live = on_at(now)
     out = {f["key"]: "" for f in ONAIR_FIELDS}
+    today = now.astimezone(CLARA_ZONE).date()
+    out["programme"] = json.dumps({"today": str(today), "shows": [_programme_row(base, s, today) for s in joined if s["end"] > now or s["start"].date() >= today]})
     if live:
         out.update(_told_of(base, live["show"], live["start"], live["end"]))
     # Who comes after: whoever is on at the first change. After a special that can be the longer show again.
@@ -1311,6 +1314,10 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
             out.update({f"next_{k}": v for k, v in _told_of(base, then["show"], at, then["end"]).items()})
             break
     return out
+
+def _programme_row(base: str, s: dict, today: date) -> Dict[str, Any]:
+    told = _told_of(base, s["show"], s["start"], s["end"])
+    return {"day": str(max(s["start"].date(), today)), "photos": [told.pop(k) for k in ("photo", "photo2", "photo3") if k in told], **told}
 
 def _told_of(base: str, show: dict, start: datetime, end: datetime) -> Dict[str, str]:
     """What an overlay can say about one show."""
@@ -1789,6 +1796,8 @@ NEXT_PARTS = tuple(f"next_{part}" for part in SHOW_PARTS)
 
 def design_keys(design: dict) -> list:
     """Every (source, field) that a design needs to draw itself."""
+    if (design.get("style") or {}).get("content") == "schedule":
+        return [(design.get("show_source_id"), "programme")]
     keys = [now_playing_key(design, part) for part in ("title", "artist", "artwork")]
     if shows_presenter(design):
         keys += [(design.get("show_source_id"), part) for part in SHOW_PARTS + (NEXT_PARTS if shows_next(design) else ())]
@@ -2243,7 +2252,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=5"></script>
+<script src="/engine/now-playing.js?v=6"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -2654,6 +2663,11 @@ function restartPart(wrap){
 function waitMediaEnd(root, cb, fallbackSec){
   var done=false, timers=[];
   var v = root ? root.querySelector('video') : null;
+  if(root && !v && root.querySelector('[data-clara-series]')){  // a programme with pages: until the last one was on
+    var last=function(e){ if(done) return; e.preventDefault(); finish(); };
+    root.addEventListener('clara-series-end', last); timers.push(setTimeout(finish, 900*1000));
+    return function(){ done=true; timers.forEach(clearTimeout); root.removeEventListener('clara-series-end', last); };
+  }
   function finish(){ if(done) return; done=true; timers.forEach(clearTimeout); if(v){ try{ v.removeEventListener('ended', finish); }catch(e){} } cb(); }
   if(v){ v.loop=false; try{ v.currentTime=0; v.play(); }catch(e){}
     v.addEventListener('ended', finish);
@@ -4352,7 +4366,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=5"></script>
+<script src="/engine/now-playing.js?v=6"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

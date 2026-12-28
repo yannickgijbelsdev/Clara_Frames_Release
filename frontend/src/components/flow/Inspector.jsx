@@ -224,10 +224,10 @@ export default function Inspector({ flow, set, selection, onSelect, panById, pan
       <>
         <PoolForm ids={slotIds(flow, key)} panById={panById} onAdd={() => onAddToPool(key)}
           onRemove={(id) => { const rest = slotIds(flow, key).filter((x) => x !== id); items.update(key, { id: rest[0], pool: rest.slice(1) }); }} />
-        <Field label="Stays on screen" hint={item.play ? "The longest it may take, if the video does not end by itself." : undefined}>
+        <Field label="Stays on screen" hint={item.play ? "The longest it may take, if its video does not end by itself. A programme always shows all its pages." : undefined}>
           <Num value={itemSeconds(flow, key)} min={0.2} step={0.5} onChange={(dur) => items.update(key, { dur })} unit="seconds" testId="item-seconds" />
         </Field>
-        <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">Let its video play to the end<Switch checked={item.play} onCheckedChange={(play) => items.update(key, { play })} data-testid="item-playout" /></label>
+        <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">Let its video or programme play to the end<Switch checked={item.play} onCheckedChange={(play) => items.update(key, { play })} data-testid="item-playout" /></label>
         <div className="flex flex-wrap items-center gap-1">
           <button type="button" disabled={key === 0} aria-label="Move earlier" onClick={() => items.move(key, key - 1)} className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 flex items-center justify-center" data-testid="item-earlier"><ChevronLeft className="w-4 h-4" /></button>
           <button type="button" disabled={key === items.list.length - 1} aria-label="Move later" onClick={() => items.move(key, key + 1)} className="w-9 h-9 rounded-full text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 flex items-center justify-center" data-testid="item-later"><ChevronRight className="w-4 h-4" /></button>

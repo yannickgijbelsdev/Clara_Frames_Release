@@ -33,14 +33,20 @@ export async function moveWithTemplate(workspace, designId, from, to) {
 /** The design that an overlay shows, when it has one. */
 export const designIn = (overlay) => overlay?.elements?.find((el) => el.type === "now_playing" && el.props?.designId)?.props.designId;
 
-/** Everything for the presenter now and the next one: the design, the overlay, and a flow with a button in this scene. */
-export async function createNowNext({ workspace, name, preset, scene }) {
+/** About how long all pages take. A programme decides that itself, this is for the timeline. */
+function lengthOf({ content, gSpan, gLook, gRows = 5, gSec = 10 }) {
+  if (content !== "schedule") return 20;
+  return gSec * (gLook === "week" ? 1 : gSpan === "week" ? 7 * Math.ceil(7 / gRows) : Math.ceil(6 / gRows));
+}
+
+/** Everything for a template with presenters or the programme: the design, the overlay, and a flow with a button in this scene. */
+export async function createFromTemplate({ workspace, name, preset, scene }) {
   const source = await ensureShowSource(workspace);
   const make = (path, body) => api.post(path, { name, workspace_id: workspace, ...body }).then(({ data }) => data);
   const design = await make("/now-playing", { width: preset.width, height: preset.height, style: preset.style, show_source_id: source.id });
   const overlay = await make("/pancartes", { width: WIDTH, height: HEIGHT, background: { color: "transparent" },
-    elements: [{ id: uid(), type: "now_playing", ...placeFor(preset), rotation: 0, opacity: 1, props: { name: "now_next", designId: design.id }, style: {} }] });
-  const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [20], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true });
+    elements: [{ id: uid(), type: "now_playing", ...placeFor(preset), rotation: 0, opacity: 1, props: { name: preset.style.content === "schedule" ? "programme" : "now_next", designId: design.id }, style: {} }] });
+  const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [lengthOf(preset.style)], playouts: [preset.style.content === "schedule"], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true });
   if (scene) {
     // As it is now, somebody can have changed it since the page was opened.
     const { data: s } = await api.get(`/scenes/${scene}`);

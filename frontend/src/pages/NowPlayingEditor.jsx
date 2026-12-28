@@ -12,13 +12,19 @@ import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
 import { Input } from "@/components/ui/input";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
-import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine } from "@/lib/nowPlaying";
+import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { moveWithTemplate } from "@/lib/nowNext";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
-const TABS = ["Cover", "Movement", "Effects", "Text", "Song", "Presenter", "Next"];
+const TABS = ["Cover", "Movement", "Effects", "Text", "Song", "Presenter", "Next", "Programme"];
 const FOR_SONG = ["Cover", "Text", "Song"];
+/** The tabs with something to set for what a design shows. */
+const tabsFor = (content) => TABS.filter((t) => {
+  if (content === "schedule") return ["Effects", "Programme"].includes(t);
+  return t !== "Programme" && (t !== "Next" || content === "next") && (!FOR_SONG.includes(t) || !["presenter", "next"].includes(content));
+});
+const firstTab = (content) => (content === "schedule" ? "Programme" : "Presenter");
 
 /** One line of text: on or off, and how it looks. */
 function LineFields({ k, name, s, setLine, fontOptions, withText = false, fixed = false }) {
@@ -55,6 +61,55 @@ function NextFields({ s, set, setLine, range, fontOptions }) {
       {[["nLabel", "Line above"], ["nName", "Presenter"], ["nShow", "Show"], ["nTime", "Start and end"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "nLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
       <Row label="Word for tomorrow, before the times"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} data-testid="np-nextDay" /></Row>
       <p className="text-xs text-zinc-500">When nobody is live, the next presenter takes the place of the first. The shape, the size of the person and the rings are on the Presenter tab.</p>
+    </div>
+  );
+}
+
+/** The programme of a day or a week. */
+function GuideFields({ s, set, setLine, range, fontOptions, design, sources, patch }) {
+  const week = s.gLook === "week";
+  return (
+    <div className="space-y-4">
+      <Pick label="Which shows" value={s.gSpan} onChange={(v) => set({ gSpan: v })} testId="np-gSpan" options={[["today", "Today"], ["tomorrow", "Tomorrow"], ["week", "Seven days, from today"]]} />
+      <Pick label="How" value={s.gLook} onChange={(v) => set({ gLook: v, ...(v === "week" && { gSpan: "week" }) })} testId="np-gLook" options={[["list", "List, page after page"], ["cards", "Cards with large photos"], ["week", "All days on one page"]]} />
+      {!week && range("gRows", "Shows on a page", "", 1)}
+      {range("gSec", "A page stays", " s", 1)}
+      <Toggle label="Also shows that are over" checked={s.gPast} onChange={(v) => set({ gPast: v })} testId="np-gPast" />
+      <Toggle label="Mark the show that is live" checked={s.gNow} onChange={(v) => set({ gNow: v })} />
+      {s.gNow && !week && <Row label="Word for live"><Input value={s.gNowText} maxLength={40} onChange={(e) => set({ gNowText: e.target.value })} /></Row>}
+      {!week && <Toggle label="Dots for the pages" checked={s.gDots} onChange={(v) => set({ gDots: v })} />}
+      <Pick label="Schedule" value={design.show_source_id || undefined} onChange={(v) => patch({ show_source_id: v })} options={sources.filter((x) => x.type === "builtin_onair").map((x) => [x.id, x.name])} />
+      <Pick label="How a page appears" value={s.textAnim} onChange={(v) => set({ textAnim: v })} options={[["slide-up", "Slide up"], ["slide-left", "Slide in"], ["zoom", "Zoom"], ["wipe", "From the left"], ["fade", "Fade"], ["none", "Cut"]]} />
+
+      <Heading>Boxes and photos</Heading>
+      <Color label="Colour of the boxes" value={s.gBox} onChange={(v) => set({ gBox: v })} />
+      {range("gBoxOpacity", "Strength of the boxes", "", 0.01)}
+      {range("gRound", "Round corners", " px", 1, 80)}
+      {range("gGap", "Space between them", " px", 1)}
+      {!week && <Toggle label="Show the photos" checked={s.gPhoto} onChange={(v) => set({ gPhoto: v })} testId="np-gPhoto" />}
+      {!week && s.gPhoto && <Color label="Colour behind the person" value={s.gPhotoBg} onChange={(v) => set({ gPhotoBg: v })} />}
+      {!week && s.gPhoto && <Row label="Image when there is no photo"><ImageUpload value={s.fallbackPhoto} onChange={(v) => set({ fallbackPhoto: v })} testid="np-guide-fallback" /></Row>}
+      <Toggle label="GRK rings behind it" checked={s.gRings} onChange={(v) => set({ gRings: v })} testId="np-gRings" />
+      {s.gRings && <>
+        {range("coverX", "Rings, left to right", "%", 1, 100)}
+        {range("coverY", "Rings, top to bottom", "%", 1, 100)}
+        {range("coverSize", "Size of the rings", "%", 1)}
+        {range("ringLine", "Strength of the lines", "", 0.01)}
+        <Color label="Colour of the lines" value={s.ringColor} onChange={(v) => set({ ringColor: v })} />
+      </>}
+
+      <Heading>Place</Heading>
+      {range("gX", "From the left", "%", 0.5)}
+      {range("gY", "From the top", "%", 0.5)}
+      {range("gW", "Width", "%", 0.5)}
+      {range("gH", "Height", "%", 0.5)}
+
+      <Heading>Text</Heading>
+      {[["gLabel", "Line above"], ["gDay", "Day"], ["gDate", "Date"], ["gTime", "Times"], ["gShow", "Show"], ["gWho", "Presenter"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "gLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
+      <Row label="Word for today"><Input value={s.gToday} maxLength={40} onChange={(e) => set({ gToday: e.target.value })} data-testid="np-gToday" /></Row>
+      <Row label="Word for tomorrow"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} /></Row>
+      <Toggle label="Text shadow" checked={s.textShadow} onChange={(v) => set({ textShadow: v })} />
+      <p className="text-xs text-zinc-500">Shows, times and photos come from the schedule in Clara. When nothing is left today, the programme of tomorrow comes on.</p>
     </div>
   );
 }
@@ -152,8 +207,8 @@ export default function NowPlayingEditor() {
   const save = () => api.put(`/now-playing/${id}`, { name: design.name.trim() || "Now playing", width: design.width, height: design.height, source_id: design.source_id, show_source_id: design.show_source_id || "", fields: design.fields || {}, style: design.style });
   // A design with only the presenter has no tabs for the song.
   const content = design?.style?.content;
-  const alone = content === "presenter" || content === "next";
-  useEffect(() => { setTab((t) => ((alone && FOR_SONG.includes(t)) || (t === "Next" && content !== "next") ? "Presenter" : t)); }, [alone, content]);
+  const alone = !!design && withoutSong(design);
+  useEffect(() => { if (content) setTab((t) => (tabsFor(content).includes(t) ? t : firstTab(content))); }, [content]);
   const auto = useAutoSave(design, save, 800, history);
 
   if (!design || !engine) return <AppLayout loading />;
@@ -169,7 +224,7 @@ export default function NowPlayingEditor() {
 
   const onAir = engine.songOf(design, values);
   const hasLive = !!(onAir.title || onAir.artist);
-  const presenterLive = !!onAir.onAir?.presenter;
+  const presenterLive = !!(s.content === "schedule" ? onAir.onAir?.guide?.includes('"show"') : onAir.onAir?.presenter);
   const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir) };
   // The preview shows what is being styled.
   const showing = alone || (s.content === "both" && tab === "Presenter") ? "presenter" : "song";
@@ -182,9 +237,9 @@ export default function NowPlayingEditor() {
         setSources((l) => (l.some((x) => x.id === made.id) ? l : [...l, made]));
       } catch (e) { toast.error("The schedule of Clara could not be added"); return; }
     }
-    const fresh = content !== "song" && design.style?.photoSize === undefined;
+    const fresh = content !== "song" && content !== "schedule" && design.style?.photoSize === undefined;
     setDesign((d) => ({ ...d, show_source_id, style: { ...d.style, ...(fresh && presenterStart(s, d.height)), content } }));
-    if (content !== "song") setTab("Presenter");
+    if (content !== "song") setTab(firstTab(content));
   };
   const source = sources.find((x) => x.id === design.source_id);
   const ownFields = source && !SONG_SOURCES.includes(source.type);
@@ -206,7 +261,7 @@ export default function NowPlayingEditor() {
     }
     patch({ width: p.width, height: p.height, style: p.style, show_source_id });
     moveWithTemplate(ws, design.id, design, p).catch(() => toast.error("Check the place of this design in your overlays"));
-    if (["presenter", "next"].includes(p.style.content)) setTab("Presenter");
+    if (withoutSong(p)) setTab(firstTab(p.style.content));
   };
 
   // Drag the cover or the text to its place in the preview.
@@ -216,6 +271,11 @@ export default function NowPlayingEditor() {
   };
   const grab = (e) => {
     const p = at(e);
+    if (s.content === "schedule") {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { p, keys: ["gX", "gY"], from: [s.gX, s.gY] };
+      return;
+    }
     if (showing === "presenter" && !playing) {
       const far = Math.hypot((p.x - s.photoX) / 100 * design.width, (p.y - s.photoY) / 100 * design.height);
       const next = s.content === "next";
@@ -239,6 +299,10 @@ export default function NowPlayingEditor() {
     const d = drag.current;
     if (!d) return;
     const p = at(e);
+    if (s.content === "schedule") {  // the edge stays inside, there is nothing to centre
+      set({ gX: Math.min(100 - s.gW, Math.max(0, Math.round((d.from[0] + p.x - d.p.x) * 2) / 2)), gY: Math.min(100 - s.gH, Math.max(0, Math.round((d.from[1] + p.y - d.p.y) * 2) / 2)) });
+      return;
+    }
     const place = (v) => { const r = Math.round(v * 2) / 2; return Math.abs(r - 50) < 1 ? 50 : r; };  // sticks to the middle
     set({ [d.keys[0]]: place(d.from[0] + p.x - d.p.x), [d.keys[1]]: place(d.from[1] + p.y - d.p.y) });
   };
@@ -267,7 +331,7 @@ export default function NowPlayingEditor() {
               {(playing || showing === "song") && <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>}
               {s.content === "both" && <SecondaryButton data-testid="np-as-live" aria-pressed={playing} onClick={() => setPlaying((v) => !v)}>{playing ? "Stop playing" : "Play as on air"}</SecondaryButton>}
               {sample !== null && hasLive && (playing || showing === "song") && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
-              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
+              <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Drag it to move it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
                 ? `${presenterLive ? "This is the presenter who is live now." : "Nobody is live now, so this is a sample presenter."} Drag the photo, the text or the bar to move it.`
                 : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Drag the cover or the text to move it.`}</p>
             </div>
@@ -286,9 +350,9 @@ export default function NowPlayingEditor() {
         <div className="clara-card p-4 space-y-4">
           <Row label="Name"><Input value={design.name} onChange={(e) => patch({ name: e.target.value })} data-testid="np-name" /></Row>
           <Pick label="What this design shows" value={s.content} onChange={choose} testId="np-content"
-            options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter"], ["next", "The presenter now and the next one"]]} />
+            options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter"], ["next", "The presenter now and the next one"], ["schedule", "The programme of today or the week"]]} />
           <div className="flex flex-wrap gap-1" role="tablist">
-            {TABS.filter((t) => (!alone || !FOR_SONG.includes(t)) && (t !== "Next" || s.content === "next")).map((t) => (
+            {tabsFor(s.content).map((t) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => { setTab(t); setPlaying(false); }}
                 className={`h-8 px-2.5 rounded-full text-xs font-medium transition-colors ${tab === t ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`}>{t}</button>
             ))}
@@ -366,6 +430,7 @@ export default function NowPlayingEditor() {
             </div>
           )}
 
+          {tab === "Programme" && <GuideFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} />}
           {tab === "Next" && <NextFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} />}
           {tab === "Presenter" && (s.content === "song" ? (
             <div className="space-y-3">
