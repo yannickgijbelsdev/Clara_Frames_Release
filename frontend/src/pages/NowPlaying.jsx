@@ -11,6 +11,7 @@ import NowPlayingView from "@/components/NowPlayingView";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
+import { useBranded } from "@/lib/branding";
 import { PRESETS, ensureShowSource, firstSongSource, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
@@ -20,6 +21,7 @@ export default function NowPlaying() {
   const nav = useNavigate();
   const engine = useEngine();
   const { current } = useWorkspace();
+  const presets = useBranded(PRESETS);
   const [items, setItems] = useState(null);
   const [values, setValues] = useState(null); // null: not known yet who is live
   const [choosing, setChoosing] = useState(false);
@@ -100,7 +102,7 @@ export default function NowPlaying() {
         <DialogContent className="max-w-4xl max-h-[88vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Start from</DialogTitle></DialogHeader>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {PRESETS.map((p) => (
+            {presets.map((p) => (
               <button key={p.id} type="button" data-testid={`preset-${p.id}`} onClick={() => create(p)}
                 className="flex flex-col justify-start items-stretch text-left rounded-2xl border border-zinc-200 p-2 hover:border-brand-400 hover:bg-brand-50/40 transition-colors">
                 <div className="relative aspect-video rounded-xl overflow-hidden" style={stage}><NowPlayingView design={p} song={{ ...sampleSong(0), onAir: withoutSong(p) ? previewShow(p) : null }} /></div>

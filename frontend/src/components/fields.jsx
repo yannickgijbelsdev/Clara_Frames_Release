@@ -30,5 +30,5 @@ export const Toggle = ({ label, checked, onChange, testId }) => (
 );
 export const Color = ({ label, value, onChange }) => (
   <label className="flex items-center justify-between gap-3 text-[13px] font-medium text-zinc-700">{label}
-    <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-8 w-14 rounded-lg border border-zinc-200 cursor-pointer" /></label>
+    <input type="color" list="brand-colors" value={value} onChange={(e) => onChange(e.target.value)} className="h-8 w-14 rounded-lg border border-zinc-200 cursor-pointer" /></label>
 );

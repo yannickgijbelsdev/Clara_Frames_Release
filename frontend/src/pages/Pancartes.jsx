@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
-import { uid } from "@/lib/elementDefs";
+import { newCanvas, useBranding } from "@/lib/branding";
 import { BACKEND } from "@/lib/api";
 import LiveViewDialog from "@/components/LiveViewDialog";
 
@@ -22,6 +22,7 @@ export default function Pancartes() {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const branding = useBranding();
   const [liveItem, setLiveItem] = useState(null);
   const [sourceValues, setSourceValues] = useState({});
 
@@ -38,13 +39,12 @@ export default function Pancartes() {
   const create = async () => {
     if (!name.trim()) return;
     const { data } = await api.post("/pancartes", {
-      name: name.trim(), width: 1920, height: 1080, background: { color: "#0b1020" }, workspace_id: current,
-      elements: [
-        { id: uid(), type: "text", x: 140, y: 760, w: 1100, h: 140, rotation: 0, opacity: 1,
+      name: name.trim(), width: 1920, height: 1080, workspace_id: current, ...newCanvas([
+        { x: 140, y: 760, w: 1100, h: 140,
           props: { name: "title", text: "Jane Doe" }, style: { color: "#ffffff", fontSize: 96, fontWeight: 800, fontFamily: "'Outfit', sans-serif" } },
-        { id: uid(), type: "text", x: 140, y: 900, w: 1100, h: 90, rotation: 0, opacity: 1,
+        { x: 140, y: 900, w: 1100, h: 90,
           props: { name: "subtitle", text: "Host" }, style: { color: "#c9d0ee", fontSize: 52, fontWeight: 500, fontFamily: "'Plus Jakarta Sans', sans-serif" } },
-      ],
+      ], branding),
     });
     setOpen(false); setName("");
     nav(`/overlays/${data.id}`);

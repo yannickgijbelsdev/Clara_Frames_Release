@@ -561,6 +561,27 @@ class WorkspaceInput(BaseModel):
     name: str
     color: str = "#5f6da6"
 
+BrandColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+BrandLogo = Annotated[str, Field(max_length=2000, pattern=r"^(https?://[^\s\"'<>\\]+)?$")]
+BrandFont = Annotated[str, Field(max_length=200, pattern=r"^[^;{}<>\\]*$")]
+
+class BrandingInput(BaseModel):
+    """The colours, logo and fonts of an environment. frontend/src/lib/branding.js puts them in what is new."""
+    background: BrandColor
+    main: BrandColor
+    accent: BrandColor
+    text: BrandColor
+    soft: BrandColor
+    extra: List[BrandColor] = Field([], max_length=8)
+    logo: BrandLogo = ""
+    logoRatio: float = Field(0, ge=0, le=50)  # width / height, 0: not known
+    logoLight: BrandLogo = ""  # for on a light background
+    logoLightRatio: float = Field(0, ge=0, le=50)
+    logoOn: bool = True  # in the corner of new designs that fill the screen
+    logoPlace: Literal["left", "right"] = "right"
+    titleFont: BrandFont = ""
+    textFont: BrandFont = ""
+
 # ---------------------------------------------------------------------------
 # Auth endpoints
 # ---------------------------------------------------------------------------
@@ -819,6 +840,21 @@ async def create_workspace(body: WorkspaceInput, user: dict = Depends(allow("edi
 @api_router.put("/workspaces/{ws_id}")
 async def update_workspace(ws_id: str, body: WorkspaceInput, user: dict = Depends(allow("edit"))):
     await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, {"$set": {"name": body.name, "color": body.color}})
+    return {"ok": True}
+
+async def _save_branding(ws_id: str, user: dict, change: dict):
+    done = await db.workspaces.update_one({"id": ws_id, "user_id": user["id"]}, change)
+    if not done.matched_count:
+        raise HTTPException(status_code=404, detail="Environment not found")
+
+@api_router.put("/workspaces/{ws_id}/branding")
+async def set_branding(ws_id: str, body: BrandingInput, user: dict = Depends(allow("edit"))):
+    await _save_branding(ws_id, user, {"$set": {"branding": body.model_dump()}})
+    return body
+
+@api_router.delete("/workspaces/{ws_id}/branding")
+async def remove_branding(ws_id: str, user: dict = Depends(allow("edit"))):
+    await _save_branding(ws_id, user, {"$unset": {"branding": ""}})
     return {"ok": True}
 
 @api_router.delete("/workspaces/{ws_id}")

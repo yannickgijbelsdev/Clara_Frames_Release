@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
+import { newCanvas, useBranding } from "@/lib/branding";
 import AppLayout from "@/components/AppLayout";
 import { EmptyState } from "@/components/shell/Overview";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
@@ -22,6 +23,7 @@ export default function Scenes() {
   const [open, setOpen] = useState(params.get("new") === "1"); // opened from the dashboard
 
   const [name, setName] = useState("");
+  const branding = useBranding();
   const [liveScene, setLiveScene] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
   const [renameVal, setRenameVal] = useState("");
@@ -33,11 +35,10 @@ export default function Scenes() {
   const create = async () => {
     if (!name.trim()) return;
     const { data } = await api.post("/scenes", {
-      name: name.trim(), width: 1920, height: 1080, background: { color: "#0b1020" }, workspace_id: current,
-      elements: [
-        { id: crypto.randomUUID(), type: "text", x: 120, y: 120, w: 900, h: 120, rotation: 0, opacity: 1,
+      name: name.trim(), width: 1920, height: 1080, workspace_id: current, ...newCanvas([
+        { x: 120, y: 120, w: 900, h: 120,
           props: { name: "title", text: "LIVE NOW" }, style: { color: "#ffffff", fontSize: 84, fontWeight: 800, fontFamily: "'Outfit', sans-serif" } },
-      ],
+      ], branding),
     });
     setOpen(false); setName("");
     nav(`/scenes/${data.id}`);

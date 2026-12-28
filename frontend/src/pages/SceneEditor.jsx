@@ -16,7 +16,8 @@ import BackgroundPanel from "@/components/scene/BackgroundPanel";
 import FlowPanel from "@/components/scene/FlowPanel";
 import VmixButton, { copyText } from "@/components/scene/VmixButton";
 import { injectFontFaces } from "@/lib/fonts";
-import { templates, uid } from "@/lib/elementDefs";
+import { logoFor, newElement, useBranding } from "@/lib/branding";
+import { uid } from "@/lib/elementDefs";
 import { flowOverlayIds } from "@/lib/flow";
 import { fixScene, itemOf, keepInside, placeNew, sceneProblems, useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
@@ -53,6 +54,7 @@ export default function SceneEditor() {
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ws = scene?.workspace_id;
+  const branding = useBranding(ws);
   useEffect(() => {
     if (!ws) return undefined;
     const load = (path, put) => api.get(`/${path}?workspace_id=${ws}`).then(({ data }) => put(data)).catch(() => {});
@@ -140,7 +142,7 @@ export default function SceneEditor() {
 
       <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_290px] gap-4 items-start">
         <div className="clara-card p-4 space-y-3 order-2 lg:order-none" data-testid="scene-contents">
-          <AddMenu onAdd={(type) => addEl(templates[type]())} onAddFlow={addFlow} />
+          <AddMenu logo={!!logoFor(branding)} onAdd={(type) => addEl(newElement(type, branding))} onAddFlow={addFlow} />
           <div className="space-y-1">
             {/* Flows always lie on top of the elements, so they come first. */}
             {placements.map((pl) => (

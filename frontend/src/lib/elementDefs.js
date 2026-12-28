@@ -1,4 +1,4 @@
-import { Type, Clock, Image as ImageIcon, CalendarClock, Disc3, Radio, MonitorPlay, ScrollText, MessageCircle } from "lucide-react";
+import { BadgeCheck, Type, Clock, Image as ImageIcon, CalendarClock, Disc3, Radio, MonitorPlay, ScrollText, MessageCircle } from "lucide-react";
 
 export const FONTS = ["'Outfit', sans-serif", "'Plus Jakarta Sans', sans-serif", "'JetBrains Mono', monospace", "Arial", "Georgia", "Impact"];
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
@@ -39,10 +39,13 @@ export const TOOLS = [
   { type: "ticker", label: "Ticker", icon: ScrollText },
 ];
 
+// Only there when the branding has a logo; makes a picture (newElement in lib/branding.js).
+export const LOGO_TOOL = { type: "logo", label: "Logo", icon: BadgeCheck };
+
 // How the add menu of the scene editor is ordered. A type that is not named
 // here still shows up, under "More".
 const GROUPS = [
-  ["Basics", ["text", "image", "clock"]],
+  ["Basics", ["text", "image", "logo", "clock"]],
   ["Live", ["now_playing", "ticker", "messages", "api_field"]],
 ];
 export function toolGroups(tools = TOOLS) {

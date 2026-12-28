@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Film, Plus } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { toolGroups } from "@/lib/elementDefs";
+import { LOGO_TOOL, TOOLS, toolGroups } from "@/lib/elementDefs";
 
 /** One button that holds everything you can put in a scene. */
-export default function AddMenu({ onAdd, onAddFlow }) {
+export default function AddMenu({ logo, onAdd, onAddFlow }) {
   const [open, setOpen] = useState(false);
   const pick = (fn) => { setOpen(false); fn(); };
-  const groups = toolGroups().map((g) => ({ ...g, tools: g.tools.map((t) => ({ ...t, run: () => onAdd(t.type) })) }));
+  const groups = toolGroups(logo ? [...TOOLS, LOGO_TOOL] : TOOLS).map((g) => ({ ...g, tools: g.tools.map((t) => ({ ...t, run: () => onAdd(t.type) })) }));
   groups[groups.length - 1].tools.unshift({ type: "flow", label: "Flow", icon: Film, run: onAddFlow });
 
   return (

@@ -32,6 +32,11 @@ export function WorkspaceProvider({ children }) {
     await api.put(`/workspaces/${id}`, { name, color });
     setList((l) => l.map((w) => (w.id === id ? { ...w, name, color } : w)));
   };
+  /** Null takes the branding away. */
+  const saveBranding = async (id, branding) => {
+    const saved = branding ? (await api.put(`/workspaces/${id}/branding`, branding)).data : (await api.delete(`/workspaces/${id}/branding`), null);
+    setList((l) => l.map((w) => (w.id === id ? { ...w, branding: saved } : w)));
+  };
   const deleteWs = async (id) => {
     await api.delete(`/workspaces/${id}`);
     setList((l) => {
@@ -43,7 +48,7 @@ export function WorkspaceProvider({ children }) {
 
   const currentWs = list.find((w) => w.id === current) || null;
   return (
-    <Ctx.Provider value={{ list, current, currentWs, setCurrent, createWs, renameWs, deleteWs, reload: load }}>
+    <Ctx.Provider value={{ list, current, currentWs, setCurrent, createWs, renameWs, saveBranding, deleteWs, reload: load }}>
       {children}
     </Ctx.Provider>
   );

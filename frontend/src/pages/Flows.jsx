@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
+import { useBranded } from "@/lib/branding";
 import { createFromTemplate } from "@/lib/nowNext";
 import { GUIDE_PRESETS, NEXT_PRESETS } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
@@ -30,8 +31,8 @@ import { useFlowData, useNow } from "@/lib/useFlowData";
 
 // Flows that come from a template, with their design and overlay.
 const TEMPLATES = {
-  next: { name: "Now and next", presets: NEXT_PRESETS, hint: "The presenter who is live and the one who comes after, with a button to show and take off." },
-  guide: { name: "Programme", presets: GUIDE_PRESETS, hint: "The shows of today or the whole week from Clara, page after page, with a button to show and take off." },
+  next: { name: "Now and next", hint: "The presenter who is live and the one who comes after, with a button to show and take off." },
+  guide: { name: "Programme", hint: "The shows of today or the whole week from Clara, page after page, with a button to show and take off." },
 };
 
 /** The overlays of a flow side by side, as wide as the time they get. */
@@ -57,7 +58,8 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const [what, setWhat] = useState("show");
   const [example, setExample] = useState(true);
   const [chosen, setChosen] = useState({});
-  const template = TEMPLATES[what], preset = template && (chosen[what] || template.presets[0]);
+  const presets = { next: useBranded(NEXT_PRESETS), guide: useBranded(GUIDE_PRESETS) }[what];
+  const template = TEMPLATES[what], preset = presets && (presets.find((p) => p.id === chosen[what]) || presets[0]);
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
   const scene = scenes.some((s) => s.id === picked) ? picked : scenes.length === 1 ? scenes[0].id : "";
@@ -98,7 +100,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
           </div>
           <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
             <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>
-          {template ? <TemplateSetup key={what} presets={template.presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
+          {template ? <TemplateSetup key={what} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
                 <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}

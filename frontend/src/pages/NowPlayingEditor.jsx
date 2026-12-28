@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
+import { brandDesign, useBranded, useBranding } from "@/lib/branding";
 import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { introStart } from "@/lib/nowPlayingEdit";
@@ -222,6 +223,8 @@ export default function NowPlayingEditor() {
     api.get(`/now-playing/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Design not found"); nav("/now-playing"); });
   }, [id, nav, reset]);
   const ws = design?.workspace_id;
+  const branding = useBranding(ws);
+  const presets = useBranded(PRESETS, ws);
   useEffect(() => {
     if (!ws) return undefined;
     api.get(`/sources?workspace_id=${ws}`).then(({ data }) => setSources(data)).catch(() => {});
@@ -337,9 +340,15 @@ export default function NowPlayingEditor() {
           </div>
           <PartsCard design={design} s={s} set={set} parts={parts} both={s.content === "both"} onShowing={(to) => { setPlaying(false); setTab(to === "song" ? "Cover" : "Presenter"); }} />
           <div className="clara-card p-4">
+            {branding && (
+              <div className="mb-4 pb-4 border-b border-zinc-100 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <SecondaryButton data-testid="np-brand" onClick={() => setDesign((d) => brandDesign(d, branding))}>Use the branding</SecondaryButton>
+                <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">Gives this design the colours, fonts and logo of your <Link to="/branding" className="text-brand-600 font-medium">branding</Link>. Places and movement stay.</p>
+              </div>
+            )}
             <div className="text-[13px] font-medium text-zinc-700 mb-2">Start again from</div>
             <div className="flex flex-wrap gap-2">
-              {[...PRESETS].sort((a, b) => (b.style.content === s.content) - (a.style.content === s.content)).map((p) => (
+              {[...presets].sort((a, b) => (b.style.content === s.content) - (a.style.content === s.content)).map((p) => (
                 <button key={p.id} type="button" title={p.hint} data-testid={`np-preset-${p.id}`} onClick={() => startFrom(p)}
                   className="h-8 px-3 rounded-full text-xs font-medium bg-zinc-100 text-zinc-600 hover:bg-zinc-200 transition-colors">{p.name}</button>
               ))}

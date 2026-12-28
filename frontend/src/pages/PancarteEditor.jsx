@@ -14,7 +14,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { ArrowLeft, Link2, Radio } from "lucide-react";
-import { templates, TOOLS, uid } from "@/lib/elementDefs";
+import { logoFor, newElement, useBranding } from "@/lib/branding";
+import { LOGO_TOOL, TOOLS } from "@/lib/elementDefs";
 import { BACKEND } from "@/lib/api";
 import UndoRedo from "@/components/UndoRedo";
 import LiveViewDialog from "@/components/LiveViewDialog";
@@ -52,6 +53,7 @@ export default function PancarteEditor() {
     return () => clearInterval(t);
   }, [pan?.workspace_id]);
 
+  const branding = useBranding(pan?.workspace_id);
   const sel = pan?.elements.find((e) => e.id === selId) || null;
 
   const updateEl = useCallback((elId, patch) => {
@@ -59,7 +61,7 @@ export default function PancarteEditor() {
   }, [setPan]);
   const updateProps = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, props: { ...e.props, ...patch } } : e) }));
   const updateStyle = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, style: { ...e.style, ...patch } } : e) }));
-  const addEl = (type) => { const el = placeNew(templates[type](), pan, safe); setPan((s) => ({ ...s, elements: [...s.elements, el] })); setSelId(el.id); };
+  const addEl = (type) => { const el = placeNew(newElement(type, branding), pan, safe); setPan((s) => ({ ...s, elements: [...s.elements, el] })); setSelId(el.id); };
   const delEl = () => { setPan((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== selId) })); setSelId(null); };
   const reorderEls = (arr) => setPan((s) => ({ ...s, elements: arr }));
   const toggleVisible = (elId) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, hidden: !e.hidden } : e) }));
@@ -83,7 +85,7 @@ export default function PancarteEditor() {
         <div className="clara-card p-4 h-fit">
           <div className="text-[12px] font-medium text-zinc-500 mb-2">Add element</div>
           <div className="space-y-1.5">
-            {TOOLS.map((t) => (
+            {(logoFor(branding) ? [...TOOLS, LOGO_TOOL] : TOOLS).map((t) => (
               <button key={t.type} data-testid={`add-${t.type}`} onClick={() => addEl(t.type)}
                 className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-700 hover:bg-zinc-50 border border-zinc-100 transition-colors">
                 <t.icon className="h-4 w-4 text-brand-600" />{t.label}
@@ -97,7 +99,7 @@ export default function PancarteEditor() {
           </div>
           <div className="mt-5 space-y-2">
             <Label className="text-[12px] font-medium text-zinc-500">Background</Label>
-            <input type="color" data-testid="bg-color" value={pan.background?.color || "#0b1020"}
+            <input type="color" list="brand-colors" data-testid="bg-color" value={pan.background?.color || "#0b1020"}
               onChange={(e) => setPan({ ...pan, background: { ...pan.background, color: e.target.value } })}
               className="w-full h-9 rounded-lg cursor-pointer border border-zinc-200" />
             <Label className="text-[12px] font-medium text-zinc-500 pt-1 block">Image / video background</Label>

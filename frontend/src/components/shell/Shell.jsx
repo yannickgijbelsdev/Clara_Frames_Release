@@ -10,6 +10,7 @@ import SearchPalette from "@/components/shell/SearchPalette";
 import { MenuSwitcher, RailSwitcher } from "@/components/shell/EnvironmentMenu";
 import { isActivePath, navGroups, navTestId } from "@/components/shell/nav";
 import ModeSwitch from "@/components/shell/ModeSwitch";
+import { brandColors, useBranding } from "@/lib/branding";
 import { useMode } from "@/lib/modes";
 import { LogoLockup } from "@/components/Logo";
 import { TopLoadingBar } from "@/components/TopLoadingBar";
@@ -43,6 +44,7 @@ export default function Shell() {
   const { user } = useAuth();
   const mode = useMode();
   const { current, createWs } = useWorkspace();
+  const branding = useBranding();
   const unread = useUnread(current, pathname);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -79,6 +81,8 @@ export default function Shell() {
   return (
     <TooltipProvider delayDuration={0}>
       <TopLoadingBar />
+      {/* The colour fields (components/fields.jsx) offer these first */}
+      <datalist id="brand-colors">{brandColors(branding).map((c) => <option key={c} value={c} />)}</datalist>
       <div className="h-screen flex flex-col overflow-hidden clara-canvas-bg lg:pl-[104px]" style={{ height: "100dvh" }}>
         <header className="h-20 shrink-0" data-testid="topbar">
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-full flex items-center gap-3">

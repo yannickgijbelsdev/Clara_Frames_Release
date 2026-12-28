@@ -34,6 +34,7 @@ import Sources from "@/pages/Sources";
 import MediaLibrary from "@/pages/MediaLibrary";
 import Overlays from "@/pages/Overlays";
 import Fonts from "@/pages/Fonts";
+import Branding from "@/pages/Branding";
 import Help from "@/pages/Help";
 import Settings from "@/pages/Settings";
 import Users from "@/pages/Users";
@@ -112,6 +113,7 @@ function App() {
                 <Route path="/media" element={<MediaLibrary />} />
                 <Route path="/assets" element={<Overlays />} />
                 <Route path="/fonts" element={<Fonts />} />
+                <Route path="/branding" element={<Branding />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/users" element={<Users />} />
                 <Route path="/help" element={<Help />} />

@@ -5,7 +5,7 @@ import { Upload, Loader2, X, Images, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function ImageUpload({ value, onChange, testid = "image-upload", previewClass = "h-16", accept = "image/*", maxMB = 10 }) {
+export function ImageUpload({ value, onChange, testid = "image-upload", previewClass = "h-16", preview = true, accept = "image/*", maxMB = 10 }) {
   const ref = useRef(null);
   const [loading, setLoading] = useState(false);
   const [libOpen, setLibOpen] = useState(false);
@@ -55,7 +55,7 @@ export function ImageUpload({ value, onChange, testid = "image-upload", previewC
           <Images className="h-4 w-4" />
         </button>
       </div>
-      {value && (
+      {value && preview && (
         <div className="relative inline-block">
           {isVideo
             ? <video src={value} muted loop autoPlay playsInline className={`${previewClass} rounded-lg object-cover border border-zinc-200 bg-zinc-50`} />

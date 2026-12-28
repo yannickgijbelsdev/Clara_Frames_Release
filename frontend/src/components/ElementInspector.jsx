@@ -291,7 +291,7 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
         <>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1.5"><Label>Font size</Label><Input type="number" value={sel.style.fontSize || 40} onChange={(e) => updateStyle({ fontSize: parseInt(e.target.value) || 40 })} className="text-sm" /></div>
-            <div className="space-y-1.5"><Label>Color</Label><input type="color" value={sel.style.color || "#ffffff"} onChange={(e) => updateStyle({ color: e.target.value })} className="w-full h-9 rounded-lg border border-zinc-200 cursor-pointer" data-testid="prop-color" /></div>
+            <div className="space-y-1.5"><Label>Color</Label><input type="color" list="brand-colors" value={sel.style.color || "#ffffff"} onChange={(e) => updateStyle({ color: e.target.value })} className="w-full h-9 rounded-lg border border-zinc-200 cursor-pointer" data-testid="prop-color" /></div>
           </div>
           <div className="space-y-1.5"><Label>Font</Label>
             <Select value={sel.style.fontFamily || FONTS[0]} onValueChange={(v) => updateStyle({ fontFamily: v })}>
@@ -318,7 +318,7 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
           </div>
           <div className="space-y-1.5"><Label>Background</Label>
             <div className="flex gap-2 items-center">
-              <input type="color" value={sel.style.backgroundColor || "#000000"} onChange={(e) => updateStyle({ backgroundColor: e.target.value })} className="h-9 w-14 rounded-lg border border-zinc-200 cursor-pointer" />
+              <input type="color" list="brand-colors" value={sel.style.backgroundColor || "#000000"} onChange={(e) => updateStyle({ backgroundColor: e.target.value })} className="h-9 w-14 rounded-lg border border-zinc-200 cursor-pointer" />
               <SecondaryButton onClick={() => updateStyle({ backgroundColor: undefined })} className="text-xs py-1.5">Clear</SecondaryButton>
             </div></div>
         </>
