@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
-import VUMeter, { BLUE, useBallistics } from "@/components/VUMeter";
+import VUMeter, { BLUE, RED, useBallistics } from "@/components/VUMeter";
 import { RowButton } from "@/components/shell/Overview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -19,12 +19,12 @@ const signed = (v, unit = "dB") => `${v > 0 ? "+" : ""}${v} ${unit}`;
 const TRACK = "bg-black/10";
 
 /** One bar in the style of the other sound meters, that hangs from the top or moves out of the middle. `value` is 0..1, from the middle -1..1. */
-function Change({ value, middle = false }) {
+function Change({ value, middle = false, color = BLUE }) {
   const size = useBallistics(Math.abs(value)) * (middle ? 50 : 100);
   const place = !middle ? { top: 0 } : value < 0 ? { top: "50%" } : { bottom: "50%" };
   return (
     <div className={`relative h-full w-full overflow-hidden rounded-[2px] ${TRACK}`}>
-      <div className="absolute inset-x-0" style={{ ...place, height: `${size}%`, backgroundColor: BLUE }} />
+      <div className="absolute inset-x-0" style={{ ...place, height: `${size}%`, backgroundColor: color }} />
       {middle && <div className="absolute inset-x-0 top-1/2 h-px bg-zinc-400" />}
     </div>
   );
@@ -40,7 +40,9 @@ function Display({ title, value, wide, children }) {
   );
 }
 
-function Meters({ meters, on }) {
+const Dot = ({ color, className = "" }) => <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${className}`} style={{ backgroundColor: color }} />;
+
+function Meters({ meters, on, limiters }) {
   const m = on ? meters || {} : {};
   const shown = (v) => (on && meters ? v : "–");
   const [inside, outside] = [m.in || [-90, -90], m.out || [-90, -90]];
@@ -55,8 +57,15 @@ function Meters({ meters, on }) {
           <Display title="Sound" value={loudest(inside)}>{Sound({ db: inside })}</Display>
           <Display title="Level" value={shown(signed(Number(level.toFixed(1))))}><Change middle value={level / 20} /></Display>
         </Group>
-        <Group title="Compression in dB">
-          {BANDS.map(([name], i) => <Display key={name} wide title={name} value={shown(less(m.bands?.[i]))}><Change value={(m.bands?.[i] || 0) / 18} /></Display>)}
+        <Group title={limiters ? <><Dot color={BLUE} />Compression<Dot color={RED} className="ml-3" />Limiter</> : "Compression in dB"}>
+          {BANDS.map(([name], i) => (
+            <Display key={name} wide title={name} value={!limiters ? shown(less(m.bands?.[i])) : <>{shown(less(m.bands?.[i]))}<span className="mx-1 text-zinc-300">|</span><span className="text-rose-600">{shown(less(m.band_limits?.[i]))}</span></>}>
+              <div className="flex h-full gap-1">
+                <div className="flex-[2]"><Change value={(m.bands?.[i] || 0) / 18} /></div>
+                {limiters && <div className="flex-1"><Change color={RED} value={(m.band_limits?.[i] || 0) / 12} /></div>}
+              </div>
+            </Display>
+          ))}
         </Group>
         <Group title="Going out">
           <Display title="Limiter" value={shown(less(m.limit))}><Change value={(m.limit || 0) / 12} /></Display>
@@ -106,6 +115,7 @@ export default function SoundProcessor({ name, settings, onChange, useMeters, li
   const own = (changes) => ({ ...form, ...changes, preset: "custom" });
   const band = (i, changes) => own({ bands: form.bands.map((b, n) => (n === i ? { ...b, ...changes } : b)) });
   const off = !form.on;
+  const limiters = form.bands[0].limit !== undefined; // a Studio from before 0.13 has none
 
   const { current } = useWorkspace();
   const [mine, setMine] = useState([]);
@@ -168,7 +178,7 @@ export default function SoundProcessor({ name, settings, onChange, useMeters, li
             </div>
           )}
         </div>
-        <Meters meters={meters} on={form.on && live} />
+        <Meters meters={meters} on={form.on && live} limiters={limiters} />
         <div className={`space-y-6 ${off ? "opacity-50" : ""}`}>
           <div className="grid gap-x-5 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
             {BANDS.map(([title, range], i) => (
@@ -176,6 +186,7 @@ export default function SoundProcessor({ name, settings, onChange, useMeters, li
                 <div><div className="text-[13px] font-semibold text-zinc-900">{title}</div><div className="text-[11px] text-zinc-500">{range}</div></div>
                 <Knob label="Compression" name={`Compression of ${title}`} disabled={off} min={0} max={100} step={1} value={form.bands[i].amount} text={Math.round(form.bands[i].amount)} onChange={(amount) => show(band(i, { amount }))} onCommit={(amount) => save(band(i, { amount }))} />
                 <Knob label="Volume" name={`Volume of ${title}`} disabled={off} min={-9} max={9} step={0.5} value={form.bands[i].gain} text={signed(form.bands[i].gain)} onChange={(gain) => show(band(i, { gain }))} onCommit={(gain) => save(band(i, { gain }))} />
+                {limiters && <Knob label="Limiter" name={`Limiter of ${title}`} disabled={off} min={-30} max={0} step={0.5} value={form.bands[i].limit} text={form.bands[i].limit ? `${form.bands[i].limit} dB` : "Off"} onChange={(limit) => show(band(i, { limit }))} onCommit={(limit) => save(band(i, { limit }))} />}
               </div>
             ))}
           </div>
@@ -189,7 +200,7 @@ export default function SoundProcessor({ name, settings, onChange, useMeters, li
             <label className="flex items-center gap-3 text-sm text-zinc-700"><Switch checked={form.level} disabled={off} onCheckedChange={(level) => save(own({ level }))} />Even out quiet and loud sources</label>
             <label className="flex items-center gap-3 text-sm text-zinc-700"><Switch checked={form.rumble} disabled={off} onCheckedChange={(rumble) => save(own({ rumble }))} />Remove rumble under 35 Hz</label>
           </div>
-          <p className="text-[12px] text-zinc-500">The limiter always works, also when this is off. Nothing goes out louder than -1 dB.</p>
+          <p className="text-[12px] text-zinc-500">{limiters && "The limiter of a band stops every peak in it above the level that you choose. "}The limiter at the end always works, also when this is off. Nothing goes out louder than -1 dB.</p>
         </div>
       </DialogContent>
     </Dialog>

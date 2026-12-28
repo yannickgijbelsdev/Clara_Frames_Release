@@ -64,13 +64,41 @@ def test_only_the_loud_band_is_turned_down():
     assert cut[0] > 6 and max(cut[1:]) < 0.5
 
 
+def test_the_limiter_of_a_band():
+    t = np.arange(RATE * 6) / RATE
+    bass, treble = 0.5 * np.sin(2 * np.pi * 70 * t), 0.05 * np.sin(2 * np.pi * 9000 * t)
+    bands = [{"amount": 0, "gain": 0, "limit": -20}] + [{"amount": 0, "gain": 0}] * 4
+    out, stats = play(Processor({**ON, "level": False, "loudness": None, "bands": bands}), np.stack([bass + treble] * 2))
+    end = np.abs(np.fft.rfft(out[0, -RATE:])) / RATE * 2
+    assert 0.09 < end[70] <= 0.102                              # -20 dB
+    assert abs(end[9000] - 0.05) < 0.0005                       # the other bands do not notice
+    assert end[210] < end[70] * 0.01                            # and it does not distort
+    assert abs(stats[-1]["band_limits"][0] - 14) < 0.8 and max(stats[-1]["band_limits"][1:]) == 0
+
+
+def test_no_peak_of_a_band_gets_through():
+    bands = [{"amount": 50, "gain": 3, "limit": -25}] * BANDS
+    sound = music(12, 1.0)
+    sound[:, RATE * 8::9001] = 3
+    processor = Processor({**ON, "width": 150, "bands": bands})
+    peaks, limiter = [], processor._band_limiter
+
+    def watch(*args):
+        out = limiter(*args)
+        peaks.append(np.abs(out[0]).max())
+        return out
+    processor._band_limiter = watch
+    play(processor, sound)
+    assert 10 ** (-26 / 20) < max(peaks) <= 10 ** (-25 / 20) + 1e-9
+
+
 def test_changing_settings_does_not_click():
     t = np.arange(RATE * 6) / RATE
     sound, processor = np.stack([0.2 * np.sin(2 * np.pi * 200 * t)] * 2), Processor({})
     pieces = []
     for i in range(0, sound.shape[1], RATE):
         pieces.append(play(processor, sound[:, i:i + RATE])[0])
-        processor.set({**ON, "width": 60, "bands": [{"amount": i // RATE * 20, "gain": 3 - i // RATE}] * BANDS} if i % (2 * RATE) else {}, 1 - i / RATE / 10)
+        processor.set({**ON, "width": 60, "bands": [{"amount": i // RATE * 20, "gain": 3 - i // RATE, "limit": -4 * (i // RATE)}] * BANDS} if i % (2 * RATE) else {}, 1 - i / RATE / 10)
     steps = np.abs(np.diff(np.concatenate(pieces, axis=1)[0], 2))
     assert steps[RATE // 2:].max() < 0.004
 
@@ -84,8 +112,8 @@ def test_strange_sound_does_no_harm():
 
 
 def test_only_settings_that_exist():
-    assert clean({"width": 900, "bands": [{"amount": 500, "gain": -99}] * 5})["bands"][0] == {"amount": 100, "gain": -9}
+    assert clean({"width": 900, "bands": [{"amount": 500, "gain": -99}] * 5})["bands"][0] == {"amount": 100, "gain": -9, "limit": 0}
     assert clean({"on": True}, {"loudness": None})["loudness"] is None
-    for bad in ({"loudness": -3}, {"bands": []}, {"bands": [1] * 5}, {"width": "x"}, {"width": float("nan")}, {"bands": 7}):
+    for bad in ({"loudness": -3}, {"bands": []}, {"bands": [1] * 5}, {"width": "x"}, {"width": float("nan")}, {"bands": 7}, {"bands": [{"amount": 1, "gain": 1, "limit": "x"}] * 5}):
         with pytest.raises(ValueError):
             clean(bad)

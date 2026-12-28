@@ -208,7 +208,7 @@ def test_the_sound_processing_of_a_broadcast(api, victim, attacker):
     sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
     address = f"/api/cloud/streams/{sid}/processing"
     assert victim.get("/api/cloud").json()["streams"][0]["processing"]["on"] is False
-    bands = [{"amount": 70, "gain": 2}] * 5
+    bands = [{"amount": 70, "gain": 2, "limit": -12}] * 5
     saved = victim.put(address, json={"on": True, "loudness": None, "bands": bands}).json()["processing"]
     assert saved["on"] and saved["loudness"] is None and saved["bands"] == bands
     victim.post(f"/api/cloud/streams/{sid}/start")
@@ -217,6 +217,9 @@ def test_the_sound_processing_of_a_broadcast(api, victim, attacker):
     assert running.spec["processing"] == saved
     victim.put(address, json={"loudness": -14})
     assert running.settings["loudness"] == -14 and running.settings["bands"] == bands
+    # A page from before there were limiters in the bands does not send them.
+    old = [{"amount": 70, "gain": 2}] * 5
+    assert victim.put(address, json={"bands": old}).json()["processing"]["bands"][0]["limit"] == 0
     for bad in ({"loudness": -3}, {"bands": bands[:2]}, {"bands": [{"amount": 1}] * 5}, {"bands": bands * 2}):
         assert victim.put(address, json=bad).status_code in (400, 422)
     assert attacker.put(address, json={"on": False}).status_code == 404
@@ -225,7 +228,7 @@ def test_the_sound_processing_of_a_broadcast(api, victim, attacker):
 
 def test_own_presets_for_the_sound(api, victim, attacker):
     ws = victim.get("/api/workspaces").json()[0]["id"]
-    preset = {"name": " Kerst ", "workspace_id": ws, "loudness": -14, "width": 120, "bands": [{"amount": 70, "gain": 2}] * 5}
+    preset = {"name": " Kerst ", "workspace_id": ws, "loudness": -14, "width": 120, "bands": [{"amount": 70, "gain": 2, "limit": -12}] * 5}
     saved = victim.post("/api/sound-presets", json=preset).json()
     assert saved["name"] == "Kerst" and saved["loudness"] == -14 and "on" not in saved
     again = victim.post("/api/sound-presets", json={**preset, "loudness": None}).json()

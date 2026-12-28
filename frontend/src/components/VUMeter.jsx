@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 // that fill from the bottom, with a small red cap when the signal peaks.
 // `left`/`right` are 0..1. VU-style ballistics: fast attack, slow release.
 export const BLUE = "#5f6da6"; // Clara Frames brand-600
-const RED = "#e11d48";
+export const RED = "#e11d48";
 const PEAK = 0.85; // fraction of the bar where the red zone begins
 
 /** Follows `target` (0..1) like the needle of a meter: up fast, down slowly. */

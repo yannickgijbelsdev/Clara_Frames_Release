@@ -5352,6 +5352,7 @@ async def set_cloud_volume(sid: str, body: CloudVolume, user: dict = Depends(all
 class CloudBand(BaseModel):
     amount: float
     gain: float
+    limit: float = 0    # dB. 0: no limiter
 
 class CloudProcessing(BaseModel):
     on: Optional[bool] = None
