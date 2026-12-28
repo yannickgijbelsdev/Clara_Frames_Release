@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import ClaraTarget from "@/components/ClaraTarget";
+import Conversations, { ConversationsDialog } from "@/components/Conversations";
 import CloudStreams from "@/components/CloudStreams";
 import LiveCamera from "@/components/LiveCamera";
 import OperatorPanels from "@/components/OperatorPanels";
@@ -740,6 +741,8 @@ export default function Studio({ operator = false }) {
             )}
           </Section>
 
+          {state.clips && state.inputs.length > 0 && <Conversations state={state} send={send} onEdit={() => setDialog({ type: "clips" })} />}
+
           <div className="grid items-start gap-6 lg:grid-cols-3">
             <Section title="Outputs" hint={state.encoder?.error || "Start one or more at the same time."}
               actions={<SecondaryButton className="!h-9" onClick={() => setDialog({ type: "output" })} data-testid="studio-add-output">Add output</SecondaryButton>}>
@@ -779,6 +782,7 @@ export default function Studio({ operator = false }) {
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
           {dialog?.type === "auto" && <AutoCutDialog state={state} place={dialog.id} onClose={close} send={send} />}
           {dialog?.type === "talk" && <TalkDialog state={state} onClose={close} send={send} />}
+          {dialog?.type === "clips" && <ConversationsDialog state={state} onClose={close} send={send} />}
           {dialog?.type === "settings" && <SettingsDialog state={state} onClose={close} send={send} />}
         </>
       )}

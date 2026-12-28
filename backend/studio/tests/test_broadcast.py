@@ -208,10 +208,7 @@ def test_picture_and_sound_stay_together(engine, tmp_path, monkeypatch, slow):
         push = Output.push
         monkeypatch.setattr(Output, "push", lambda self, sample, is_video: threading.Timer(
             slow, push, (self, sample, True)).start() if is_video else push(self, sample, False))
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1280x720:r=25:d=20",
-                    "-f", "lavfi", "-i", "sine=1000:r=48000:d=20",
-                    "-vf", "drawbox=c=white:t=fill:enable='lt(mod(t,2),0.2)'", "-af", "volume='if(lt(mod(t,2),0.2),1,0)':eval=frame",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac", "-f", "mpegts", str(tmp_path / "sync.ts")], check=True)
+    sync_video(tmp_path / "sync.ts")
     server = serve(tmp_path)
     cam = engine.add_input("url", "Sync", device=f"http://127.0.0.1:{server.server_port}/sync.ts")
     assert wait_for(lambda: state_of(engine, "inputs", cam)["state"] == "running")
@@ -222,7 +219,20 @@ def test_picture_and_sound_stay_together(engine, tmp_path, monkeypatch, slow):
     file = state_of(engine, "outputs", rec)["file"]
     engine.stop_output(rec)
     server.shutdown()
-    raw = lambda *a: subprocess.check_output(["ffmpeg", "-v", "error", "-i", file, *a, "-"])  # noqa: E731
+    assert max(map(abs, sound_after_picture(file))) <= 0.06
+
+
+def sync_video(file):
+    """A flash and a beep, every two seconds."""
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1280x720:r=25:d=20",
+                    "-f", "lavfi", "-i", "sine=1000:r=48000:d=20",
+                    "-vf", "drawbox=c=white:t=fill:enable='lt(mod(t,2),0.2)'", "-af", "volume='if(lt(mod(t,2),0.2),1,0)':eval=frame",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "aac", "-f", "mpegts", str(file)], check=True)
+
+
+def sound_after_picture(file) -> list:
+    """How many seconds each beep comes after its flash."""
+    raw = lambda *a: subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(file), *a, "-"])  # noqa: E731
     light = raw("-vf", "scale=1:1", "-r", "25", "-f", "rawvideo", "-pix_fmt", "gray")
     sound = array.array("h", raw("-ac", "1", "-ar", "8000", "-f", "s16le"))
     flashes = [i / 25 for i in range(1, len(light)) if light[i] > 100 >= light[i - 1]]
@@ -231,7 +241,7 @@ def test_picture_and_sound_stay_together(engine, tmp_path, monkeypatch, slow):
     assert len(flashes) >= 3
     gaps = [min((b - f for b in beeps), key=abs) for f in flashes[1:-1]]
     print("sound after picture, in seconds:", gaps)
-    assert max(map(abs, gaps)) <= 0.06, (flashes, beeps)
+    return gaps
 
 
 def test_overlay_is_see_through(engine, tmp_path):

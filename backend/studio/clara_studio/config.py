@@ -22,6 +22,8 @@ DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], 
             "volume": 1.0, "muted": False,      # of the whole broadcast
             "talk": {"on": True, "mics": None, "threshold": -40, "quiet": 3, "after_cut": 300},
             "vmix": {"host": "127.0.0.1", "links": {}, "wide": "", "min_shot": 4, "threshold": -40, "fade": False},
+            # Records conversations by itself, from this number of people that speak. cameras and sounds None: chosen by the Studio. keep_days 0: for ever.
+            "clips": {"on": False, "cameras": None, "sounds": None, "people": 1, "window": 30, "quiet": 20, "keep_days": 14},
             "clara": [],  # connected sites of Clara: id, name, key
             "frames": None,  # the account in Clara Frames that hears what is live: url, key, account
             "transition_ms": 500, "record_dir": ""}
