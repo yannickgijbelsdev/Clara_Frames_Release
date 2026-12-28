@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { SecondaryButton } from "@/components/PrimaryButton";
+import { SafeAreaBar } from "@/components/SafeArea";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
 import { injectFontFaces } from "@/lib/fonts";
@@ -17,6 +18,7 @@ import { templates, TOOLS, uid } from "@/lib/elementDefs";
 import { BACKEND } from "@/lib/api";
 import UndoRedo from "@/components/UndoRedo";
 import LiveViewDialog from "@/components/LiveViewDialog";
+import { fixScene, placeNew, sceneProblems, useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
@@ -32,6 +34,7 @@ export default function PancarteEditor() {
   const [formsList, setFormsList] = useState([]);
   const [selId, setSelId] = useState(null);
   const [liveOpen, setLiveOpen] = useState(false);
+  const [safe, setSafe] = useSafeArea();
 
   useEffect(() => {
     api.get(`/pancartes/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Overlay not found"); nav("/overlays"); });
@@ -56,7 +59,7 @@ export default function PancarteEditor() {
   }, [setPan]);
   const updateProps = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, props: { ...e.props, ...patch } } : e) }));
   const updateStyle = (patch) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === selId ? { ...e, style: { ...e.style, ...patch } } : e) }));
-  const addEl = (type) => { const el = templates[type](); setPan((s) => ({ ...s, elements: [...s.elements, el] })); setSelId(el.id); };
+  const addEl = (type) => { const el = placeNew(templates[type](), pan, safe); setPan((s) => ({ ...s, elements: [...s.elements, el] })); setSelId(el.id); };
   const delEl = () => { setPan((s) => ({ ...s, elements: s.elements.filter((e) => e.id !== selId) })); setSelId(null); };
   const reorderEls = (arr) => setPan((s) => ({ ...s, elements: arr }));
   const toggleVisible = (elId) => setPan((s) => ({ ...s, elements: s.elements.map((e) => e.id === elId ? { ...e, hidden: !e.hidden } : e) }));
@@ -129,8 +132,9 @@ export default function PancarteEditor() {
 
         {/* canvas */}
         <div className="bg-zinc-100 rounded-3xl clara-soft p-4">
+          <SafeAreaBar size={pan} safe={safe} onChange={setSafe} problems={sceneProblems(pan, safe.margin)} onFix={() => setPan((s) => fixScene(s, safe.margin))} />
           <div className="rounded-2xl overflow-hidden ring-1 ring-zinc-300 shadow-inner">
-            <SceneCanvas scene={pan} editable selectedId={selId} onSelect={setSelId} onUpdate={updateEl} sourceValues={sourceValues} />
+            <SceneCanvas scene={pan} editable safe={safe} selectedId={selId} onSelect={setSelId} onUpdate={updateEl} sourceValues={sourceValues} />
           </div>
           <p className="text-xs text-zinc-400 mt-2 text-center">Overlay {pan.width}×{pan.height} · click an element to edit · drag the corner to resize</p>
         </div>

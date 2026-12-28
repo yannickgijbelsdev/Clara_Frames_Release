@@ -5,6 +5,7 @@ import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { ImageUpload } from "@/components/ImageUpload";
 import LiveViewDialog from "@/components/LiveViewDialog";
+import { SafeAreaBar, SafeAreaGrid } from "@/components/SafeArea";
 import NowPlayingView from "@/components/NowPlayingView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import UndoRedo from "@/components/UndoRedo";
@@ -14,6 +15,8 @@ import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { moveWithTemplate } from "@/lib/nowNext";
+import { designProblems, fixDesign, partsOf } from "@/lib/nowPlayingParts";
+import { dragTo, useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
@@ -187,6 +190,8 @@ export default function NowPlayingEditor() {
   const [tab, setTab] = useState("Cover");
   const [live, setLive] = useState(false);
   const [playing, setPlaying] = useState(false); // the preview changes by itself, as on air
+  const [safe, setSafe] = useSafeArea();
+  const [lines, setLines] = useState({}); // of the grid, that the dragged part sits on
   const preview = useRef(null);
   const drag = useRef(null);
 
@@ -269,11 +274,13 @@ export default function NowPlayingEditor() {
     const r = preview.current.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100 };
   };
+  const problems = designProblems(design, s, safe.margin);
+  const partFor = (keys) => partsOf(design, s).find((x) => x.keys[0] === keys[0]);
   const grab = (e) => {
     const p = at(e);
     if (s.content === "schedule") {
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { p, keys: ["gX", "gY"], from: [s.gX, s.gY] };
+      drag.current = { p, keys: ["gX", "gY"], part: partFor(["gX"]), from: [s.gX, s.gY] };
       return;
     }
     if (showing === "presenter" && !playing) {
@@ -286,19 +293,32 @@ export default function NowPlayingEditor() {
       const keys = onNextPhoto ? ["nPhotoX", "nPhotoY"] : onNextText ? ["nTextX", "nTextY"] : onBar ? ["barX", "barY"] : s.showPhoto && far < design.height * s.photoSize / 200 ? ["photoX", "photoY"] : ["pTextX", "pTextY"];
       if (next) setTab(onNextPhoto || onNextText ? "Next" : "Presenter");
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { p, keys, from: keys.map((k) => s[k]) };
+      drag.current = { p, keys, part: partFor(keys), from: keys.map((k) => s[k]) };
       return;
     }
     const dx = (p.x - s.coverX) / 100 * design.width, dy = (p.y - s.coverY) / 100 * design.height;
     const onCover = s.showCover && (!s.showText || Math.hypot(dx, dy) < design.height * s.coverSize / 200);
     if (!onCover && !s.showText) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { p, keys: onCover ? ["coverX", "coverY"] : ["textX", "textY"], from: onCover ? [s.coverX, s.coverY] : [s.textX, s.textY] };
+    const keys = onCover ? ["coverX", "coverY"] : ["textX", "textY"];
+    drag.current = { p, keys, part: partFor(keys), from: onCover ? [s.coverX, s.coverY] : [s.textX, s.textY] };
   };
   const move = (e) => {
     const d = drag.current;
     if (!d) return;
     const p = at(e);
+    if (safe.on && !e.altKey && d.part) {
+      const r = preview.current.getBoundingClientRect(), px = design.width / r.width;
+      const dx = (p.x - d.p.x) / 100 * design.width, dy = (p.y - d.p.y) / 100 * design.height;
+      if (!d.going && Math.hypot(dx, dy) < 3 * px) return;
+      d.going = true;
+      const i = d.part.item, to = dragTo(i, i.x + dx, i.y + dy, design, safe, 6 * px);
+      const { [d.keys[0]]: x, [d.keys[1]]: y } = d.part.patch({ ...i, x: to.x, y: to.y });
+      set({ [d.keys[0]]: x, [d.keys[1]]: y });
+      setLines(to.lines);
+      return;
+    }
+    setLines({});
     if (s.content === "schedule") {  // the edge stays inside, there is nothing to centre
       set({ gX: Math.min(100 - s.gW, Math.max(0, Math.round((d.from[0] + p.x - d.p.x) * 2) / 2)), gY: Math.min(100 - s.gH, Math.max(0, Math.round((d.from[1] + p.y - d.p.y) * 2) / 2)) });
       return;
@@ -306,7 +326,7 @@ export default function NowPlayingEditor() {
     const place = (v) => { const r = Math.round(v * 2) / 2; return Math.abs(r - 50) < 1 ? 50 : r; };  // sticks to the middle
     set({ [d.keys[0]]: place(d.from[0] + p.x - d.p.x), [d.keys[1]]: place(d.from[1] + p.y - d.p.y) });
   };
-  const drop = () => { drag.current = null; };
+  const drop = () => { drag.current = null; setLines({}); };
 
   const fontOptions = [["default", "Standard"], ...FONTS.map((f) => [f, f.split(",")[0].replace(/'/g, "")]), ...fonts.map((f) => [fontValue(f.family), f.family])];
 
@@ -322,10 +342,12 @@ export default function NowPlayingEditor() {
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start">
         <div className="space-y-4 xl:sticky xl:top-24">
           <div className="clara-card p-4">
+            <SafeAreaBar size={design} safe={safe} onChange={setSafe} problems={problems} onFix={() => set(fixDesign(design, s, safe.margin))} />
             <div ref={preview} onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} data-testid="np-preview"
               className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200 cursor-move touch-none"
               style={{ aspectRatio: `${design.width} / ${design.height}`, backgroundColor: "#0f172a", backgroundImage: "conic-gradient(#1e293b 25%,transparent 0 50%,#1e293b 0 75%,transparent 0)", backgroundSize: "24px 24px" }}>
               <NowPlayingView design={design} song={song} hold={playing ? null : showing} />
+              {!playing && <SafeAreaGrid size={design} safe={safe} lines={lines} problems={problems.filter((x) => partsOf(design, s, showing).some((y) => y.keys[0] === x.id))} />}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {(playing || showing === "song") && <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>}

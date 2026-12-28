@@ -5,6 +5,7 @@ import { Eye, EyeOff, Film, PaintBucket } from "lucide-react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { SecondaryButton } from "@/components/PrimaryButton";
+import { SafeAreaBar } from "@/components/SafeArea";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
 import LayersPanel from "@/components/LayersPanel";
@@ -17,6 +18,7 @@ import VmixButton, { copyText } from "@/components/scene/VmixButton";
 import { injectFontFaces } from "@/lib/fonts";
 import { templates, uid } from "@/lib/elementDefs";
 import { flowOverlayIds } from "@/lib/flow";
+import { fixScene, itemOf, keepInside, placeNew, sceneProblems, useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
@@ -43,6 +45,7 @@ export default function SceneEditor() {
   const [selected, setSelected] = useState(null); // { kind: "el" | "flow", id }; null = the background
   const [liveOpen, setLiveOpen] = useState(false);
   const [showFlows, setShowFlows] = useState(false);
+  const [safe, setSafe] = useSafeArea();
 
   useEffect(() => {
     api.get(`/scenes/${id}`).then(({ data }) => reset(data)).catch(() => { toast.error("Scene not found"); nav("/scenes"); });
@@ -78,7 +81,7 @@ export default function SceneEditor() {
   const updateFlow = useCallback((fid, patch) => setScene((s) => patchIn(s, "flows", fid, patch)), [setScene]);
   const updatePart = (part) => (patch) => setScene((s) => ({ ...s, elements: s.elements.map((e) => (e.id === sel.id ? { ...e, [part]: { ...e[part], ...patch } } : e)) }));
 
-  const addEl = (el) => { setScene((s) => ({ ...s, elements: [...s.elements, el] })); selectEl(el.id); };
+  const addEl = (made) => { const el = placeNew(made, scene, safe); setScene((s) => ({ ...s, elements: [...s.elements, el] })); selectEl(el.id); };
   const addFlow = () => {
     const f = { id: uid(), flow_id: "", x: 480, y: 270, w: 960, h: 540, enabled: true, disabledPancartes: [], schedule: { mode: "always", everyMinutes: 5, showSeconds: 20 } };
     setScene((s) => ({ ...s, flows: [...(s.flows || []), f] }));
@@ -110,7 +113,9 @@ export default function SceneEditor() {
     if (ARROWS[e.key]) {
       e.preventDefault();
       const [dx, dy] = ARROWS[e.key].map((n) => n * (e.shiftKey ? 10 : 1));
-      (sel ? updateEl : updateFlow)(item.id, { x: item.x + dx, y: item.y + dy });
+      const to = { x: item.x + dx, y: item.y + dy };
+      const { x, y } = safe.on && safe.keep ? keepInside(itemOf(item), to.x, to.y, scene, safe.margin) : to;
+      (sel ? updateEl : updateFlow)(item.id, { x: Math.round(x), y: Math.round(y) });
     }
   };
   useEffect(() => {
@@ -156,16 +161,16 @@ export default function SceneEditor() {
         </div>
 
         <div className="bg-zinc-100 rounded-3xl clara-soft p-3 order-1 lg:order-none">
-          {placements.length > 0 && (
-            <div className="flex justify-end mb-2">
+          <SafeAreaBar size={scene} safe={safe} onChange={setSafe} problems={sceneProblems(scene, safe.margin)} onFix={() => setScene((s) => fixScene(s, safe.margin))}>
+            {placements.length > 0 && (
               <button type="button" data-testid="toggle-flow-preview" aria-pressed={showFlows} onClick={() => setShowFlows((v) => !v)}
                 className="h-9 px-3 inline-flex items-center gap-1.5 rounded-full text-xs font-medium text-zinc-600 hover:bg-white transition-colors">
                 {showFlows ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}{showFlows ? "Flows shown" : "Flows hidden"}
               </button>
-            </div>
-          )}
+            )}
+          </SafeAreaBar>
           <div className="rounded-2xl overflow-hidden ring-1 ring-zinc-300 shadow-inner">
-            <SceneCanvas scene={scene} editable selectedId={sel?.id} onSelect={selectEl} onUpdate={updateEl}
+            <SceneCanvas scene={scene} editable safe={safe} selectedId={sel?.id} onSelect={selectEl} onUpdate={updateEl}
               selectedFlowId={selFlow?.id} onSelectFlow={selectFlow} onUpdateFlow={updateFlow} flowsData={flowsData} sourceValues={sourceValues} showFlowPreview={showFlows} />
           </div>
         </div>

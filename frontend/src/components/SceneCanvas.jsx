@@ -2,7 +2,9 @@ import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import { GripVertical } from "lucide-react";
 import { elBoxStyle, ElementContent, animStyle, entranceStyle, flowEntranceStyle, BackgroundLayer } from "@/lib/elementRender";
 import { flowSteps, stepsSeconds } from "@/lib/flow";
+import { dragTo, itemOf, resizeTo, sceneProblems } from "@/lib/safeArea";
 import PancarteView from "@/components/PancarteView";
+import { SafeAreaGrid } from "@/components/SafeArea";
 
 export function OverlaySurface({ ov }) {
   if (!ov?.url) return null;
@@ -128,11 +130,12 @@ function FlowRegion({ placement, flowData, editable, selected, onPointerDownRegi
   );
 }
 
-export default function SceneCanvas({ scene, editable = false, selectedId, onSelect, onUpdate, sourceValues, selectedFlowId, onSelectFlow, onUpdateFlow, flowsData = {}, showFlowPreview = true }) {
+export default function SceneCanvas({ scene, editable = false, selectedId, onSelect, onUpdate, sourceValues, selectedFlowId, onSelectFlow, onUpdateFlow, flowsData = {}, showFlowPreview = true, safe }) {
   const wrapRef = useRef(null);
   const [scale, setScale] = useState(0.3);
   const [, force] = useState(0);
   const drag = useRef(null);
+  const [lines, setLines] = useState({}); // of the grid, that the dragged element sits on
 
   useLayoutEffect(() => {
     const measure = () => { if (wrapRef.current) setScale(wrapRef.current.clientWidth / scene.width); };
@@ -160,7 +163,7 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
     if (!editable) return;
     e.stopPropagation();
     e.target.setPointerCapture?.(e.pointerId);
-    drag.current = { id: item.id, mode, kind, startX: e.clientX, startY: e.clientY, ox: item.x, oy: item.y, ow: item.w, oh: item.h };
+    drag.current = { id: item.id, mode, kind, startX: e.clientX, startY: e.clientY, ox: item.x, oy: item.y, ow: item.w, oh: item.h, item: itemOf(item) };
     if (kind === "flow") onSelectFlow?.(item.id); else onSelect?.(item.id);
   }, [editable, onSelect, onSelectFlow]);
 
@@ -170,14 +173,31 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
     const dx = (e.clientX - d.startX) / scale;
     const dy = (e.clientY - d.startY) / scale;
     const upd = d.kind === "flow" ? onUpdateFlow : onUpdate;
+    if (safe?.on && !e.altKey) {
+      // A click with a trembling hand is no move, and must not pull the element to a line.
+      if (!d.going && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 3) return;
+      d.going = true;
+      const near = 6 / scale;
+      if (d.mode === "move") {
+        const to = dragTo(d.item, d.ox + dx, d.oy + dy, scene, safe, near);
+        upd?.(d.id, { x: Math.round(to.x), y: Math.round(to.y) });
+        setLines(to.lines);
+      } else {
+        const to = resizeTo(d.item, d.ow + dx, d.oh + dy, scene, safe, near);
+        upd?.(d.id, { w: Math.max(20, Math.round(to.w)), h: Math.max(20, Math.round(to.h)) });
+        setLines(to.lines);
+      }
+      return;
+    }
+    setLines({});
     if (d.mode === "move") {
       upd?.(d.id, { x: Math.round(d.ox + dx), y: Math.round(d.oy + dy) });
     } else {
       upd?.(d.id, { w: Math.max(20, Math.round(d.ow + dx)), h: Math.max(20, Math.round(d.oh + dy)) });
     }
-  }, [scale, onUpdate, onUpdateFlow]);
+  }, [scale, onUpdate, onUpdateFlow, safe, scene]);
 
-  const onPointerUp = useCallback(() => { drag.current = null; }, []);
+  const onPointerUp = useCallback(() => { drag.current = null; setLines({}); }, []);
 
   const selectedEl = editable ? (scene.elements || []).find((e) => e.id === selectedId) : null;
   const _bg = scene.background || {};
@@ -232,6 +252,7 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
             onPointerDownRegion={(e, item, mode) => onPointerDown(e, item, mode, "flow")} />
         ))}
       </div>
+      {editable && safe?.on && <SafeAreaGrid size={scene} safe={safe} problems={sceneProblems(scene, safe.margin)} lines={lines} />}
     </div>
   );
 }

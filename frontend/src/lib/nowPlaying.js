@@ -75,9 +75,9 @@ const CLEAN = { ringCount: 1, ringLine: 0, pulse: 0, photoShape: "free", transit
 // The presenter now and the one after. Also the templates in Flows, see lib/nowNext.js.
 export const NEXT_PRESETS = [
   { id: "next-rings", name: "Now large, next small", hint: "GRK blue with rings: who is live with the bar, and below it who comes after", width: 1920, height: 1080,
-    style: { ...GRK_BLUE, content: "next", photoShape: "rings", photoSize: 62, photoX: 26, photoY: 50, photoBg: "#1d5fa8", pTextX: 49, pTextY: 29, pTextW: 47,
+    style: { ...GRK_BLUE, content: "next", photoShape: "rings", photoSize: 62, photoX: 26, photoY: 50, photoBg: "#1d5fa8", pTextX: 49, pTextY: 29, pTextW: 46,
       pLabel: line(34, { show: true, text: "Nu live" }), pName: line(100), pShow: line(56), barX: 49, barY: 48, barW: 45, barH: 16, barTime: line(34),
-      nPhotoSize: 25, nPhotoX: 56.5, nPhotoY: 77, nPhotoBg: "#1d5fa8", nTextX: 66, nTextY: 77, nTextW: 31, nLabel: line(28, { text: "Straks" }), nName: line(56), nShow: line(36), nTime: line(32) } },
+      nPhotoSize: 25, nPhotoX: 56.5, nPhotoY: 77, nPhotoBg: "#1d5fa8", nTextX: 66, nTextY: 77, nTextW: 29, nLabel: line(28, { text: "Straks" }), nName: line(56), nShow: line(36), nTime: line(32) } },
   { id: "next-side", name: "Side by side", hint: "Two presenters next to each other, equally large", width: 1920, height: 1080,
     style: { ...GRK_BLUE, content: "next", ringCount: 5, photoShape: "rings", photoSize: 50, photoX: 27, photoY: 40, photoBg: "#1d5fa8", pTextX: 6, pTextY: 80, pTextW: 42, pAlign: "center",
       pLabel: line(34, { show: true, text: "Nu live" }), pName: line(68), pShow: line(42), pTime: line(34, { show: true }), showBar: false,
@@ -106,7 +106,7 @@ export const GUIDE_PRESETS = [
     style: { ...GUIDE_FULL, gSpan: "today", gLook: "cards", gRows: 4, gGap: 20, gTime: line(34, { accent: true, weight: 700 }), gShow: line(40), gWho: line(30) } },
   { id: "guide-days", name: "Week, day by day", hint: "Seven days after each other, every day on pages of its own", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "week", gLook: "list", gRows: 7, gGap: 10 } },
   { id: "guide-week", name: "Week on one page", hint: "All seven days next to each other", width: 1920, height: 1080,
-    style: { ...GUIDE, bgColor: "#0b1020", accent: "#ffc24b", gSpan: "week", gLook: "week", gX: 2.5, gY: 4, gW: 95, gH: 92, gGap: 10, gRound: 12, gSec: 20, gLabel: line(44, { text: "Het programma van deze week", accent: false, weight: 800 }),
+    style: { ...GUIDE, bgColor: "#0b1020", accent: "#ffc24b", gSpan: "week", gLook: "week", gX: 5, gY: 5, gW: 90, gH: 90, gGap: 10, gRound: 12, gSec: 20, gLabel: line(44, { text: "Het programma van deze week", accent: false, weight: 800 }),
       gDay: line(32), gDate: line(22), gTime: line(24, { accent: true, weight: 700 }), gShow: line(27), gWho: line(21) } },
   { id: "guide-side", name: "Panel at the side", hint: "Today's shows beside the picture", width: 620, height: 940,
     style: { ...GUIDE, bgOpacity: 0.94, radius: 32, gSpan: "today", gLook: "list", gRows: 5, gX: 6, gY: 4, gW: 88, gH: 92, gGap: 10, gRound: 16, textAnim: "slide-left", gLabel: line(24, { text: "Programma", accent: true }),
