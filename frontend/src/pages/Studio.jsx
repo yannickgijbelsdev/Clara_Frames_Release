@@ -647,8 +647,7 @@ function useLiveLink(state, send) {
 
 /** The window of the Studio shows which project is open here. */
 function useProjectName(known, send) {
-  const { current, workspaces } = useWorkspace();
-  const name = workspaces.find((w) => w.id === current)?.name;
+  const name = useWorkspace().currentWs?.name;
   useEffect(() => { if (known && name) send("set_project", { name }).catch(() => {}); }, [known, name, send]);
 }
 

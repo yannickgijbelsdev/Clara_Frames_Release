@@ -16,7 +16,7 @@ import { meterPart } from "@/lib/studio";
 import { BANDS, LOUDNESS, PRESETS, ownPreset, preset } from "@/lib/processing";
 
 const signed = (v, unit = "dB") => `${v > 0 ? "+" : ""}${v} ${unit}`;
-const TRACK = "bg-black/[0.08]";
+const TRACK = "bg-black/10";
 
 /** One bar in the style of the other sound meters, that hangs from the top or moves out of the middle. `value` is 0..1, from the middle -1..1. */
 function Change({ value, middle = false }) {

@@ -52,6 +52,7 @@
   .picture { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #0b0d12; display: grid; place-items: center; color: #a5a7b2; font-size: 13px; }
   .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .rows { margin-top: 12px; display: grid; gap: 6px; }
+  .rows:empty { display: none; }
   .row { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: var(--well); font-size: 13px; }
   .row b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row em { margin-left: auto; font-style: normal; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
