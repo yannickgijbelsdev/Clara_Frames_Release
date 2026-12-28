@@ -108,7 +108,7 @@ export function partsOf(design, s, showing) {
   const own = s.extras.filter((x) => !x.hidden && (!showing || x.on === "always" || x.on === showing || (x.on === "main" && showing !== "intro"))).map((x) => extraOf(design, s, x));
   const intro = s.introOn && !(s.introAnim === "html" && s.introHtml) && (!showing || showing === "intro") ? [lineOf(design, s, "intro")] : [];
   if (showing === "intro") return [...intro, ...own];
-  if (s.content === "schedule") return [...intro, programme(design, s), ...loose(design, s, s.gLook === "week" ? ["gLabel"] : ["gLabel", "gDay", "gDate"]), ...own];
+  if (s.content === "schedule") return [...intro, programme(design, s), ...loose(design, s, s.gLook === "week" || s.gSpan === "mixed" ? ["gLabel"] : ["gLabel", "gDay", "gDate"]), ...own];
   const song = s.content === "song" || s.content === "both", show = s.content !== "song";
   return [...intro, ...(song && showing !== "presenter" ? songParts(design, s) : []), ...(show && showing !== "song" ? showParts(design, s) : []), ...own].filter(Boolean);
 }

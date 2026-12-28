@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "7";
+export const ENGINE_VERSION = "8";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -48,6 +48,12 @@ export function useDesign(id) {
     return () => { item.users.delete(user); };
   }, [id]);
   return id ? designs.get(id)?.data : null;
+}
+
+/** A design that was just saved, for the canvases that show it. */
+export function keepDesign(design) {
+  const item = designs.get(design.id);
+  if (item) { item.data = design; item.at = Date.now(); item.users.forEach((u) => u()); }
 }
 
 // Sources that already have the fields title, artist and artwork.
@@ -99,8 +105,17 @@ export const NEXT_PRESETS = [
 const GUIDE = { content: "schedule", showCover: false, showPhoto: false, background: "color", bgColor: "#0a3a6b", textAnim: "slide-up" };
 const GUIDE_FULL = { ...GUIDE, gRings: true, coverX: 88, coverY: 12, coverSize: 34, ringLine: 0.18, snow: 40 };
 
-// The programme of a day or a week, in pages that follow each other.
+// Shows of several days together, for a pancarte with the shows that somebody chooses.
+const SHOWS = { ...GUIDE_FULL, gSpan: "mixed", gDay: { show: false }, gDate: { show: false } };
+// The programme, or only some shows of it, in pages that follow each other.
 export const GUIDE_PRESETS = [
+  { id: "shows-list", name: "Chosen shows, list", hint: "The shows that you choose under each other, each with its own day", width: 1920, height: 1080,
+    style: { ...SHOWS, gLook: "list", gRows: 4, gGap: 18, gLabel: line(76, { text: "Binnenkort op GRK", accent: false, weight: 800 }), gTime: line(36, { accent: true, weight: 700 }), gShow: line(56), gWho: line(36) } },
+  { id: "shows-cards", name: "Chosen shows, large photos", hint: "The shows that you choose next to each other, up to four on a page", width: 1920, height: 1080,
+    style: { ...SHOWS, gLook: "cards", gRows: 4, gGap: 22, gLabel: line(76, { text: "Binnenkort op GRK", accent: false, weight: 800 }), gTime: line(34, { accent: true, weight: 700 }), gShow: line(46), gWho: line(32), gBadge: line(22) } },
+  { id: "shows-bar", name: "Chosen shows, lower third", hint: "One chosen show at a time at the bottom of the picture", width: 1300, height: 200,
+    style: { ...SHOWS, gRings: false, snow: 0, bgOpacity: 0.94, radius: 28, gLook: "list", gRows: 1, gSec: 6, gX: 0, gY: 0, gW: 100, gH: 100, gRound: 28, gBoxOpacity: 0, gDots: false, textAnim: "slide-left",
+      gLabel: { show: false }, gTime: line(34, { accent: true, weight: 700 }), gShow: line(54), gWho: line(32) } },
   { id: "guide-today", name: "Today, list", hint: "What is still to come today, five shows on a page", width: 1920, height: 1080, style: { ...GUIDE_FULL, gSpan: "today", gLook: "list" } },
   { id: "guide-cards", name: "Today, with large photos", hint: "Four presenters next to each other on a page", width: 1920, height: 1080,
     style: { ...GUIDE_FULL, gSpan: "today", gLook: "cards", gRows: 4, gGap: 20, gTime: line(34, { accent: true, weight: 700 }), gShow: line(40), gWho: line(30), gBadge: line(22) } },

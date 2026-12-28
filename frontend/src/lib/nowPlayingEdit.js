@@ -20,7 +20,9 @@ const SWITCH = { cover: "showCover", photo: "showPhoto", nPhoto: "nShowPhoto", b
 export const isExtra = (key) => key.startsWith("x:");
 export const extraIn = (s, key) => s.extras.find((x) => `x:${x.id}` === key);
 export const blockOf = (key) => Object.values(BLOCKS).find((b) => b.lines.includes(key));
-const headOf = (s) => (s.gLook === "week" ? ["gLabel"] : HEAD);
+// Shows of several days together have their day before the time, so not above them.
+const mixed = (s) => s.gSpan === "mixed" && s.gLook !== "week";
+const headOf = (s) => (s.gLook === "week" || mixed(s) ? ["gLabel"] : HEAD);
 /** Inside the box of a show: what changes there, changes in every box. */
 export const inBox = (key) => IN_BOX.includes(key);
 export const isLine = (key) => !!blockOf(key) || HEAD.includes(key) || TEXT_IN_BOX.includes(key) || key === "gBadge" || key === "intro";
@@ -46,7 +48,7 @@ export function listParts(s, showing) {
   const keys = showing === "intro" ? ["intro"] : s.content === "schedule" ? ["guide", ...HEAD, ...IN_BOX, "gDots"]
     : showing === "song" ? ["cover", ...BLOCKS.song.lines] : ["photo", ...BLOCKS.presenter.lines, "bar", ...(s.content === "next" ? ["nPhoto", ...BLOCKS.next.lines] : [])];
   // Not possible in the week, as long as its boxes are as the template made them.
-  const off = s.content === "schedule" && s.gLook === "week" ? ["gDots", ...(s.gFree ? [] : ["gPhoto", "gBadge"])] : [];
+  const off = s.content === "schedule" && mixed(s) ? ["gDay", "gDate"] : s.content === "schedule" && s.gLook === "week" ? ["gDots", ...(s.gFree ? [] : ["gPhoto", "gBadge"])] : [];
   return [...keys.filter((k) => !off.includes(k)).map((key) => ({ key, name: NAMES[key], shown: !!isShown(s, key) })),
     ...s.extras.map((x) => ({ key: `x:${x.id}`, name: extraName(x), shown: !x.hidden }))];
 }

@@ -5,6 +5,7 @@ import { listParts, loosen, placeAt, showPatch, together } from "@/lib/nowPlayin
 import { partsOf } from "@/lib/nowPlayingParts";
 import { movedElements, placeFor } from "@/lib/nowNext";
 import { ENGINE_VERSION, GUIDE_PRESETS, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
+import { awayFrom, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
 // eslint-disable-next-line no-new-func
@@ -185,4 +186,36 @@ test("parts can be added and hidden, and odd ones are left out", () => {
   expect(s.extras[0]).toMatchObject({ size: 600, x: 10, on: "always" });
   expect(showPatch(s, "x:a", false).extras[0].hidden).toBe(true);
   expect(listParts({ ...s, ...showPatch(s, "title", false) }, "song").find((x) => x.key === "title").shown).toBe(false);
+});
+
+describe("the shows that somebody chooses", () => {
+  const show = (day, start, end, name, presenter = "") => ({ day, show: name, presenter, start, end, start_at: `${day}T${start}:00Z`, startAt: Date.parse(`${day}T${start}:00Z`), endAt: Date.parse(`${day}T${end}:00Z`) });
+  const shows = [show("2026-12-28", "08:00", "09:00", "News"), show("2026-12-28", "18:00", "19:00", "News"), show("2026-12-29", "08:00", "09:00", "News"), show("2026-12-31", "20:00", "22:00", "Party", "Ann"), show("2027-01-04", "20:00", "22:00", "Late")];
+  const guide = { today: "2026-12-28", shows }, noon = Date.parse("2026-12-28T12:00:00Z") / 1000;
+  const pages = (style) => engine.pagesOf(engine.settings({ content: "schedule", ...style }), guide, noon).map((p) => [p.days.map((d) => d.slice(8)).join(), ...p.shows.map((x) => `${x.show} ${x.day.slice(8)} ${x.start}`)]);
+
+  test("only they are on it", () => {
+    expect(pages({ gSpan: "week", gShows: ["Party"] })).toEqual([["31", "Party 31 20:00"]]);
+    expect(pages({ gShows: ["Party"] })).toEqual([["31", "Party 31 20:00"]]); // the first day that has one
+    expect(pages({ gSpan: "week", gShows: ["News@1 18:00"] })).toEqual([["28", "News 28 18:00"]]);
+    expect(pages({ gShows: ["Gone"] })).toEqual([]);
+    expect(engine.settings({ gShows: "x" }).gShows).toEqual([]);
+  });
+  test("together, each show comes once, at its next time", () => {
+    expect(pages({ gSpan: "mixed", gPast: true })).toEqual([["", "News 28 18:00", "Party 31 20:00"]]);
+    expect(pages({ gSpan: "mixed", gRows: 1, gShows: ["Party", "News@2 08:00"] })).toEqual([["", "News 29 08:00"], ["", "Party 31 20:00"]]);
+    expect(pages({ gSpan: "mixed", gLook: "week" })[0][0]).toBe("28,29,30,31,01,02,03");
+  });
+  test("ticking a show and its times", () => {
+    const list = showsIn(engine, JSON.stringify(guide)), news = list.find((s) => s.name === "News");
+    expect(list.map((s) => s.name)).toEqual(["Late", "News", "Party"]);
+    expect(news.times.map((t) => t.label)).toEqual(["Mon 08:00", "Mon 18:00", "Tue 08:00"]);
+    expect(toggleShow([], news)).toEqual(["News"]);
+    const two = toggleTime(["News", "Party"], news, news.times[0]);
+    expect(two).toEqual(["Party", "News@1 18:00", "News@2 08:00"]);
+    expect(toggleTime(two, news, news.times[0])).toEqual(["Party", "News"]);
+    expect(toggleShow(two, news)).toEqual(["Party"]);
+    expect(awayFrom(["News", "Old", "News@5 08:00"], list)).toEqual(["Old", "News@5 08:00"]);
+    expect(showsIn(engine, "")).toEqual([]);
+  });
 });

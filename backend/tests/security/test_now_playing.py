@@ -1,5 +1,6 @@
 """Now playing designs: private to their account, and complete on the vMix page wherever they are used."""
 import json
+import time
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -153,3 +154,24 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork"}
     theirs = make(attacker, show_source_id=src["id"], style={"content": "both"})
     assert "Ann" not in anyone.get(f"/api/public/now-playing/{theirs['public_token']}/values.json").text
+
+
+def test_a_dead_source_does_not_hold_up_the_programme(victim, monkeypatch):
+    """One source that doesn't answer used to keep every value away, also those of Clara."""
+    monkeypatch.setattr(server, "SOURCE_PATIENCE", 0.5)
+    today, asked = datetime.now(server.CLARA_ZONE).date(), []
+
+    def fetch(url, *a):
+        if "dead" in url:
+            asked.append(url); time.sleep(1.5); raise ValueError("no answer")
+        return clara((str(today), "00:00", "00:00", "Show", ["Ann"]))
+    monkeypatch.setattr(server, "_fetch_source_sync", fetch)
+    dead, good = (victim.post("/api/sources", json={"name": n, "type": t, "url": u, "workspace_id": "slow"}).json() for n, t, u in (("Dead", "api", "https://dead.test"), ("Clara", "builtin_onair", BASE)))
+    values = lambda: victim.get("/api/sources/values?workspace_id=slow").json()
+    began = time.monotonic()
+    assert values()[f"{good['id']}:show"] == "Show" and time.monotonic() - began < 1.4
+    monkeypatch.setattr(server, "SOURCE_PATIENCE", 5)
+    values(); times = len(asked)
+    values()
+    assert len(asked) == times  # it failed, so it gets a pause
+    assert "no answer" in victim.post(f"/api/sources/{dead['id']}/test").json()["error"] and len(asked) == times + 1

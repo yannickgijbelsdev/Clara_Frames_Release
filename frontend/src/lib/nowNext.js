@@ -34,18 +34,23 @@ export async function moveWithTemplate(workspace, designId, from, to) {
 export const designIn = (overlay) => overlay?.elements?.find((el) => el.type === "now_playing" && el.props?.designId)?.props.designId;
 
 /** About how long all pages take. A programme decides that itself, this is for the timeline. */
-function lengthOf({ content, gSpan, gLook, gRows = 5, gSec = 10 }) {
+function lengthOf({ content, gSpan, gLook, gRows = 5, gSec = 10, gShows = [] }) {
   if (content !== "schedule") return 20;
+  if (gSpan === "mixed") return gSec * Math.ceil((gShows.length || 20) / gRows);
   return gSec * (gLook === "week" ? 1 : gSpan === "week" ? 7 * Math.ceil(7 / gRows) : Math.ceil(6 / gRows));
 }
 
-/** Everything for a template with presenters or the programme: the design, the overlay, and a flow with a button in this scene. */
-export async function createFromTemplate({ workspace, name, preset, scene }) {
+/** The template with only these shows on it, when it shows the programme. */
+export const withShows = (preset, gShows) => (preset.style.content === "schedule" ? { ...preset, style: { ...preset.style, gShows } } : preset);
+
+/** Everything for a template with presenters or the programme: the design, the overlay, and a flow with a button in this scene. With `flow` false only the first two. */
+export async function createFromTemplate({ workspace, name, preset, scene, flow: button = true }) {
   const source = await ensureShowSource(workspace);
   const make = (path, body) => api.post(path, { name, workspace_id: workspace, ...body }).then(({ data }) => data);
   const design = await make("/now-playing", { width: preset.width, height: preset.height, style: preset.style, show_source_id: source.id });
   const overlay = await make("/pancartes", { width: WIDTH, height: HEIGHT, background: { color: "transparent" },
     elements: [{ id: uid(), type: "now_playing", ...placeFor(preset), rotation: 0, opacity: 1, props: { name: preset.style.content === "schedule" ? "programme" : "now_next", designId: design.id }, style: {} }] });
+  if (!button) return null;
   const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [lengthOf(preset.style)], playouts: [preset.style.content === "schedule"], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true });
   if (scene) {
     // As it is now, somebody can have changed it since the page was opened.

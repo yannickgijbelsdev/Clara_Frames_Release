@@ -1574,7 +1574,41 @@ def _told_of(base: str, show: dict, start: datetime, end: datetime) -> Dict[str,
                                             f"/presenter-image/{i + 1}.png?v={hashlib.sha256(avatar.encode()).hexdigest()[:10]}")
     return out
 
-async def resolve_source_values(source: dict) -> Dict[str, Any]:
+_source_fetches: Dict[tuple, asyncio.Task] = {}  # one at a time for a source
+_source_failed: Dict[str, float] = {}  # source id -> when its last fetch failed
+SOURCE_PAUSE = 20  # seconds before a source that failed is asked again
+SOURCE_PATIENCE = 5  # seconds that somebody waits for a source; after that its last answer counts
+
+async def _fetch_source(source: dict, url: str) -> Any:
+    same = {"id": source["id"], "url": source.get("url")}  # the answer of an address that was changed meanwhile doesn't count
+    try:
+        raw = await asyncio.to_thread(_fetch_source_sync, url, source.get("method", "GET"), source.get("headers", {}))
+        await db.sources.update_one(same, {"$set": {
+            "last_raw": raw, "last_fetched": datetime.now(timezone.utc).isoformat(), "last_error": None}})
+        _source_failed.pop(source["id"], None)
+        return raw
+    except Exception as e:
+        _source_failed[source["id"]] = time.monotonic()
+        logger.warning("Source %s could not be fetched: %s", source["id"], e)
+        await db.sources.update_one(same, {"$set": {"last_error": str(e)}})
+        return source.get("last_raw")
+    finally:
+        _source_fetches.pop((source["id"], url), None)
+
+async def _source_answer(source: dict, url: str, patience: float) -> Any:
+    """The newest answer. A slow or broken source keeps nobody waiting: it goes on in the background."""
+    sid, old = source["id"], source.get("last_raw")
+    if time.monotonic() - _source_failed.get(sid, -SOURCE_PAUSE) < SOURCE_PAUSE:
+        return old
+    task = _source_fetches.get((sid, url))
+    if task is None:
+        task = _source_fetches[(sid, url)] = asyncio.create_task(_fetch_source(source, url))
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), patience)
+    except asyncio.TimeoutError:
+        return old
+
+async def resolve_source_values(source: dict, patience: Optional[float] = None) -> Dict[str, Any]:
     """Fetch (respecting cache) and resolve configured field values."""
     if source.get("type") == "builtin_time":
         tz = source.get("timezone") or "UTC"
@@ -1595,13 +1629,7 @@ async def resolve_source_values(source: dict) -> Dict[str, Any]:
         except Exception:
             stale = True
     if stale or raw is None:
-        try:
-            raw = await asyncio.to_thread(_fetch_source_sync, url, source.get("method", "GET"), source.get("headers", {}))
-            await db.sources.update_one({"id": source["id"]}, {"$set": {
-                "last_raw": raw, "last_fetched": now.isoformat(), "last_error": None}})
-        except Exception as e:
-            await db.sources.update_one({"id": source["id"]}, {"$set": {"last_error": str(e)}})
-            raw = source.get("last_raw")
+        raw = await _source_answer(source, url, patience or SOURCE_PATIENCE)
     if source.get("type") == "builtin_onair":
         return on_air_values(source["url"], raw, now)
     if source.get("type") == "builtin_nowplaying":
@@ -1771,11 +1799,10 @@ async def resolve_all_source_values(workspace_id: str, user: dict = Depends(allo
     """Resolve every source in a workspace to a {sourceId:fieldKey -> value} map for live editor previews."""
     srcs = await db.sources.find({"user_id": user["id"], "workspace_id": workspace_id}).to_list(200)
     out = {}
-    for s in srcs:
-        try:
-            vals = await resolve_source_values(s)
-        except Exception:
-            vals = {}
+    # All at once: a source that doesn't answer may not hold up the others.
+    for s, vals in zip(srcs, await asyncio.gather(*(resolve_source_values(s) for s in srcs), return_exceptions=True)):
+        if isinstance(vals, BaseException):
+            continue
         for k, v in (vals or {}).items():
             if k.startswith("_"):
                 continue
@@ -1835,6 +1862,7 @@ async def update_source(source_id: str, body: SourceInput, user: dict = Depends(
         "image_path": prep.get("image_path"),
         "last_raw": None, "last_fetched": None,
     }
+    _source_failed.pop(source_id, None)
     await db.sources.update_one({"id": source_id}, {"$set": upd})
     doc = await db.sources.find_one({"id": source_id}, {"_id": 0, "last_raw": 0})
     return doc
@@ -1852,7 +1880,8 @@ async def test_source(source_id: str, user: dict = Depends(allow("edit"))):
     # "Test" is an explicit connectivity check — always force a fresh fetch (bypass the
     # cache) so a stale last_error from a past failure never lingers once the API is back.
     probe = {**source, "last_fetched": None, "last_raw": None}
-    values = await resolve_source_values(probe)
+    _source_failed.pop(source_id, None)
+    values = await resolve_source_values(probe, patience=60)
     refreshed = await db.sources.find_one({"id": source_id})
     return {"values": values, "error": refreshed.get("last_error"),
             "raw": refreshed.get("last_raw")}
@@ -2493,7 +2522,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=7"></script>
+<script src="/engine/now-playing.js?v=8"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4635,7 +4664,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=7"></script>
+<script src="/engine/now-playing.js?v=8"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

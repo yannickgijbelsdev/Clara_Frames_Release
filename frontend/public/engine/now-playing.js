@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '7';
+  var VERSION = '8';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -80,6 +80,9 @@
     nShow: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
     nTime: { show: true, color: '#d5def0', size: 30, weight: 500, font: '', upper: false, accent: false },
     // The programme. Background, effects and the rings behind it are those of the song.
+    // gSpan: 'today', 'tomorrow', the 'week', or 'mixed': the next time of every show, whatever the day.
+    // gShows: which shows, as 'Name' or 'Name@1 10:00' (only on Monday at ten). Without any, all shows are on it.
+    gShows: [],
     gSpan: 'today', gLook: 'list', gRows: 5, gSec: 10, gPast: false, gX: 5, gY: 6, gW: 90, gH: 88, gGap: 14, gRings: false,
     gLabel: { show: true, text: 'Programma', color: '#ffffff', size: 32, weight: 600, font: '', upper: false, accent: true },
     gDay: { show: true, color: '#ffffff', size: 84, weight: 800, font: '', upper: false, accent: false },
@@ -126,6 +129,7 @@
     Object.keys(DEFAULTS).forEach(function (k) {
       var d = DEFAULTS[k], v = given[k];
       if (k === 'extras') out[k] = (Array.isArray(v) ? v : []).filter(function (x) { return x && x.id; }).slice(0, 60).map(function (x) { return filled(EXTRA, EXTRA_LIMITS, x); });
+      else if (k === 'gShows') out[k] = (Array.isArray(v) ? v : []).filter(function (x) { return x && typeof x === 'string'; }).slice(0, 300);
       else if (d && typeof d === 'object') out[k] = filled(Object.assign({}, LINE, d), LINE_LIMITS, v);
       else if (typeof d === 'number') { var n = parseFloat(v); out[k] = isFinite(n) ? n : d; if (LIMITS[k]) out[k] = clamp(out[k], LIMITS[k][0], LIMITS[k][1]); }
       else out[k] = typeof v === typeof d ? v : d;
@@ -280,18 +284,36 @@
     var word = day === today ? s.gToday : day === dayAfter(today, 1) ? s.nextDay : '';
     return { day: word || name, name: name, date: word ? name + ' ' + date : date };
   }
+  function showName(x) { return String(x.show || x.presenter || '').trim(); }
+  // One time of a show in the week, like 'Name@1 10:00' for Monday at ten.
+  function slotOf(x) { return showName(x) + '@' + new Date((String(x.start_at || '').slice(0, 10) || x.day) + 'T12:00:00Z').getUTCDay() + ' ' + x.start; }
+  // Whether the shows of several days go together, each with its own day.
+  function isMixed(s) { return s.gSpan === 'mixed' && s.gLook !== 'week'; }
   /**
    * The pages of the programme at time t (seconds): [{days: [day], shows: [show]}]. `guide` is {today, shows} from the server.
-   * What is over is left out, and when nothing is left today, tomorrow comes on.
+   * What is over is left out, and when nothing is left today, tomorrow comes on. Of chosen shows the first day that has one.
    */
   function pagesOf(s, guide, t) {
     if (!guide || !guide.today || !guide.shows) return [];
-    var left = guide.shows.filter(function (x) { return x.day >= guide.today && (s.gPast || !(x.endAt <= t * 1000)); });
+    var mixed = isMixed(s), chosen = s.gShows, last = dayAfter(guide.today, 6);
+    var left = guide.shows.filter(function (x) {
+      return x.day >= guide.today && ((s.gPast && !mixed) || !(x.endAt <= t * 1000)) && (!chosen.length || chosen.indexOf(showName(x)) >= 0 || chosen.indexOf(slotOf(x)) >= 0);
+    });
     var of = function (day) { return left.filter(function (x) { return x.day === day; }); }, days = [], out = [], i;
-    if (s.gSpan === 'week') for (i = 0; i < 7; i++) days.push(dayAfter(guide.today, i));
+    if (mixed) {
+      var seen = {};
+      left = left.filter(function (x) {
+        var key = '=' + showName(x);
+        return x.day <= last && !seen[key] && (seen[key] = true);
+      });
+      for (i = 0; i < left.length; i += s.gRows) out.push({ days: [], shows: left.slice(i, i + s.gRows) });
+      return out;
+    }
+    if (s.gSpan === 'week' || s.gSpan === 'mixed') for (i = 0; i < 7; i++) days.push(dayAfter(guide.today, i));
     else {
       var day = dayAfter(guide.today, s.gSpan === 'tomorrow' ? 1 : 0);
-      days = [of(day).length ? day : dayAfter(day, 1)];
+      for (i = 0; i < (chosen.length ? 6 : 1) && !of(day).length; i++) day = dayAfter(day, 1);
+      days = [day];
     }
     if (s.gLook === 'week') return left.some(function (x) { return days.indexOf(x.day) >= 0; }) ? [{ days: days, shows: left.filter(function (x) { return days.indexOf(x.day) >= 0; }) }] : [];
     days.forEach(function (day) { var all = of(day); for (i = 0; i < all.length; i += s.gRows) out.push({ days: [day], shows: all.slice(i, i + s.gRows) }); });
@@ -830,14 +852,14 @@
         });
         if (on && s.gBadge.show && s.gNowText) badge(div('position:absolute;transform:translate(-50%,-50%);left:' + s.gBadge.x + '%;top:' + s.gBadge.y + '%', n));
       }
-      var times = function (x) { return x.start + (x.end ? ' - ' + x.end : ''); };
+      var times = function (x) { return (isMixed(s) ? dayWords(x.day, data.today, s).day + ' ' : '') + x.start + (x.end ? ' - ' + x.end : ''); };
 
       function draw(page, t, quiet) {
         var w = W * s.gW / 100, h = H * s.gH / 100, live = function (x) { return s.gNow && x.startAt <= t * 1000 && t * 1000 < x.endAt; };
         el.textContent = '';
         el.style.left = s.gX + '%'; el.style.top = s.gY + '%'; el.style.width = w + 'px'; el.style.height = h + 'px';
         var column = div('position:absolute;inset:0;display:flex;flex-direction:column', el), head = div('flex:none;min-width:0', column), week = s.gLook === 'week';
-        var words = week ? null : dayWords(page.days[0], data.today, s);
+        var words = week || !page.days.length ? null : dayWords(page.days[0], data.today, s);
         var heads = [head];
         [['gLabel', s.gLabel.text], ['gDay', words && words.day], ['gDate', words && words.date]].forEach(function (y) {
           var l = s[y[0]], own = l.free && y[1] && div('position:absolute;transform:translateY(-50%);left:' + W * (l.x - s.gX) / 100 + 'px;top:' + H * (l.y - s.gY) / 100 + 'px;width:' + W * l.w / 100 + 'px', el);
@@ -864,7 +886,7 @@
             });
           });
         } else if (s.gLook === 'cards') {
-          var cw = (w - (s.gRows - 1) * s.gGap) / s.gRows, need = tall('gTime') + tall('gShow') + tall('gWho') + s.gGap * 2;
+          var many = isMixed(s) ? Math.min(s.gRows, pages[0].shows.length) : s.gRows, cw = (w - (many - 1) * s.gGap) / many, need = tall('gTime') + tall('gShow') + tall('gWho') + s.gGap * 2;
           page.shows.forEach(function (x) {
             var n = box(body, 'flex:none;width:' + cw + 'px;height:' + room + 'px', live(x)), ph = Math.max(0, room - need);
             items.push(n);
@@ -876,16 +898,16 @@
           });
         } else {
           body.style.flexDirection = 'column';
-          var rh = (room - (s.gRows - 1) * s.gGap) / s.gRows, lines = tall('gShow') + tall('gWho'), narrow = isNarrow(s, W);
-          k = s.gFree ? Math.min(1, rh / s.gFreeH) : Math.min(1, rh * 0.86 / (lines + (narrow ? tall('gTime') : 0)));
+          var rh = (room - (s.gRows - 1) * s.gGap) / s.gRows, lines = tall('gShow') + tall('gWho'), narrow = isNarrow(s, W), above = narrow || isMixed(s);
+          k = s.gFree ? Math.min(1, rh / s.gFreeH) : Math.min(1, rh * 0.86 / (lines + (above ? tall('gTime') : 0)));
           page.shows.forEach(function (x) {
             var n = box(body, 'flex:none;display:flex;align-items:center;gap:' + rh * 0.2 + 'px;padding-right:' + rh * 0.24 + 'px;height:' + rh + 'px' + (s.gPhoto ? '' : ';padding-left:' + rh * 0.24 + 'px'), live(x));
             items.push(n);
             if (s.gFree) { loose(n, x, w, rh, live(x)); return; }
             if (s.gPhoto) photo(x, n, 'position:relative;flex:none;align-self:stretch;width:' + rh * 1.05 + 'px', rh * 1.05, rh);
-            if (!narrow && s.gTime.show) { var a = div('position:relative;flex:none;width:' + s.gTime.size * k * 6.6 + 'px', n); text('gTime', times(x), a); }
+            if (!above && s.gTime.show) { var a = div('position:relative;flex:none;width:' + s.gTime.size * k * 6.6 + 'px', n); text('gTime', times(x), a); }
             var info = div('position:relative;flex:1 1 0;min-width:0', n);
-            if (narrow) text('gTime', times(x), info);
+            if (above) text('gTime', times(x), info);
             text('gShow', x.show, info); text('gWho', x.presenter, info);
             if (live(x) && s.gBadge.show && s.gNowText && !narrow) badge(div('position:relative;flex:none', n));
           });
@@ -1377,5 +1399,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, showName: showName, slotOf: slotOf, isMixed: isMixed, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

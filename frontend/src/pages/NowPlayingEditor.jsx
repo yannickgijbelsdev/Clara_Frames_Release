@@ -8,6 +8,7 @@ import LiveViewDialog from "@/components/LiveViewDialog";
 import { SafeAreaBar, SafeAreaGrid } from "@/components/SafeArea";
 import { PartFields, PartsCard, PartsFrames, useParts } from "@/components/NowPlayingParts";
 import NowPlayingView from "@/components/NowPlayingView";
+import ShowPicker from "@/components/ShowPicker";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import UndoRedo from "@/components/UndoRedo";
 import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
@@ -89,15 +90,17 @@ function NextFields({ s, set, setLine, range, fontOptions }) {
 }
 
 /** The programme of a day or a week. */
-function GuideFields({ s, set, setLine, range, fontOptions, design, sources, patch }) {
+function GuideFields({ s, set, setLine, range, fontOptions, design, sources, patch, guide }) {
   const week = s.gLook === "week";
   return (
     <div className="space-y-4">
-      <Pick label="Which shows" value={s.gSpan} onChange={(v) => set({ gSpan: v })} testId="np-gSpan" options={[["today", "Today"], ["tomorrow", "Tomorrow"], ["week", "Seven days, from today"]]} />
+      <Heading>Which shows are on it</Heading>
+      <ShowPicker guide={guide} chosen={s.gShows} onChange={(v) => set({ gShows: v })} />
+      <Pick label="Which days" value={s.gSpan} onChange={(v) => set({ gSpan: v, ...(v === "mixed" && week && { gLook: "list", gFree: false }) })} testId="np-gSpan" options={[["today", "Today"], ["tomorrow", "Tomorrow"], ["week", "Seven days, from today"], ["mixed", "The next time of every show, together"]]} />
       <Pick label="How" value={s.gLook} onChange={(v) => set({ gLook: v, gFree: false, gDotsFree: false, ...(v === "week" ? { gSpan: "week" } : { gPhoto: true }) })} testId="np-gLook" options={[["list", "List, page after page"], ["cards", "Cards with large photos"], ["week", "All days on one page"]]} />
       {!week && range("gRows", "Shows on a page", "", 1)}
       {range("gSec", "A page stays", " s", 1)}
-      <Toggle label="Also shows that are over" checked={s.gPast} onChange={(v) => set({ gPast: v })} testId="np-gPast" />
+      {s.gSpan !== "mixed" && <Toggle label="Also shows that are over" checked={s.gPast} onChange={(v) => set({ gPast: v })} testId="np-gPast" />}
       <Toggle label="Mark the show that is live" checked={s.gNow} onChange={(v) => set({ gNow: v })} />
       {s.gNow && !week && <Row label="Word for live"><Input value={s.gNowText} maxLength={40} onChange={(e) => set({ gNowText: e.target.value })} /></Row>}
       {s.gNow && <Toggle label="Mark in the accent colour" checked={s.gNowAccent} onChange={(v) => set({ gNowAccent: v })} />}
@@ -483,7 +486,7 @@ export default function NowPlayingEditor() {
             </div>
           )}
 
-          {tab === "Programme" && <GuideFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} />}
+          {tab === "Programme" && <GuideFields guide={values ? onAir.onAir?.guide || "" : null} s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} />}
           {tab === "Next" && <NextFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} />}
           {tab === "Presenter" && (s.content === "song" ? (
             <div className="space-y-3">

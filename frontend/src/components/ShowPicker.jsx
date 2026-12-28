@@ -1,0 +1,77 @@
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import api from "@/lib/api";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ensureShowSource, useEngine } from "@/lib/nowPlaying";
+import { awayFrom, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
+
+/** The shows of the coming days from Clara, or null while they are loading. */
+export function useGuide(workspace, on = true) {
+  const [guide, setGuide] = useState(null);
+  useEffect(() => {
+    if (!workspace || !on) return undefined;
+    let alive = true, later;
+    // Again when Clara did not answer yet.
+    const pull = async (tries) => {
+      let text = "";
+      try {
+        const { id } = await ensureShowSource(workspace);
+        text = (await api.get(`/sources/values?workspace_id=${workspace}`)).data[`${id}:programme`] || "";
+      } catch (e) { /* tried again below */ }
+      if (!alive) return;
+      const found = text.includes('"show"');
+      if (found || !tries) setGuide(text);
+      if (!found) later = setTimeout(() => pull(Math.max(0, tries - 1)), tries ? 3000 : 20000);
+    };
+    pull(2);
+    return () => { alive = false; clearTimeout(later); };
+  }, [workspace, on]);
+  return guide;
+}
+
+/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. */
+export default function ShowPicker({ guide, chosen, onChange, choose = false }) {
+  const engine = useEngine();
+  const [open, setOpen] = useState(choose || chosen.length > 0);
+  const choosing = open || chosen.length > 0;
+  if (!engine) return null;
+  const shows = showsIn(engine, guide), away = awayFrom(chosen, shows);
+  return (
+    <div className="space-y-2" data-testid="show-picker">
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1" role="group" aria-label="Which shows are on it">
+        {[[false, "All shows"], [true, "Only the shows I choose"]].map(([v, label]) => (
+          <button key={label} type="button" aria-pressed={choosing === v} data-testid={v ? "shows-choose" : "shows-all"} onClick={() => { setOpen(v); if (!v && chosen.length) onChange([]); }}
+            className={`rounded-lg px-2 py-1.5 text-[13px] font-medium ${choosing === v ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800"}`}>{label}</button>
+        ))}
+      </div>
+      {choosing && <>
+        <div className="max-h-72 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200">
+          {guide === null && <p className="p-3 text-xs text-zinc-500">Loading the shows from Clara…</p>}
+          {guide !== null && !shows.length && <p className="p-3 text-xs text-amber-700">Clara gives no shows at the moment. This list tries again by itself.</p>}
+          {shows.map((show) => {
+            const on = isOn(chosen, show);
+            return (
+              <div key={show.name} className={`px-3 py-2 ${on ? "bg-brand-50/60" : ""}`}>
+                <label className="flex cursor-pointer items-center gap-2.5">
+                  <Checkbox checked={on} onCheckedChange={() => onChange(toggleShow(chosen, show))} data-testid={`show-${show.name}`} />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium text-zinc-900">{show.name}</span>{show.who && <span className="block truncate text-xs text-zinc-500">{show.who}</span>}</span>
+                  {(!on || show.times.length === 1) && <span className="shrink-0 text-xs tabular-nums text-zinc-400">{show.times.length === 1 ? show.times[0].label : `${show.times.length} times`}</span>}
+                </label>
+                {on && show.times.length > 1 && <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
+                  {show.times.map((t) => { const at = isTimeOn(chosen, show, t); return (
+                    <button key={t.key} type="button" aria-pressed={at} data-testid={`time-${t.key}`} onClick={() => onChange(toggleTime(chosen, show, t))}
+                      className={`rounded-full border px-2 py-0.5 text-xs tabular-nums ${at ? "border-brand-500 bg-brand-600 text-white" : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50"}`}>{t.label}</button>
+                  ); })}
+                </div>}
+              </div>
+            );
+          })}
+        </div>
+        {guide !== null && away.length > 0 && <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">Not in the coming days:
+          {away.map((k) => <button key={k} type="button" title="Remove" onClick={() => onChange(chosen.filter((x) => x !== k))} className="inline-flex items-center gap-1 rounded-full border border-zinc-200 px-2 py-0.5 hover:bg-zinc-50">{k.replace(/@\d /, ", ")}<X className="h-3 w-3" /></button>)}
+        </div>}
+        <p className="text-xs text-zinc-500">{chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
+      </>}
+    </div>
+  );
+}
