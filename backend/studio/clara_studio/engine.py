@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from .autocut import Director
 from .clara import ClaraOutput
+from .clips import Clips
 from .clara_link import ClaraError, call
 from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
@@ -152,6 +153,7 @@ class Engine:
         self.picture = None         # the newest JPEG of the broadcast itself
         self.reporter = Reporter(self)
         self.vmix = Vmix(self)
+        self.clips = Clips(self)
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -169,6 +171,7 @@ class Engine:
         threading.Thread(target=self._auto_cut_loop, name="auto cut", daemon=True).start()
         self.reporter.start()
         self.vmix.start()
+        self.clips.start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
@@ -210,6 +213,7 @@ class Engine:
                 self.encoder.start()
 
     def stop(self):
+        self.clips.stop()
         with self.lock:
             self._mixing.set()
             self.reporter.stop()
@@ -314,6 +318,9 @@ class Engine:
             self.auto_cut = self.auto_cut and bool(auto["links"])
             talk = self.conf["talk"]
             talk["mics"] = talk["mics"] and [m for m in talk["mics"] if m != id]
+            clips = self.conf["clips"]
+            for group in ("cameras", "sounds"):
+                clips[group] = clips[group] and [i for i in clips[group] if i != id]
             self.live = None if self.live == id else self.live
             self.preview = None if self.preview == id else self.preview
             self._save()
@@ -486,10 +493,28 @@ class Engine:
             self.conf["talk"] = talk
             self._save()
 
+    def heard_levels(self) -> dict:
+        """The dB of everything that can be heard, here and in vMix."""
+        levels = dict(self.vmix_levels)
+        levels.update({i: max(s.level or [-90]) for i, s in dict(self.sources).items() if s.kind != "overlay" and not s.spec["muted"]})
+        return levels
+
+    # -- conversations are recorded by themselves
+    def set_clips(self, **changes):
+        self.clips.set(**changes)
+
+    def conversation_text(self, id):
+        return self.clips.text(id)
+
+    def open_conversation(self, id):
+        self.clips.open(id)
+
+    def delete_conversation(self, id):
+        self.clips.delete(id)
+
     def _listen_step(self, now):
         """Any sound counts at once: an overlay that waits for a cough is better than one over a voice."""
-        talk, levels = self.conf["talk"], dict(self.vmix_levels)
-        levels.update({i: max(s.level or [-90]) for i, s in dict(self.sources).items() if s.kind != "overlay" and not s.spec["muted"]})
+        talk, levels = self.conf["talk"], self.heard_levels()
         heard = [levels[m] for m in self.talk_mics() if m in levels] if talk["on"] else []
         if any(db >= talk["threshold"] for db in heard):
             self._heard_at = now
@@ -528,8 +553,8 @@ class Engine:
             passed, last = now - last, now
             step = passed / self._fade if self._fade else 1
             sound_step = passed / max(self._fade, 0.03)  # a few hundredths, so a cut does not click
-            if awake != self.on_air:
-                awake = self.on_air
+            if awake != (self.on_air or self.conf["clips"]["on"]):
+                awake = not awake
                 keep_awake(awake)
             covered = self._gains.get(self.live, [0, 0])[0] >= 1
             for source in list(self.sources.values()):
@@ -768,6 +793,7 @@ class Engine:
             "inputs": [view(s) for s in list(conf["inputs"])],
             "overlays": [{**view(s), "on": s["id"] in self.overlays_on} for s in list(conf["overlays"])],
             "outputs": [view_output(s) for s in list(conf["outputs"])],
+            "clips": self.clips.state(),
             "encoder": {"name": self.encoder.used, "state": self.encoder.state, "error": self.encoder.error} if self.encoder else None,
             "clara": [{"id": c["id"], "name": c["name"]} for c in conf["clara"]],
             "vmix": self.vmix.state(),
@@ -800,7 +826,7 @@ def auto_cut_rules(rules: dict, sounds: set, cameras: set, links=None, wide=None
 
 
 def keep_awake(on: bool):
-    """Windows must not go to sleep during a broadcast. This counts for the thread that asks it."""
+    """Windows must not go to sleep during a broadcast, or while it waits for a conversation. This counts for the thread that asks it."""
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x3 if on else 0))

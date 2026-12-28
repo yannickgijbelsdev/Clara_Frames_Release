@@ -58,6 +58,32 @@ def srt_location(url: str, key: str) -> str:
     return url
 
 
+def pick_encoder(broken: set) -> tuple:
+    """The best H.264 encoder that works here, as a row of ENCODERS, and the AAC encoder."""
+    options = [e for e in ENCODERS if has(e[0]) and e[0] not in broken]
+    if not options:
+        broken.clear()
+        raise RuntimeError("This computer has no working H.264 encoder")
+    aac = next((a for a in AAC if has(a)), None)
+    if not aac:
+        raise RuntimeError("This computer has no AAC encoder")
+    return options[0], aac
+
+
+def h264_text(encoder: tuple, name: str) -> str:
+    """The part of a pipeline from any picture to H.264, with the time of the mixer."""
+    profile = "" if encoder[0] in ("openh264enc", "mfh264enc") else ",profile=high"
+    return (f"videoconvert n-threads=2 ! {encoder[0]} name={name} ! video/x-h264{profile} ! h264parse config-interval=-1 ! "
+            # x264 counts from 1000 hours. A single segment brings that back to the time of the mixer.
+            "video/x-h264,stream-format=byte-stream,alignment=au ! identity single-segment=true ! ")
+
+
+def set_encoder(element, encoder: tuple, kbps: int, keyframe_every: int):
+    _, props, rate_prop, rate_mult, gop_prop = encoder
+    set_props(element, **{k.rstrip("_"): v for k, v in props.items()})
+    set_props(element, **{rate_prop: int(kbps) * rate_mult, gop_prop: keyframe_every})
+
+
 class Encoder(Runner):
     """Compresses the broadcast once, for all streams and the recording together."""
     def __init__(self, engine):
@@ -69,29 +95,17 @@ class Encoder(Runner):
 
     def build(self):
         width, height, num, den = self.engine.fmt
-        options = [e for e in ENCODERS if has(e[0]) and e[0] not in self.broken]
-        if not options:
-            self.broken.clear()
-            raise RuntimeError("This computer has no working H.264 encoder")
-        name, props, rate_prop, rate_mult, gop_prop = options[0]
-        aac = next((a for a in AAC if has(a)), None)
-        if not aac:
-            raise RuntimeError("This computer has no AAC encoder")
+        encoder, aac = pick_encoder(self.broken)
         pipeline = Gst.parse_launch(
-            f"appsrc name=v {APPSRC} max-buffers=30 leaky-type=downstream ! queue max-size-buffers=5 ! videoconvert n-threads=2 ! "
-            f"{name} name=enc ! video/x-h264,profile=high ! h264parse config-interval=-1 ! "
-            # x264 counts from 1000 hours. A single segment brings that back to the time of the mixer.
-            "video/x-h264,stream-format=byte-stream,alignment=au ! identity single-segment=true ! appsink name=vout sync=false emit-signals=true "
+            f"appsrc name=v {APPSRC} max-buffers=30 leaky-type=downstream ! queue max-size-buffers=5 ! {h264_text(encoder, 'enc')}"
+            "appsink name=vout sync=false emit-signals=true "
             f"appsrc name=a {APPSRC} max-buffers=200 leaky-type=downstream ! queue ! audioconvert ! audioresample ! "
-            f"{aac} name=aenc ! aacparse ! audio/mpeg,mpegversion=4,stream-format=raw ! identity single-segment=true ! appsink name=aout sync=false emit-signals=true"
-            .replace(",profile=high", "" if name in ("openh264enc", "mfh264enc") else ",profile=high"))
-        enc = pipeline.get_by_name("enc")
-        set_props(enc, **{k.rstrip("_"): v for k, v in props.items()})
-        set_props(enc, **{rate_prop: int(self.engine.conf["bitrate"]) * rate_mult, gop_prop: round(2 * num / den)})
+            f"{aac} name=aenc ! aacparse ! audio/mpeg,mpegversion=4,stream-format=raw ! identity single-segment=true ! appsink name=aout sync=false emit-signals=true")
+        set_encoder(pipeline.get_by_name("enc"), encoder, self.engine.conf["bitrate"], round(2 * num / den))
         set_props(pipeline.get_by_name("aenc"), bitrate=160000)
         pipeline.get_by_name("vout").connect("new-sample", self._out, True)
         pipeline.get_by_name("aout").connect("new-sample", self._out, False)
-        self.used = name
+        self.used = encoder[0]
         self._video, self._audio = pipeline.get_by_name("v"), pipeline.get_by_name("a")
         return pipeline
 
@@ -154,9 +168,7 @@ class Output(Runner):
             location = srt_location(spec["url"], spec.get(SECRET, ""))
             text = inputs + "mpegtsmux name=mux alignment=7 ! srtsink name=out sync=false async=false"
         else:
-            folder = Path(self.engine.conf["record_dir"])
-            folder.mkdir(parents=True, exist_ok=True)
-            self.file = location = str(folder / f"Broadcast {datetime.now():%Y-%m-%d %H.%M.%S}.mp4")
+            self.file = location = str(self.new_file())
             # Written in parts of two seconds, so a power cut costs two seconds, not the recording.
             text = inputs + "mp4mux name=mux fragment-duration=2000 ! filesink name=out sync=false async=false"
         pipeline = Gst.parse_launch(text)
@@ -165,6 +177,11 @@ class Output(Runner):
         out.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, self._count)
         self._video, self._audio = pipeline.get_by_name("v"), pipeline.get_by_name("a")
         return pipeline
+
+    def new_file(self) -> Path:
+        folder = Path(self.engine.conf["record_dir"])
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder / f"Broadcast {datetime.now():%Y-%m-%d %H.%M.%S}.mp4"
 
     def _build_raw(self):
         width, height, num, den = self.engine.fmt

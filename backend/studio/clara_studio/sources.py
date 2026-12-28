@@ -150,6 +150,7 @@ class Source(Runner):
             if abs(pad.get_offset() - offset) > Gst.MSECOND:
                 pad.set_offset(offset)
             appsrc.emit("push-sample", sample)
+            self.engine.clips.push(self.spec["id"], is_video, sample, offset)
         return Gst.FlowReturn.OK
 
     def _on_thumb(self, sink):
