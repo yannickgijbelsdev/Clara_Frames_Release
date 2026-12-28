@@ -100,6 +100,7 @@ def test_the_window_on_windows(tmp_path):
         def drawn():
             """A slow computer needs a while before the page is there."""
             user32.SetForegroundWindow(window)
+            user32.SetCursorPos(0, 0)   # the button has another colour under the mouse
             box = (ctypes.c_long * 4)()
             user32.GetWindowRect(window, ctypes.byref(box))
             picture = ImageGrab.grab(tuple(box), all_screens=True).convert("RGB")
