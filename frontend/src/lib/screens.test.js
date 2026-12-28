@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { KINDS, SCREENS_VERSION, STARTS, arrange, newItem, newScreen } from "@/lib/screens";
+import { KINDS, MOST_PARTS, PART_KINDS, SCREENS_VERSION, arrange, newItem, newPart, newScreen, toFree, usesShows } from "@/lib/screens";
+import { SCREEN_TEMPLATES, WALL_TEMPLATES, fromTemplate, placesOn } from "@/lib/screenTemplates";
 
 jest.mock("@/lib/api", () => ({ __esModule: true, default: {}, BACKEND: "" }));
 
@@ -13,6 +14,10 @@ const engine = window.ClaraScreens;
 test("the editor, the TV page and the engine name the same version", () => {
   expect(engine.VERSION).toBe(SCREENS_VERSION);
   expect(read("backend/server.py")).toContain(`SCREENS_VERSION = "${engine.VERSION}"`);
+});
+
+test("the server takes as many parts as the editor makes", () => {
+  expect(read("backend/server.py")).toContain(`parts: List[ScreenPart] = Field([], max_length=${MOST_PARTS})`);
 });
 
 test("a TV has its real size", () => {
@@ -43,11 +48,40 @@ test("items take turns by the clock", () => {
   expect(engine.itemAt([], 3)).toBe(null);
 });
 
-test("every start fills every number of screens with known kinds", () => {
-  const kinds = KINDS.map(([k]) => k);
-  STARTS.forEach((start) => [1, 2, 3, 7].forEach((n) => {
-    const wall = start.apply(Array.from({ length: n }, (_, i) => newScreen(i + 1)));
-    wall.screens.forEach((s) => { const list = s.use === "wall" ? wall.items : s.items; expect(list.length && list.every((i) => kinds.includes(i.kind))).toBe(true); });
-  }));
+test("every template fills every number of screens with known kinds", () => {
+  const kinds = KINDS.map(([k]) => k), partKinds = PART_KINDS.map(([k]) => k);
+  const good = (i) => kinds.includes(i.kind) && i.parts.length <= MOST_PARTS && i.parts.every((p) => partKinds.includes(p.kind) && [p.x, p.y, p.w, p.h].every(Number.isFinite) && p.w > 0 && p.h > 0);
+  WALL_TEMPLATES.forEach((t) => [1, 2, 3, 7, 50].forEach((n) => [false, true].forEach((portrait) => {
+    const wall = t.apply(arrange(Array.from({ length: n }, (_, i) => newScreen(i + 1, { portrait })), "row", 2, engine.sizeOf), engine);
+    wall.screens.forEach((s) => { const list = s.use === "wall" ? wall.items : s.items; expect(list.length && list.every(good)).toBe(true); });
+  })));
+  SCREEN_TEMPLATES.forEach((t) => [16 / 9, 9 / 16, 1, 32 / 9].forEach((r) => expect(good(fromTemplate(t, r))).toBe(true)));
   expect(newItem("title").size).toBe(100);
+});
+
+test("what a screen shows becomes a free layout with the same look", () => {
+  const free = toFree(newItem("title", { id: "a", color: "#ff0000", background: "#112233", seconds: 40 }));
+  expect(free).toMatchObject({ id: "a", kind: "free", background: "#112233", seconds: 40 });
+  expect(free.parts).toHaveLength(1);
+  expect(free.parts[0]).toMatchObject({ kind: "title", color: "#ff0000", backdrop: "none" });
+  expect(free.parts[0]).not.toHaveProperty("seconds");
+  expect(toFree(newItem("black"))).toMatchObject({ background: "#000000", parts: [] });
+  expect(toFree(free)).toBe(free);
+});
+
+test("the schedule is only asked for when something shows it", () => {
+  expect(usesShows([newItem("text", { text: "{title} {clock}" })])).toBe(false);
+  expect(usesShows([newItem("free", { parts: [newPart("text", { text: "{Next show}" })] })])).toBe(true);
+  expect(usesShows([newItem("free", { parts: [newPart("box", { when: "live" })] })])).toBe(true);
+});
+
+test("a part shows when it should", () => {
+  const song = { title: "x" }, live = { now: { show: "y" }, next: null };
+  expect(["always", "song", "no_song", "live", "not_live", "next"].map((w) => engine.isOn(w, song, live))).toEqual([true, true, false, true, false, false]);
+});
+
+test("screens have their place in the picture over all of them", () => {
+  const places = placesOn(engine, arrange([1, 2].map((n) => newScreen(n)), "row", 0, engine.sizeOf));
+  expect(places.map((p) => Math.round(p.x))).toEqual([0, 50]);
+  expect(Math.round(places[1].w)).toBe(50);
 });

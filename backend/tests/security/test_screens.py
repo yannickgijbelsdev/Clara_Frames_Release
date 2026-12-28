@@ -118,3 +118,33 @@ def test_the_tv_page_names_the_same_engine_versions():
     version = lambda f: re.search(r"var VERSION = '(\d+)'", (engine / f).read_text()).group(1)
     assert server.SCREENS_VERSION == version("screens.js")
     assert server.TV_HTML.count(f'/engine/now-playing.js?v={version("now-playing.js")}"') == 1
+
+
+def test_a_free_layout_shows_only_what_belongs_to_its_owner(api, victim, attacker, song):
+    mine = victim.post("/api/now-playing", json={"name": "Mine", "workspace_id": "w", "style": {"bgColor": "#123456"}}).json()
+    part = lambda pid, kind, **kw: {"id": pid, "kind": kind, **kw}
+    layout = lambda: item("free", parts=[part("a", "now_playing", ref=mine["id"]), part("b", "text", text="{title}"), part("c", "box", text="draft", hidden=True)])
+
+    def seen(c, **kw):
+        wall = make(c, items=[layout()], **kw)
+        return api.session().post(f"/api/public/screens/{wall['public_token']}/s1/state", json={}).json()
+
+    own = seen(victim, source_id=song)
+    a, b = own["config"]["wall"]["items"][0]["parts"]
+    assert a["_design"]["style"] == {"bgColor": "#123456"} and b["text"] == "{title}"
+    assert own["values"][f"{song}:title"] == "Song"
+    other = seen(attacker, source_id=song, show_source_id=song)
+    assert "_design" not in other["config"]["wall"]["items"][0]["parts"][0] and not any(other["values"].values())
+    bad = [part("a", "black"), part("a", "free"), part("a", "text", color="red;x"), part("a", "box", x=1e9)]
+    assert all(victim.post("/api/screens", json={"name": "x", "items": [item("free", parts=[p])]}).status_code == 422 for p in bad)
+
+
+def test_templates_of_your_own(victim, attacker):
+    body = {"name": "Studio", "workspace_id": "w", "item": item("free", parts=[{"id": "a", "kind": "clock"}])}
+    made = victim.post("/api/screen-templates", json=body).json()
+    names = lambda c: [t["name"] for t in c.get("/api/screen-templates", params={"workspace_id": "w"}).json()]
+    assert names(victim) == ["Studio"] and names(attacker) == []
+    attacker.delete(f"/api/screen-templates/{made['id']}")
+    assert names(victim) == ["Studio"]
+    victim.delete(f"/api/screen-templates/{made['id']}")
+    assert names(victim) == []

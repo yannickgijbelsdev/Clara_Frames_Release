@@ -12,8 +12,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
-import { firstSongSource } from "@/lib/nowPlaying";
-import { ARRANGEMENTS, SIZES, STARTS, arrange, newScreen, useScreensEngine, useScreensLibrary } from "@/lib/screens";
+import { ensureShowSource, firstSongSource } from "@/lib/nowPlaying";
+import { ARRANGEMENTS, SIZES, arrange, newScreen, useScreensEngine, useScreensLibrary, wallUsesShows } from "@/lib/screens";
+import { WALL_TEMPLATES } from "@/lib/screenTemplates";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
 const wallpaper = "rounded-2xl bg-zinc-200 ring-1 ring-zinc-200";
@@ -24,7 +25,7 @@ function NewScreens({ engine, lib, values, onCreate }) {
   const [inch, setInch] = useState("55");
   const [portrait, setPortrait] = useState(false);
   const [how, setHow] = useState("row");
-  const [start, setStart] = useState(STARTS[0].id);
+  const [start, setStart] = useState(WALL_TEMPLATES[0].id);
   const [busy, setBusy] = useState(false);
   const n = Math.round(Number(count));
   const size = Number(inch);
@@ -33,7 +34,7 @@ function NewScreens({ engine, lib, values, onCreate }) {
   const wall = useMemo(() => {
     if (!valid) return null;
     const screens = arrange(Array.from({ length: n }, (_, i) => newScreen(i + 1, { inch: size, portrait })), how, 2, engine.sizeOf);
-    return { source_id: "", fields: {}, ...STARTS.find((s) => s.id === start).apply(screens) };
+    return { source_id: "", fields: {}, ...WALL_TEMPLATES.find((s) => s.id === start).apply(screens, engine) };
   }, [engine, valid, n, size, portrait, how, start]);
 
   return (
@@ -51,7 +52,7 @@ function NewScreens({ engine, lib, values, onCreate }) {
       <Toggle label="The screens hang upright (portrait)" checked={portrait} onChange={setPortrait} />
       <Row label="Start with">
         <div className="grid sm:grid-cols-2 gap-2">
-          {STARTS.map((s) => (
+          {WALL_TEMPLATES.map((s) => (
             <button key={s.id} type="button" aria-pressed={start === s.id} data-testid={`screens-start-${s.id}`} onClick={() => setStart(s.id)}
               className={`text-left rounded-2xl border px-3 py-2 transition-colors ${start === s.id ? "border-brand-500 bg-brand-50/60" : "border-zinc-200 hover:border-brand-400"}`}>
               <span className="block text-sm font-semibold text-zinc-900">{s.name}</span>
@@ -60,7 +61,7 @@ function NewScreens({ engine, lib, values, onCreate }) {
           ))}
         </div>
       </Row>
-      <p className="text-xs text-zinc-500">Everything can be changed later, for each screen on its own too.</p>
+      <p className="text-xs text-zinc-500">Everything can be changed later, for each screen on its own too. There are more templates for a single screen on the next page.</p>
       <PrimaryButton disabled={!valid || busy} data-testid="screens-create" onClick={async () => { setBusy(true); await onCreate({ ...wall, name: name.trim() || "Screens" }); setBusy(false); }}>Make screens</PrimaryButton>
     </div>
   );
@@ -82,7 +83,9 @@ export default function Screens() {
   const create = async (wall) => {
     try {
       const { data: sources } = await api.get(`/sources?workspace_id=${current}`);
-      const { data } = await api.post("/screens", { ...wall, source_id: firstSongSource(sources)?.id || "", workspace_id: current });
+      // Without the schedule the screens are made all the same; their page tries again and tells what is missing.
+      const shows = wallUsesShows(wall) ? await ensureShowSource(current).catch(() => null) : null;
+      const { data } = await api.post("/screens", { ...wall, source_id: firstSongSource(sources)?.id || "", show_source_id: shows?.id || "", workspace_id: current });
       nav(`/screens/${data.id}`);
     } catch (e) { toast.error("Could not make the screens"); }
   };

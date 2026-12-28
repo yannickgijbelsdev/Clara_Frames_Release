@@ -8,11 +8,13 @@ import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import UndoRedo from "@/components/UndoRedo";
 import { Pill, RowButton } from "@/components/shell/Overview";
 import ItemsEditor from "@/components/screens/ItemsEditor";
+import LayoutEditor from "@/components/screens/LayoutEditor";
+import TemplatesDialog from "@/components/screens/TemplatesDialog";
 import WallView from "@/components/screens/WallView";
 import { Input } from "@/components/ui/input";
 import { injectFontFaces } from "@/lib/fonts";
-import { SONG_SOURCES } from "@/lib/nowPlaying";
-import { ARRANGEMENTS, SIZES, arrange, newItem, newScreen, screenLink, useScreensEngine, useScreensLibrary } from "@/lib/screens";
+import { SONG_SOURCES, ensureShowSource } from "@/lib/nowPlaying";
+import { ARRANGEMENTS, SIZES, arrange, newItem, newScreen, screenLink, toFree, useScreensEngine, useScreensLibrary, wallUsesShows } from "@/lib/screens";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 
@@ -71,9 +73,11 @@ export default function ScreensEditor() {
   const nav = useNavigate();
   const engine = useScreensEngine();
   const history = useHistory();
-  const { value: wall, set: setWall, reset } = history;
+  const { value: wall, set: setWall, reset, sync } = history;
   const [off, setOff] = useState(false);
   const [selected, setSelected] = useState(null); // null: all screens together
+  const [editing, setEditing] = useState(null); // the id of the item that is open as a free layout
+  const [choosing, setChoosing] = useState(false); // the templates are open
   const [gap, setGap] = useState(2);
   const [tvs, setTvs] = useState([]);
   const [sources, setSources] = useState([]);
@@ -92,8 +96,18 @@ export default function ScreensEditor() {
   const loadTvs = useCallback(() => api.get(`/screens/${id}/tvs`).then(({ data }) => setTvs(data)).catch(() => {}), [id]);
   useEffect(() => { loadTvs(); const t = setInterval(loadTvs, 5000); return () => clearInterval(t); }, [loadTvs]);
 
-  const save = () => api.put(`/screens/${id}`, { name: wall.name.trim() || "Screens", screens: wall.screens, items: wall.items, source_id: wall.source_id, fields: wall.fields || {} });
+  const save = () => api.put(`/screens/${id}`, { name: wall.name.trim() || "Screens", screens: wall.screens, items: wall.items, source_id: wall.source_id, fields: wall.fields || {}, show_source_id: wall.show_source_id || "" });
   const auto = useAutoSave(wall, save, 600, history);
+
+  // Who is live comes from the schedule in Clara. It is connected the first time that something needs it.
+  const wantsShows = !!wall && !wall.show_source_id && wallUsesShows(wall);
+  useEffect(() => {
+    if (!wantsShows) return;
+    ensureShowSource(ws).then((made) => {
+      setSources((l) => (l.some((x) => x.id === made.id) ? l : [...l, made]));
+      sync((w) => (w.show_source_id ? w : { ...w, show_source_id: made.id }));
+    }).catch(() => toast.error("The schedule of Clara could not be added, so presenters stay empty on the TVs"));
+  }, [wantsShows, ws, sync]);
 
   if (!wall || !engine) return <AppLayout loading />;
 
@@ -123,6 +137,21 @@ export default function ScreensEditor() {
     try { const { data } = await api.post(`/screens/${id}/identify`); toast.success(`Every TV shows its number for ${data.seconds} seconds`); } catch (e) { toast.error("Could not reach the screens"); }
   };
 
+  // What is being chosen or edited: the list of this screen, or the one of all screens.
+  const items = screen ? screen.items : wall.items;
+  const setItems = (list) => (screen ? setScreen(screen.id, { items: list }) : patch({ items: list }));
+  const layout = items.find((i) => i.id === editing && i.kind === "free");
+  const openFree = (item) => { if (item.kind !== "free") setItems(items.map((i) => (i.id === item.id ? toFree(i) : i))); setEditing(item.id); };
+  const choose = (made) => {
+    if (made.screens) patch(made);
+    else if (screen) setScreen(screen.id, { use: "own", items: made.items });
+    else patch({ ...made, screens: together ? wall.screens : wall.screens.map((s) => ({ ...s, use: "wall" })) });
+    setChoosing(false);
+    setEditing(null);
+    toast.success("Template on the screens. Undo brings back what was there.");
+  };
+  const showSources = sources.filter((x) => x.type === "builtin_onair");
+
   const chip = (on) => `h-8 px-3 rounded-full text-xs font-medium transition-colors ${on ? "bg-brand-500 text-white" : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"}`;
 
   return (
@@ -134,7 +163,10 @@ export default function ScreensEditor() {
         <SecondaryButton onClick={identify} data-testid="screens-identify">Show numbers</SecondaryButton>
         <PrimaryButton onClick={black} aria-pressed={off} data-testid="screens-off">{off ? "Turn the picture on" : "Make all black"}</PrimaryButton>
       </>}>
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_350px] gap-4 items-start">
+      {layout ? (
+        <LayoutEditor key={layout.id} engine={engine} wall={wall} screen={screen} item={layout} lib={lib} values={values} fonts={fonts} off={off}
+          onChange={(next) => setItems(items.map((i) => (i.id === next.id ? next : i)))} onTemplates={() => setChoosing(true)} onDone={() => setEditing(null)} />
+      ) : <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_350px] gap-4 items-start">
         <div className="space-y-4 xl:sticky xl:top-24">
           <div className="clara-card p-4">
             {off && <p className="mb-3 text-sm text-amber-700">The TVs are black now. This is what they show when you turn the picture on.</p>}
@@ -164,7 +196,7 @@ export default function ScreensEditor() {
                 <p className="text-xs text-zinc-500">{together ? `One picture that runs over ${together === wall.screens.length ? "all screens" : `${together} of the ${wall.screens.length} screens`}. Choose a screen to give it something of its own.` : "Every screen has something of its own now, so this is not on any screen."}</p>
               </div>
               {together < wall.screens.length && <SecondaryButton data-testid="use-all" onClick={() => patch({ screens: wall.screens.map((s) => ({ ...s, use: "wall" })) })}>Use it on all screens</SecondaryButton>}
-              <ItemsEditor items={wall.items} onChange={(items) => patch({ items })} lib={lib} fonts={fonts} />
+              <ItemsEditor items={wall.items} onChange={setItems} lib={lib} fonts={fonts} onTemplates={() => setChoosing(true)} onEdit={openFree} />
             </div>
             <div className="space-y-3 pt-4 border-t border-zinc-100">
               <Pick label="Where the song comes from" value={wall.source_id || undefined} onChange={(v) => patch({ source_id: v, fields: {} })} testId="wall-source" options={sources.map((s) => [s.id, s.name])} />
@@ -172,6 +204,7 @@ export default function ScreensEditor() {
                 <Pick key={k} label={label} value={wall.fields?.[k] || undefined} onChange={(v) => patch({ fields: { ...wall.fields, [k]: v } })} options={(source.fields || []).filter((f) => f.key).map((f) => [f.key, f.label || f.key])} />
               ))}
               {!sources.some((s) => s.type === "builtin_nowplaying") && <p className="text-xs text-zinc-500">To follow the radio, add a “Now Playing (radio)” source on the <Link to="/sources" className="text-brand-600 font-medium">API Sources</Link> page. Until then you see a sample song here.</p>}
+              {wall.show_source_id && showSources.length > 0 && <Pick label="Where the presenters and the programme come from" value={wall.show_source_id} onChange={(v) => patch({ show_source_id: v })} options={showSources.map((s) => [s.id, s.name])} />}
             </div>
           </> : <>
             <div className="space-y-3">
@@ -189,13 +222,14 @@ export default function ScreensEditor() {
             <div className="space-y-3 pt-4 border-t border-zinc-100">
               <Pick label="This screen shows" value={screen.use} testId="screen-use" options={[["wall", "Its part of the picture over all screens"], ["own", "Something of its own"]]}
                 onChange={(v) => setScreen(screen.id, { use: v, items: v === "own" && !screen.items.length ? [newItem("cover")] : screen.items })} />
-              {screen.use === "own" && <ItemsEditor key={screen.id} items={screen.items} onChange={(items) => setScreen(screen.id, { items })} lib={lib} fonts={fonts} />}
+              {screen.use === "own" && <ItemsEditor key={screen.id} items={screen.items} onChange={setItems} lib={lib} fonts={fonts} onTemplates={() => setChoosing(true)} onEdit={openFree} />}
             </div>
             <div className="pt-4 border-t border-zinc-100"><Connect key={screen.id} wall={wall} screen={screen} tvs={tvs} reload={loadTvs} /></div>
             <div className="pt-4 border-t border-zinc-100"><RowButton danger onClick={() => remove(screen)} data-testid="screen-remove">Remove this screen</RowButton></div>
           </>}
         </div>
-      </div>
+      </div>}
+      <TemplatesDialog open={choosing} onOpenChange={setChoosing} engine={engine} wall={wall} screen={screen} lib={lib} values={values} onChoose={choose} />
     </AppLayout>
   );
 }

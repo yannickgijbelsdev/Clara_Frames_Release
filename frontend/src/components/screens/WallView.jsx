@@ -1,16 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { sampleSong } from "@/lib/nowPlaying";
-import { resolveWall, useScreensEngine } from "@/lib/screens";
+import { resolveWall, sampleOnAir, useScreensEngine } from "@/lib/screens";
 
 /** What one TV shows, drawn by the same engine. */
-function ScreenView({ engine, wall, id, values }) {
+export function ScreenView({ engine, wall, id, values }) {
   const host = useRef(null);
   const view = useRef(null);
   useEffect(() => {
     view.current = engine.mount(host.current);
     return () => { view.current.destroy(); view.current = null; };
   }, [engine]);
-  useEffect(() => { view.current?.show(wall, id, values, sampleSong(0)); }, [engine, wall, id, values]);
+  useEffect(() => { view.current?.show(wall, id, values, sampleOnAir()); }, [engine, wall, id, values]);
   return <div ref={host} className="overlay-surface absolute inset-0 overflow-hidden bg-black pointer-events-none" />;
 }
 

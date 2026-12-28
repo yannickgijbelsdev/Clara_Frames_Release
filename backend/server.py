@@ -22,7 +22,7 @@ import logging
 from contextlib import asynccontextmanager
 from zoneinfo import ZoneInfo
 from datetime import date, datetime, timezone, timedelta
-from typing import Annotated, List, Literal, Optional, Any, Dict
+from typing import Annotated, List, Literal, Optional, Any, Dict, Union
 from urllib.parse import quote, urlsplit
 
 import jwt
@@ -396,10 +396,9 @@ class NowPlayingInput(BaseModel):
 _COLOR = r"^#[0-9a-fA-F]{6}$"
 _ITEM_ID = r"^[\w-]{1,64}$"
 
-class ScreenItem(BaseModel):
-    """Something that can be on a TV. frontend/public/engine/screens.js draws it."""
+class ScreenContent(BaseModel):
+    """What a picture on a TV and a part of a free layout have in common."""
     id: str = Field(pattern=_ITEM_ID)
-    kind: Literal["cover", "title", "artist", "song", "text", "clock", "now_playing", "scene", "overlay", "image", "video", "black"]
     ref: str = Field("", max_length=64)  # the now playing design, scene or overlay
     url: str = Field("", max_length=2000)
     text: str = Field("", max_length=2000)
@@ -408,15 +407,49 @@ class ScreenItem(BaseModel):
     size: float = Field(70, ge=5, le=200)
     color: str = Field("#ffffff", pattern=_COLOR)
     background: str = Field("#0b1020", pattern=_COLOR)
-    backdrop: Literal["color", "cover"] = "color"
+    backdrop: Literal["none", "color", "cover"] = "color"
+    accent: str = Field("#5fa8ff", pattern=_COLOR)  # behind a presenter, and what stands out in the programme
     font: str = Field("", max_length=200)
+    weight: int = Field(700, ge=100, le=900)
     align: Literal["left", "center", "right"] = "center"
+    valign: Literal["top", "middle", "bottom"] = "middle"
     upper: bool = False
+    shadow: bool = False
     run: bool = False  # the text runs from right to left, over all screens when it is on the whole wall
     speed: float = Field(25, ge=1, le=100)
     timezone: str = Field("Europe/Brussels", max_length=64)
     seconds_shown: bool = False
+    who: Literal["now", "next"] = "now"  # which presenter
+    times: Literal["ends", "now", "left", "none"] = "ends"  # beside the bar of a show
+    span: Literal["today", "tomorrow", "week"] = "today"  # of the programme, with `layout`, `rows` and `heading`
+    layout: Literal["list", "cards", "week"] = "list"
+    rows: int = Field(5, ge=1, le=12)
+    heading: bool = True
+    photos: bool = True
+
+_SCREEN_KINDS = Literal["cover", "title", "artist", "song", "text", "clock", "now_playing", "scene", "overlay", "image", "video", "programme"]
+
+class ScreenPart(ScreenContent):
+    """A part of a free layout. Its place is in % of the screen, or of all screens together."""
+    kind: Union[_SCREEN_KINDS, Literal["photo", "bar", "box"]]
+    backdrop: Literal["none", "color"] = "none"
+    x: float = Field(0, ge=-300, le=300)
+    y: float = Field(0, ge=-300, le=300)
+    w: float = Field(50, ge=0.2, le=500)
+    h: float = Field(50, ge=0.2, le=500)
+    turn: float = Field(0, ge=-180, le=180)
+    opacity: float = Field(1, ge=0, le=1)
+    round: float = Field(0, ge=0, le=100)  # 100: the short sides are half circles
+    border: float = Field(0, ge=0, le=100)  # in thousandths of the height
+    border_color: str = Field("#ffffff", pattern=_COLOR)
+    when: Literal["always", "song", "no_song", "live", "not_live", "next"] = "always"
+    hidden: bool = False
+
+class ScreenItem(ScreenContent):
+    """Something that can be on a TV. frontend/public/engine/screens.js draws it."""
+    kind: Union[_SCREEN_KINDS, Literal["black", "free"]]
     seconds: int = Field(15, ge=3, le=86400)  # how long it stays when there are more items
+    parts: List[ScreenPart] = Field([], max_length=400)  # of a "free" one, from back to front
 
 class Screen(BaseModel):
     id: str = Field(pattern=_ITEM_ID)
@@ -437,7 +470,16 @@ class ScreensInput(BaseModel):
     items: List[ScreenItem] = Field([], max_length=30)
     source_id: str = Field("", max_length=64)
     fields: Dict[Literal["title", "artist", "artwork"], str] = {}
+    show_source_id: str = Field("", max_length=64)  # who is live, and the programme
     workspace_id: Optional[str] = None
+
+class ScreenTemplateInput(BaseModel):
+    """A layout that somebody made, to use again. `ratio` is the shape that it was made for."""
+    name: str = Field(min_length=1, max_length=200)
+    wall: bool = False  # made for all screens together
+    ratio: float = Field(16 / 9, gt=0.01, lt=100)
+    item: ScreenItem
+    workspace_id: str = Field(max_length=64)
 
 class ScreensOffInput(BaseModel):
     off: bool
@@ -870,6 +912,7 @@ async def delete_workspace(ws_id: str, user: dict = Depends(allow("edit"))):
     await db.sources.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.now_playing.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.screens.delete_many({"user_id": user["id"], "workspace_id": ws_id})
+    await db.screen_templates.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     await db.shows.delete_many({"user_id": user["id"], "workspace_id": ws_id})
     return {"ok": True}
 
@@ -4208,7 +4251,7 @@ async def root():
 # ---------------------------------------------------------------------------
 # A TV opens /tv, gets a key of its own and shows a code. Who types that code on the Screens page
 # connects the TV to a screen. A display on a computer can also open the address of its screen.
-SCREENS_VERSION = "2"  # the same as VERSION in frontend/public/engine/screens.js
+SCREENS_VERSION = "3"  # the same as VERSION in frontend/public/engine/screens.js
 TV_SILENT = 20  # seconds without a question before a TV counts as off
 TV_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
 IDENTIFY_SECONDS = 10
@@ -4234,6 +4277,22 @@ async def create_screens(body: ScreensInput, user: dict = Depends(allow("air")))
     await db.screens.insert_one(doc)
     doc.pop("_id", None)
     return doc
+
+@api_router.get("/screen-templates")
+async def list_screen_templates(workspace_id: str, user: dict = Depends(allow("view"))):
+    return await db.screen_templates.find({"user_id": user["id"], "workspace_id": workspace_id}, {"_id": 0, "user_id": 0}).sort("name", 1).to_list(200)
+
+@api_router.post("/screen-templates")
+async def create_screen_template(body: ScreenTemplateInput, user: dict = Depends(allow("air"))):
+    doc = {"id": str(uuid.uuid4()), **body.model_dump(), "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.screen_templates.insert_one({**doc, "user_id": user["id"]})
+    return doc
+
+@api_router.delete("/screen-templates/{tid}")
+async def delete_screen_template(tid: str, user: dict = Depends(allow("air"))):
+    """Screens that started from it keep what they have."""
+    await db.screen_templates.delete_one({"id": tid, "user_id": user["id"]})
+    return {"ok": True}
 
 @api_router.get("/screens/{wall_id}")
 async def get_screens(wall_id: str, user: dict = Depends(allow("view"))):
@@ -4314,6 +4373,8 @@ async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
 
     async def resolved(item: dict) -> dict:
         kind = item["kind"]
+        if kind == "free":
+            return {**item, "parts": [await resolved(p) for p in item["parts"] if not p["hidden"]]}
         coll = {"now_playing": "now_playing", "scene": "scenes", "overlay": "pancartes"}.get(kind)
         if not coll:
             return item
@@ -4334,19 +4395,29 @@ async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
         # The other screens only for where they hang: what they show is their own business.
         "screens": [{**s, "items": [await resolved(i) for i in s["items"]] if s["id"] == screen["id"] and used == "own" else []} for s in wall["screens"]],
         "items": [await resolved(i) for i in wall["items"]] if used == "wall" else [],
-        "source_id": wall["source_id"], "fields": wall["fields"], "off": bool(wall.get("off")),
+        "source_id": wall["source_id"], "fields": wall["fields"], "show_source_id": wall.get("show_source_id", ""), "off": bool(wall.get("off")),
         "identify": wall.get("identify_until", "") > datetime.now(timezone.utc).isoformat(),
     }
     config = {"wall": content, "screen_id": screen["id"], "fonts": _font_faces_css(fonts, backend)}
     v = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:20]
 
+    # Who is live and the programme are only for the screens that show them.
+    on = content["items"] + [i for s in content["screens"] for i in s["items"]]
+    on += [p for i in on for p in i.get("parts", [])]
+    keys = [key for design in songs for key in design_keys(design)]
+    if any(i["kind"] in ("photo", "bar", "text") or i.get("when") in ("live", "not_live", "next") for i in on):
+        keys += [(wall.get("show_source_id"), part) for part in SHOW_PARTS + NEXT_PARTS]
+    if any(i["kind"] == "programme" for i in on):
+        keys.append((wall.get("show_source_id"), "programme"))
+
     values, sources = {}, {}
-    for design in songs:
-        for sid, field in design_keys(design):
-            if sid not in sources:
-                source = await find_owned("sources", owner, sid)
-                sources[sid] = await resolve_source_values(source) if source else {}
-            values[f"{sid}:{field}"] = sources[sid].get(field) or ""
+    for sid, field in keys:
+        if not sid:
+            continue
+        if sid not in sources:
+            source = await find_owned("sources", owner, sid)
+            sources[sid] = await resolve_source_values(source) if source else {}
+        values[f"{sid}:{field}"] = sources[sid].get(field) or ""
     return {"v": v, "values": values, **({} if v == known else {"config": config})}
 
 def _tv_answer(state: dict) -> JSONResponse:
