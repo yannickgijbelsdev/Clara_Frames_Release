@@ -15,7 +15,7 @@ ORIGIN = "http://127.0.0.1:47999"
 def run(tmp_path, scenario):
     async def main():
         port = free_port()
-        server = Server(Engine(Store(tmp_path / "config.json")), port)
+        server = run.server = Server(Engine(Store(tmp_path / "config.json")), port)
         runner = web.AppRunner(server.app())
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", port).start()

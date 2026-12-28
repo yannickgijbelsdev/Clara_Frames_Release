@@ -7,5 +7,6 @@ gstreamer-plugins-restricted==1.28.10; sys_platform != "linux"
 gstreamer-python==1.28.10; sys_platform != "linux"
 numpy==2.5.5
 pillow==13.0.0
+pywebview==6.2.1; sys_platform == "win32"
 sherpa-onnx==2.0.4
 websockets==17.4

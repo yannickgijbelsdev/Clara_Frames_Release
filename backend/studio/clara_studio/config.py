@@ -27,6 +27,7 @@ DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], 
             "clips": {"on": False, "cameras": None, "sounds": None, "people": 1, "window": 30, "quiet": 20, "keep_days": 14},
             "clara": [],  # connected sites of Clara: id, name, key
             "frames": None,  # the account in Clara Frames that hears what is live: url, key, account
+            "project": "",  # the name of the project that the Studio page has open
             "transition_ms": 500, "record_dir": ""}
 
 

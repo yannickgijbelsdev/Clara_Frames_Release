@@ -610,7 +610,7 @@ const download = `${BACKEND || ""}/api/studio/download`;
 function Install() {
   const steps = [
     ["Install", "Unpack the zip on the computer that has your cameras and open “Install Clara Frames Studio”. It needs Windows 10 or 11."],
-    ["Start", "Start Clara Frames Studio from the Start menu and leave its window open. Windows may ask if you trust the installer."],
+    ["Start", "Start Clara Frames Studio from the Start menu. Its window shows if it is connected. Leave it open or minimise it. Windows may ask if you trust the installer."],
     ["Connect", "Open this page in Chrome or Edge on that same computer. Allow the browser to connect to apps on this device when it asks."],
   ];
   return (
@@ -643,6 +643,13 @@ function useLiveLink(state, send) {
       .then(({ data }) => send("connect_frames", { url: BACKEND || window.location.origin, ...data }))
       .catch(() => {}); // the broadcast does not need it
   }, [linked, state, send]);
+}
+
+/** The window of the Studio shows which project is open here. */
+function useProjectName(known, send) {
+  const { current, workspaces } = useWorkspace();
+  const name = workspaces.find((w) => w.id === current)?.name;
+  useEffect(() => { if (known && name) send("set_project", { name }).catch(() => {}); }, [known, name, send]);
 }
 
 /** Keys for the operator: a number puts that source in preview, space cuts and F fades. */
@@ -681,6 +688,7 @@ export default function Studio({ operator = false }) {
   const online = status === "online" && state;
   const pictures = useMemo(() => (state?.inputs || []).filter((i) => i.kind !== "audio"), [state]);
   useLiveLink(online ? state : null, send);
+  useProjectName(online && state.project !== undefined, send); // undefined: an older Studio
   useCutKeys(operator && online && !dialog, pictures, send);
   const onAir = online && state.outputs.some((o) => o.state === "running" && o.kind !== "record");
   const close = () => setDialog(null);

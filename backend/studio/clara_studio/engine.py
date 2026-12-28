@@ -792,6 +792,11 @@ class Engine:
             self.conf["frames"] = {"url": url, "key": key, "account": text(account, 100)}
             self._save()
 
+    def set_project(self, name):
+        with self.lock:
+            self.conf["project"] = text(name, 100)
+            self._save()
+
     def forget_frames(self, key):
         with self.lock:
             if self.conf["frames"] and self.conf["frames"]["key"] == key:
@@ -843,7 +848,7 @@ class Engine:
             "clara": [{"id": c["id"], "name": c["name"]} for c in conf["clara"]],
             "vmix": self.vmix.state(),
             "paused_until": self._manual_time + conf["talk"]["after_cut"] if self.hands_on else None,
-            "frames": conf["frames"] and conf["frames"]["account"],
+            "frames": conf["frames"] and conf["frames"]["account"], "project": conf["project"],
             "devices": self.device_list, "can": self.capabilities,
         }
 

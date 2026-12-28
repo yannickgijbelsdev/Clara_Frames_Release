@@ -57,6 +57,7 @@ class Reporter:
         self.engine = engine
         self.stopped = threading.Event()
         self.watched = threading.Event()    # someone looks at the picture
+        self.reached = None     # did the last message to Clara Frames arrive? None: nothing sent yet
         self.computer = socket.gethostname()[:200]
 
     def start(self):
@@ -82,7 +83,7 @@ class Reporter:
         while not self.stopped.wait(LOOK):
             link = self.engine.conf["frames"]
             if not link:
-                told = None
+                told = self.reached = None
                 self.watched.clear()
                 continue
             news = (link["key"], self.news())
@@ -91,16 +92,18 @@ class Reporter:
             try:
                 self._told(tell(link["url"], link["key"], "/api/studio/live", json.dumps(news[1]).encode(), "application/json"))
                 told, told_at, failed = news, time.monotonic(), False
+                self.reached = True
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):  # the Studio page connects it again
                     log.info("Clara Frames no longer knows this Studio")
                     self.engine.forget_frames(link["key"])
                 else:
+                    self.reached = False
                     self.stopped.wait(REPEAT)
             except Exception as e:  # noqa: BLE001 - no internet must never touch the broadcast
                 if not failed:
                     log.warning("Clara Frames cannot be told what is live: %s", e)
-                failed = True
+                failed, self.reached = True, False
                 self.stopped.wait(2)
 
     def _picture_loop(self):

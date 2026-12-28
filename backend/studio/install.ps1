@@ -7,6 +7,7 @@ $uvUrl = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-
 $uvHash = "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
 $app = Join-Path $env:LOCALAPPDATA "Clara Frames Studio"
 $python = Join-Path $app ".venv\Scripts\python.exe"
+$program = Join-Path $app ".venv\Scripts\pythonw.exe"   # without a console window
 
 function Run($exe) {
     & $exe @args
@@ -17,7 +18,7 @@ try {
     if (-not (Test-Path (Join-Path $PSScriptRoot "clara_studio"))) {
         throw "Unpack the whole zip file first (right click, Extract All), then start the installer again."
     }
-    if (Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $python }) {
+    if (Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $python, $program }) {
         throw "Clara Frames Studio is still running. Close its window first, then start the installer again."
     }
     New-Item -ItemType Directory -Force $app | Out-Null
@@ -42,13 +43,14 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     foreach ($folder in "Programs", "Desktop") {
         $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($folder)) "Clara Frames Studio.lnk"))
-        $link.TargetPath = $python
+        $link.TargetPath = $program
+        $link.IconLocation = Join-Path $code "window\studio.ico"
         $link.Arguments = "-m clara_studio"
         $link.WorkingDirectory = $app
         $link.Save()
     }
     Write-Host "Clara Frames Studio is installed. You can also start it from the Start menu."
-    if (-not $NoStart) { Start-Process $python "-m clara_studio" -WorkingDirectory $app }
+    if (-not $NoStart) { Start-Process $program "-m clara_studio" -WorkingDirectory $app }
 }
 catch {
     Write-Host ""

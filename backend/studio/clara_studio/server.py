@@ -3,6 +3,7 @@ browser only the Clara Frames website."""
 import asyncio
 import json
 import logging
+from pathlib import Path
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
@@ -16,7 +17,12 @@ COMMANDS = {"add_input", "update_input", "remove_input", "restart_input", "set_p
             "set_transition", "add_overlay", "show_overlay", "remove_overlay", "save_output", "remove_output",
             "start_output", "stop_output", "set_format", "scan", "connect_clara", "disconnect_clara",
             "clara_endpoints", "add_clara_endpoint", "set_auto_cut", "set_talk", "set_volume", "set_processing", "set_vmix", "end_pause",
-            "connect_frames", "set_clips", "conversation_text", "open_conversation", "delete_conversation"}
+            "connect_frames", "set_project", "set_clips", "conversation_text", "open_conversation", "delete_conversation"}
+
+WINDOW = Path(__file__).parent / "window"
+# The page of the window is for this computer alone: no other website may show it or load a part of it.
+PRIVATE = {"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff",
+           "Content-Security-Policy": "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'"}
 
 
 class Server:
@@ -25,10 +31,15 @@ class Server:
         self.clients = {}   # websocket -> the newest picture per input that still has to be sent
         self.changed = asyncio.Event()
         self.loop = None
+        self.on_show = None     # brings the window to the front
 
     def app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/", self.home)
+        app.router.add_get("/mark.png", self.mark)
+        app.router.add_get("/status", self.status)
+        app.router.add_get("/picture.jpg", self.picture)
+        app.router.add_post("/show", self.show)
         app.router.add_get("/ws", self.ws)
         app.on_startup.append(self._startup)
         app.on_shutdown.append(self._shutdown)
@@ -51,10 +62,50 @@ class Server:
         # Another website can point its own name at this computer, but then the name gives it away.
         return request.host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
 
-    async def home(self, request):
+    def _check(self, request):
         if not self._allowed_host(request):
             raise web.HTTPForbidden()
-        return web.Response(text="Clara Frames Studio is running. Open the Studio page in Clara Frames to use it.")
+
+    async def home(self, request):
+        self._check(request)
+        return web.FileResponse(WINDOW / "index.html", headers=PRIVATE)
+
+    async def mark(self, request):
+        self._check(request)
+        return web.FileResponse(WINDOW / "mark.png", headers=PRIVATE)
+
+    async def picture(self, request):
+        self._check(request)
+        if not self.engine.picture:
+            raise web.HTTPNotFound()
+        return web.Response(body=self.engine.picture, content_type="image/jpeg", headers=PRIVATE)
+
+    async def show(self, request):
+        self._check(request)
+        if "X-Studio" not in request.headers:   # a browser does not let another website send this
+            raise web.HTTPForbidden()
+        if self.on_show:
+            await asyncio.to_thread(self.on_show)
+        return web.Response()
+
+    def busy(self) -> bool:
+        return self.engine.on_air or bool(self.engine.clips.now)
+
+    async def status(self, request):
+        """What the window shows. No keys, addresses or errors."""
+        self._check(request)
+        engine = self.engine
+        link, reached = engine.conf["frames"], engine.reporter.reached
+        outputs = [{"name": spec["name"], "record": o.kind == "record", "state": o.state, "since": o.live_since}
+                   for spec in list(engine.conf["outputs"]) if (o := engine.outputs.get(spec["id"]))]
+        conversation = engine.clips.now
+        if conversation:
+            outputs.append({"name": "Conversation", "record": True, "state": "running", "since": conversation.details["started"]})
+        return web.json_response({
+            "version": __version__, "project": engine.conf["project"] if link else "", "page_open": bool(self.clients),
+            "url": link["url"] if link else "https://frames.koodh.com",
+            "link": "none" if not link else "waiting" if reached is None else "connected" if reached else "lost",
+            "outputs": outputs}, headers=PRIVATE)
 
     async def ws(self, request):
         if not self._allowed_host(request) or request.headers.get("Origin") not in allowed_origins():

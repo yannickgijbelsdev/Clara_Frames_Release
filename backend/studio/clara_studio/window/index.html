@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Clara Frames Studio</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f3f4f7; --card: #fff; --well: #f6f7f9; --text: #18181b; --soft: #63636e; --line: rgba(15, 23, 42, .07);
+    --brand: #5f6da6; --brand-text: #fff; --glow: #7380b6;
+    --green: #15803d; --green-bg: #dcfce7; --amber: #a34a07; --amber-bg: #fef3c7; --red: #c81e1e; --red-bg: #fee2e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0f1218; --card: #171b23; --well: #1e232d; --text: #f4f4f5; --soft: #a5a7b2; --line: rgba(255, 255, 255, .08);
+      --brand: #8b97c9; --brand-text: #10131a;
+      --green: #6ee7a0; --green-bg: #12351f; --amber: #fcd34d; --amber-bg: #3a2c0a; --red: #fca5a5; --red-bg: #431717;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--text);
+    background: radial-gradient(80% 45% at 100% 0, color-mix(in srgb, var(--glow) 22%, transparent), transparent), var(--page);
+    user-select: none;
+  }
+  header { display: flex; align-items: center; gap: 12px; }
+  header img { height: 30px; }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .version { color: var(--soft); font-size: 12px; }
+  .pill { margin-left: auto; padding: 4px 12px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--well); color: var(--soft); }
+  .pill.air { background: #d61f1f; color: #fff; }
+  .pill.rec { background: var(--red-bg); color: var(--red); }
+  .card { background: var(--card); border-radius: 22px; box-shadow: 0 0 0 1px var(--line), 0 10px 28px -12px rgba(15, 23, 42, .14); padding: 18px; }
+  .link { display: flex; align-items: center; gap: 14px; }
+  .link + .route { margin: 16px 0; }
+  .mark { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--amber-bg); color: var(--amber); }
+  .mark svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  p { margin: 2px 0 0; color: var(--soft); font-size: 13px; }
+  .route { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; }
+  .route span { padding: 7px 12px; border-radius: 12px; background: var(--well); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .route i { flex: 1; height: 2px; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--amber) 0 5px, transparent 5px 11px); }
+  [data-link=connected] .mark { background: var(--green-bg); color: var(--green); }
+  [data-link=connected] .route i { background: var(--green); }
+  [data-link=lost] .mark { background: var(--red-bg); color: var(--red); }
+  [data-link=lost] .route i { background: repeating-linear-gradient(90deg, var(--red) 0 5px, transparent 5px 11px); }
+  a.button { display: block; padding: 11px; border-radius: 14px; text-align: center; text-decoration: none; font-weight: 600; background: var(--brand); color: var(--brand-text); }
+  a.button:hover { filter: brightness(1.07); }
+  a.button:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
+  .picture { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #0b0d12; display: grid; place-items: center; color: #a5a7b2; font-size: 13px; }
+  .picture img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .rows { margin-top: 12px; display: grid; gap: 6px; }
+  .row { display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: 12px; background: var(--well); font-size: 13px; }
+  .row b { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row em { margin-left: auto; font-style: normal; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .row.wait::before { background: var(--amber); }
+  footer { margin-top: auto; color: var(--soft); font-size: 12px; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <header>
+    <img src="/mark.png" alt="">
+    <div><h1>Clara Frames Studio</h1><div class="version" id="version"></div></div>
+    <div class="pill" id="pill">Off air</div>
+  </header>
+
+  <section class="card" id="link" data-link="none" aria-live="polite">
+    <div class="link">
+      <div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="icon"></path></svg></div>
+      <div><h2 id="title">Starting</h2><p id="text"></p></div>
+    </div>
+    <div class="route"><span>This computer</span><i></i><span id="project">Clara Frames</span></div>
+    <a class="button" id="open" target="_blank" rel="noopener" href="https://frames.koodh.com/studio">Open Studio page</a>
+  </section>
+
+  <section class="card">
+    <div class="picture"><div>No picture yet</div><img id="picture" alt="The broadcast now" hidden></div>
+    <div class="rows" id="rows"></div>
+  </section>
+
+  <footer id="foot">Keep this window open or minimised. Closing it stops the Studio.</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const CHECK = "M5 12.5l4.5 4.5L19 7.5", CROSS = "M7 7l10 10M17 7L7 17", DOTS = "M6 12h.01M12 12h.01M18 12h.01";
+const LINKS = {
+  connected: [CHECK, "Connected to Clara Frames", (s) => s.page_open ? "The Studio page is open and controls this computer." : "Open the Studio page to control this computer."],
+  waiting: [DOTS, "Connecting to Clara Frames", () => "One moment."],
+  lost: [CROSS, "No connection to Clara Frames", () => "Check the internet connection. It connects again by itself."],
+  none: [DOTS, "Not connected yet", () => "Open the Studio page and sign in. It then connects by itself."],
+  stopped: [CROSS, "The Studio has stopped", () => "Close this window and start the program again."],
+};
+const clock = (since) => {
+  const t = Math.max(0, Math.floor(Date.now() / 1000 - since)), two = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
+};
+const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+function show(s) {
+  const [icon, title, text] = LINKS[s.link];
+  $("link").dataset.link = s.link === "stopped" ? "lost" : s.link;
+  $("icon").setAttribute("d", icon);
+  put($("title"), title);
+  put($("text"), text(s));
+  if (s.link === "stopped") { $("pill").hidden = true; $("rows").replaceChildren(); $("picture").hidden = true; return; }
+  put($("project"), s.project || "Clara Frames");
+  put($("version"), `Version ${s.version}`);
+  $("open").href = `${s.url}/studio`;
+  const air = s.outputs.some((o) => o.state === "running" && !o.record), rec = s.outputs.some((o) => o.state === "running" && o.record);
+  $("pill").hidden = false;
+  $("pill").className = `pill ${air ? "air" : rec ? "rec" : ""}`;
+  put($("pill"), air ? "On air" : rec ? "Recording" : "Off air");
+  $("rows").replaceChildren(...s.outputs.map((o) => {
+    const row = document.createElement("div"), name = document.createElement("b"), time = document.createElement("em");
+    row.className = `row ${o.state === "running" ? "" : "wait"}`;
+    name.textContent = o.name;
+    time.textContent = o.state === "running" ? `${o.record ? "Recording" : "On air"} ${o.since ? clock(o.since) : ""}` : "Connecting";
+    row.append(name, time);
+    return row;
+  }));
+}
+
+let missed = 0;
+async function look() {
+  try {
+    const answer = await fetch("/status", { signal: AbortSignal.timeout(4000) });
+    if (!answer.ok) throw new Error(answer.status);
+    show(await answer.json());
+    missed = 0;
+    if (!document.hidden) $("picture").src = `/picture.jpg?${Date.now()}`;
+  } catch {
+    missed += 1;
+    if (missed > 3) show({ link: "stopped" });
+  }
+  setTimeout(look, 1000);
+}
+$("picture").onload = () => { $("picture").hidden = false; };
+$("picture").onerror = () => { $("picture").hidden = true; };
+look();
+</script>
+</body>
+</html>

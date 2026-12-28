@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 # Everything in these belongs to one project (workspace_id).
 PROJECT = {"scenes", "pancartes", "now_playing", "flows", "shows", "screens", "screen_templates", "sources", "streams",
-           "forms", "submissions", "overlays", "fonts", "media", "cloud_streams"}
+           "forms", "submissions", "overlays", "fonts", "media", "cloud_streams", "sound_presets"}
 # Computers, Stream Decks and connections. customer_id None: of the account itself.
 EQUIPMENT = {"studio_live", "studio_inputs", "studio_cues", "studio_pictures", "streamdeck_devices", "cloud_clara"}
 # The endpoints that use these look at the person, or at a show or screen that was already checked.

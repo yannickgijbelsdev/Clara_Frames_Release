@@ -3977,7 +3977,8 @@ def _studio_version() -> str:
 
 def _studio_zip() -> bytes:
     out = io.BytesIO()
-    files = [STUDIO_DIR / name for name in STUDIO_FILES] + sorted((STUDIO_DIR / "clara_studio").glob("*.py"))
+    files = [STUDIO_DIR / name for name in STUDIO_FILES] + sorted(
+        p for p in (STUDIO_DIR / "clara_studio").rglob("*") if p.suffix in (".py", ".html", ".png", ".ico"))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for path in files:
             data = path.read_bytes()
@@ -5360,6 +5361,39 @@ class CloudProcessing(BaseModel):
     width: Optional[float] = None
     loudness: Optional[int] = None      # left out: keep it. null: no fixed loudness
     bands: Optional[List[CloudBand]] = Field(None, max_length=sound_processing.BANDS)
+
+class SoundPreset(CloudProcessing):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    workspace_id: str = Field(max_length=100)
+
+@api_router.get("/sound-presets")
+async def list_sound_presets(workspace_id: str, user: dict = Depends(allow("studio"))):
+    return await db.sound_presets.find({"user_id": user["id"], "workspace_id": workspace_id}, {"_id": 0, "user_id": 0, "workspace_id": 0}).sort("name", 1).to_list(200)
+
+@api_router.post("/sound-presets")
+async def save_sound_preset(body: SoundPreset, user: dict = Depends(allow("studio"))):
+    """Settings of the sound processing under a name. The same name again replaces it."""
+    try:
+        settings = sound_processing.clean(body.model_dump(exclude_unset=True))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="These settings for the sound do not exist")
+    settings = {k: settings[k] for k in ("level", "rumble", "width", "loudness", "bands")}
+    mine = {"user_id": user["id"], "workspace_id": body.workspace_id, "name": body.name}
+    old = await db.sound_presets.find_one(mine, {"id": 1})
+    if old:
+        await db.sound_presets.update_one({"id": old["id"], "user_id": user["id"]}, {"$set": settings})
+    elif await db.sound_presets.count_documents({"user_id": user["id"], "workspace_id": body.workspace_id}) >= 100:
+        raise HTTPException(status_code=400, detail="There are 100 presets already. Delete one first")
+    pid = old["id"] if old else secrets.token_hex(8)
+    if not old:
+        await db.sound_presets.insert_one({"id": pid, **mine, **settings})
+    return {"id": pid, "name": body.name, **settings}
+
+@api_router.delete("/sound-presets/{pid}")
+async def delete_sound_preset(pid: str, user: dict = Depends(allow("studio"))):
+    """Broadcasts that use it keep their sound."""
+    await db.sound_presets.delete_one({"id": pid, "user_id": user["id"]})
+    return {"ok": True}
 
 @api_router.put("/cloud/streams/{sid}/processing")
 async def set_cloud_processing(sid: str, body: CloudProcessing, user: dict = Depends(allow("studio"))):

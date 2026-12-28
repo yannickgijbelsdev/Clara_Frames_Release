@@ -221,3 +221,25 @@ def test_the_sound_processing_of_a_broadcast(api, victim, attacker):
         assert victim.put(address, json=bad).status_code in (400, 422)
     assert attacker.put(address, json={"on": False}).status_code == 404
     assert victim.get("/api/cloud").json()["streams"][0]["processing"]["loudness"] == -14
+
+
+def test_own_presets_for_the_sound(api, victim, attacker):
+    ws = victim.get("/api/workspaces").json()[0]["id"]
+    preset = {"name": " Kerst ", "workspace_id": ws, "loudness": -14, "width": 120, "bands": [{"amount": 70, "gain": 2}] * 5}
+    saved = victim.post("/api/sound-presets", json=preset).json()
+    assert saved["name"] == "Kerst" and saved["loudness"] == -14 and "on" not in saved
+    again = victim.post("/api/sound-presets", json={**preset, "loudness": None}).json()
+    assert again["id"] == saved["id"]
+    address = f"/api/sound-presets?workspace_id={ws}"
+    assert victim.get(address).json() == [again] and again["loudness"] is None
+    # A broadcast remembers which one it uses.
+    sid = victim.post("/api/cloud/streams", json=make(victim)).json()["id"]
+    put = victim.put(f"/api/cloud/streams/{sid}/processing", json={"on": True, "preset": saved["id"]})
+    assert put.json()["processing"]["preset"] == saved["id"]
+    for bad in ({"name": " "}, {"loudness": -3}, {"bands": preset["bands"][:2]}):
+        assert victim.post("/api/sound-presets", json={**preset, **bad}).status_code in (400, 422)
+    assert attacker.get(address).json() == []
+    attacker.delete(f"/api/sound-presets/{saved['id']}")
+    assert len(victim.get(address).json()) == 1
+    victim.delete(f"/api/sound-presets/{saved['id']}")
+    assert victim.get(address).json() == []

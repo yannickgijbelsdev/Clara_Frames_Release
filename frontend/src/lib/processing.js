@@ -17,3 +17,8 @@ export function preset(name) {
   const { label, ...settings } = PRESETS[name];
   return { ...settings, preset: name };
 }
+
+/** The settings of a preset that somebody saved. */
+export function ownPreset({ id, name, ...settings }) {
+  return { ...settings, preset: id };
+}
