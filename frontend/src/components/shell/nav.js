@@ -1,7 +1,8 @@
 import {
-  Activity, Building2, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, LayoutGrid, MonitorPlay,
+  Activity, Building2, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, MonitorPlay,
   Package, Palette, PanelTop, RadioTower, Tv, Type, Users, Workflow,
 } from "lucide-react";
+import ElgatoIcon from "./ElgatoIcon";
 
 const MODE_PAGES = {
   operator: { to: "/operator", label: "Operator", icon: Clapperboard },
@@ -26,7 +27,7 @@ const allGroups = (user) => [
     { to: "/timeline", label: "Timeline", icon: Activity },
     { to: "/screens", label: "Screens", icon: Tv },
     { to: "/studio", label: "Studio", icon: RadioTower },
-    { to: "/stream-deck", label: "Stream Deck", icon: LayoutGrid },
+    { to: "/stream-deck", label: "Stream Deck", icon: ElgatoIcon },
   ],
   [
     { to: "/forms", label: "Forms", icon: FileText },
