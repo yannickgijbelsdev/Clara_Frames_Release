@@ -84,7 +84,6 @@ function NextFields({ s, set, setLine, range, fontOptions }) {
       {range("nTextW", "Width", "%", 1)}
       <Pick label="Align" value={s.nAlign} onChange={(v) => set({ nAlign: v })} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} />
       {[["nLabel", "Line above"], ["nName", "Presenter"], ["nShow", "Show"], ["nTime", "Start and end"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "nLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
-      <Row label="Word for tomorrow, before the times"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} data-testid="np-nextDay" /></Row>
       <p className="text-xs text-zinc-500">When nobody is live, the next presenter takes the place of the first.</p>
     </div>
   );
@@ -135,8 +134,6 @@ function GuideFields({ s, set, setLine, range, fontOptions, design, sources, pat
 
       <Heading>Text</Heading>
       {[["gLabel", "Line above"], ["gDay", "Day"], ["gDate", "Date"], ["gTime", "Times"], ["gShow", "Show"], ["gWho", "Presenter"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "gLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
-      <Row label="Word for today"><Input value={s.gToday} maxLength={40} onChange={(e) => set({ gToday: e.target.value })} data-testid="np-gToday" /></Row>
-      <Row label="Word for tomorrow"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} /></Row>
       <Toggle label="Text shadow" checked={s.textShadow} onChange={(v) => set({ textShadow: v })} />
       <p className="text-xs text-zinc-500">Shows, times and photos come from the schedule in Clara. When nothing is left today, the programme of tomorrow comes on.</p>
     </div>
@@ -202,10 +199,6 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
       {one && <>
         <Toggle label="Line above while the show is not on yet" checked={s.nLabel.show} onChange={(v) => set({ nLabel: { ...s.nLabel, show: v } })} testId="np-soon-show" />
         {s.nLabel.show && <Row label="Text of that line"><Input value={s.nLabel.text} maxLength={60} onChange={(e) => set({ nLabel: { ...s.nLabel, text: e.target.value } })} data-testid="np-soon" /></Row>}
-        <div className="grid grid-cols-2 gap-2">
-          <Row label="Word for today"><Input value={s.gToday} maxLength={40} onChange={(e) => set({ gToday: e.target.value })} /></Row>
-          <Row label="Word for tomorrow"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} /></Row>
-        </div>
         <p className="text-xs text-zinc-500">While the show is not on yet, the day and times stand there instead of the bar. When it is on, the bar comes by itself.</p>
       </>}
       {s.content !== "both" && <div className="pt-4 border-t border-zinc-100 space-y-4">{textStyle}</div>}

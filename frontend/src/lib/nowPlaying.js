@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "11";
+export const ENGINE_VERSION = "12";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -132,7 +132,7 @@ export const GUIDE_PRESETS = [
 ];
 
 // One show that somebody chooses, on now or not. The engine puts the day and times under it, and the bar when it is on.
-const ONE = { content: "presenter", noPresenter: "show", nextDay: "Morgen" };
+const ONE = { content: "presenter", noPresenter: "show" };
 const soon = (text) => ({ nLabel: line(28, { show: false, text }) }); // only when somebody turns it on
 export const PHOTO_SHAPES = [["rings", "In the GRK circle, with moving rings"], ["circle", "Circle, without rings"], ["square", "Square"], ["free", "Cut out, without a shape"]];
 /** What a design gets with another shape for the photo. Only the GRK circle has rings around it. */

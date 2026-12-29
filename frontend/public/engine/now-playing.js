@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '11';
+  var VERSION = '12';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -74,7 +74,7 @@
     pShow: { show: true, color: '#d5def0', size: 44, weight: 500, font: '', upper: false, accent: false },
     pTime: { show: false, color: '#d5def0', size: 40, weight: 500, font: '', upper: false, accent: false },
     // The next presenter, in the shape and movement of the first
-    nShowPhoto: true, nPhotoBg: '#1d5fa8', nPhotoSize: 24, nPhotoX: 58, nPhotoY: 80, nTextX: 68, nTextY: 80, nTextW: 30, nAlign: 'left', nextDay: 'Morgen',
+    nShowPhoto: true, nPhotoBg: '#1d5fa8', nPhotoSize: 24, nPhotoX: 58, nPhotoY: 80, nTextX: 68, nTextY: 80, nTextW: 30, nAlign: 'left',
     // nSame: the photo looks like the first one. Otherwise it has these.
     nSame: true, nPhotoShape: 'rings', nPhotoZoom: 1, nPhotoPop: true, nRingCount: 3, nRingLine: 0.35, nRingWidth: 2, nRingColor: '#ffffff',
     nLabel: { show: true, text: 'Straks', color: '#ffffff', size: 28, weight: 600, font: '', upper: false, accent: true },
@@ -92,7 +92,7 @@
     gTime: { show: true, color: '#ffffff', size: 40, weight: 700, font: '', upper: false, accent: true },
     gShow: { show: true, color: '#ffffff', size: 48, weight: 700, font: '', upper: false, accent: false },
     gWho: { show: true, color: '#d5def0', size: 34, weight: 500, font: '', upper: false, accent: false },
-    gToday: 'Vandaag', gPhoto: true, gPhotoBg: '#1d5fa8', gBox: '#ffffff', gBoxOpacity: 0.08, gRound: 22, gNow: true, gNowText: 'Nu live', gDots: true,
+    gPhoto: true, gPhotoBg: '#1d5fa8', gBox: '#ffffff', gBoxOpacity: 0.08, gRound: 22, gNow: true, gNowText: 'Nu live', gDots: true,
     gNowAccent: true, gNowColor: '#5fa8ff', gBadgeAccent: true, gBadgeBg: '#5fa8ff',
     gBadge: { show: true, color: '#0b1020', size: 24, weight: 700, font: '', upper: false, accent: false },
     gDotsFree: false, gDotsX: 50, gDotsY: 95, gDotsSize: 8, gDotsAccent: true, gDotsColor: '#ffffff',
@@ -272,12 +272,12 @@
     return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
   }
 
-  // From when to when a show is, with the word for tomorrow when that is after the coming night.
-  function timesOf(o, t, tomorrow) {
+  // From when to when a show is, with the day when that is after the coming night.
+  function timesOf(o, t) {
     if (!o || !o.start) return '';
     if (o.when !== undefined) return (o.when ? o.when + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
     var p = o.start.split(':'), begin = p[0] * 60 + +p[1], away = o.startAt / 60000 - t / 60;
-    return (tomorrow && begin >= 300 && away > begin ? tomorrow + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
+    return (begin >= 300 && away > begin ? DAYS[new Date(o.startAt + (720 - begin) * 60000).getUTCDay()] + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
   }
   // Which show goes in the first place and which in the second. With nobody live, the next one gets the first place.
   function placesOf(o) {
@@ -289,11 +289,10 @@
   var DAYS = ['Zondag', 'Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag'];
   var MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
   function dayAfter(day, n) { return new Date(Date.parse(day + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
-  // A day like 2026-12-28 in words: {day: 'Vandaag', name: 'Maandag', date: '28 december'}
-  function dayWords(day, today, s) {
-    var d = new Date(day + 'T12:00:00Z'), name = DAYS[d.getUTCDay()], date = d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()];
-    var word = day === today ? s.gToday : day === dayAfter(today, 1) ? s.nextDay : '';
-    return { day: word || name, name: name, date: word ? name + ' ' + date : date };
+  // A day like 2026-12-28 in words: {name: 'Maandag', date: '28 december'}. Always the day itself, never "Vandaag" or "Morgen".
+  function dayWords(day) {
+    var d = new Date(day + 'T12:00:00Z');
+    return { name: DAYS[d.getUTCDay()], date: d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] };
   }
   // Hours without a programme: the music of the station, with nobody live. The server gives it this name.
   function isStation(o) { return !!o && !o.presenter && o.show === 'the feelgood station'; }
@@ -348,10 +347,10 @@
     }).sort(function (a, b) { return Date.parse(a.start_at) - Date.parse(b.start_at); });
     var x = all[0];
     if (!x) return null;
-    var startAt = Date.parse(x.start_at), later = startAt > t * 1000, day = dayWords(x.day, data.today, s);
+    var startAt = Date.parse(x.start_at), later = startAt > t * 1000, day = dayWords(x.day);
     var photos = x.photos && x.photos.length ? x.photos : !x.presenter && data.logo ? [data.logo] : [];
     return { presenter: x.presenter || '', show: x.show || '', photos: photos, start: x.start || '', end: x.end || '', startAt: startAt, endAt: Date.parse(x.end_at),
-      later: later, when: !later ? '' : x.day > dayAfter(data.today, 6) ? day.name + ' ' + day.date : day.day };
+      later: later, when: !later ? '' : x.day > dayAfter(data.today, 6) ? day.name + ' ' + day.date : day.name };
   }
 
   // A text with {show}, {presenter} and so on filled in. It is empty when it only has words that are not known now.
@@ -552,7 +551,7 @@
       write(songText, 'label', s.label.text); write(songText, 'title', song && song.title); write(songText, 'artist', song && song.artist);
       // Nobody is live while the station plays its music.
       write(showText, 'pLabel', onAir && onAir.later ? s.nLabel.text : isStation(onAir) ? s.pLabel.text.replace(/^nu live$/i, 'Nu') : s.pLabel.text);
-      write(showText, 'pTime', timesOf(onAir, now(), s.nextDay));
+      write(showText, 'pTime', timesOf(onAir, now()));
       write(showText, 'pName', onAir && (onAir.presenter || onAir.show));
       write(showText, 'pShow', onAir && onAir.presenter && onAir.show);
       extras.tick();
@@ -888,16 +887,16 @@
         });
         if (on && s.gBadge.show && s.gNowText) badge(div('position:absolute;transform:translate(-50%,-50%);left:' + s.gBadge.x + '%;top:' + s.gBadge.y + '%', n));
       }
-      var times = function (x) { return (isMixed(s) ? dayWords(x.day, data.today, s).day + ' ' : '') + x.start + (x.end ? ' - ' + x.end : ''); };
+      var times = function (x) { return (isMixed(s) ? dayWords(x.day).name + ' ' : '') + x.start + (x.end ? ' - ' + x.end : ''); };
 
       function draw(page, t, quiet) {
         var w = W * s.gW / 100, h = H * s.gH / 100, live = function (x) { return s.gNow && x.startAt <= t * 1000 && t * 1000 < x.endAt; };
         el.textContent = '';
         el.style.left = s.gX + '%'; el.style.top = s.gY + '%'; el.style.width = w + 'px'; el.style.height = h + 'px';
         var column = div('position:absolute;inset:0;display:flex;flex-direction:column', el), head = div('flex:none;min-width:0', column), week = s.gLook === 'week';
-        var words = week || !page.days.length ? null : dayWords(page.days[0], data.today, s);
+        var words = week || !page.days.length ? null : dayWords(page.days[0]);
         var heads = [head];
-        [['gLabel', s.gLabel.text], ['gDay', words && words.day], ['gDate', words && words.date]].forEach(function (y) {
+        [['gLabel', s.gLabel.text], ['gDay', words && words.name], ['gDate', words && words.date]].forEach(function (y) {
           var l = s[y[0]], own = l.free && y[1] && div('position:absolute;transform:translateY(-50%);left:' + W * (l.x - s.gX) / 100 + 'px;top:' + H * (l.y - s.gY) / 100 + 'px;width:' + W * l.w / 100 + 'px', el);
           text(y[0], y[1], own ? heads[heads.push(div('', own)) - 1] : head);
         });
@@ -911,8 +910,8 @@
           var top = tall('gDay') + tall('gDate'), pad = 12, cell = (room - top - (most - 1) * s.gGap * 0.6) / most;
           k = s.gFree ? Math.min(1, cell / s.gFreeH) : Math.min(1, (cell - pad) / (tall('gTime') + tall('gShow') + tall('gWho')));
           page.days.forEach(function (d) {
-            var col = div('flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:' + s.gGap * 0.6 + 'px', body), q = dayWords(d, data.today, s), title = div('flex:none;min-width:0;padding:0 4px;height:' + top + 'px', col);
-            text('gDay', q.name, title); text('gDate', q.date.replace(q.name + ' ', ''), title);
+            var col = div('flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:' + s.gGap * 0.6 + 'px', body), q = dayWords(d), title = div('flex:none;min-width:0;padding:0 4px;height:' + top + 'px', col);
+            text('gDay', q.name, title); text('gDate', q.date, title);
             page.shows.filter(function (x) { return x.day === d; }).forEach(function (x) {
               var n = box(col, 'flex:none;padding:0 10px;display:flex;flex-direction:column;justify-content:center;height:' + cell + 'px', live(x)), inner;
               items.push(n);
@@ -1350,7 +1349,7 @@
       else if (placed) { destroy(); return; }  // a flow threw away the overlay that this was in
       decide();
       if (introing && !introHeld && now() - introAt >= s.introSec) endIntro();
-      if (frame % 600 === 0 && onAir && showText.nodes.pTime.span.textContent !== around(s.pTime, timesOf(onAir, now(), s.nextDay))) writeText();  // past midnight
+      if (frame % 600 === 0 && onAir && showText.nodes.pTime.span.textContent !== around(s.pTime, timesOf(onAir, now()))) writeText();  // past midnight
       if (retryAt && now() > retryAt && onAir) { wanted = ''; setOnAir(onAir); }  // a photo did not arrive
       if (seen) {
         if (frame % 6 === 0) [songText, showText].forEach(function (g) { if (g.el.clientWidth !== g.fitted) fitBlock(g); });

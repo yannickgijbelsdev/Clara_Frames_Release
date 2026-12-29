@@ -106,12 +106,12 @@ test("the next presenter gets the first place when nobody is live", () => {
   expect(engine.phaseOf(engine.settings({ content: "next" }), { onAir: { show: "X", endAt: 0 }, now: 1 })).toBe("presenter");
 });
 
-test("the times say when a show is only tomorrow", () => {
+test("the times have the day when a show is only tomorrow", () => {
   const at = (iso) => Date.parse(iso) / 1000, show = { start: "08:00", end: "09:00", startAt: Date.parse("2026-12-29T08:00:00+01:00") };
-  expect(engine.timesOf(show, at("2026-12-28T22:30:00+01:00"), "Morgen")).toBe("Morgen 08:00 - 09:00");
-  expect(engine.timesOf(show, at("2026-12-29T00:10:00+01:00"), "Morgen")).toBe("08:00 - 09:00");
+  expect(engine.timesOf(show, at("2026-12-28T22:30:00+01:00"))).toBe("Dinsdag 08:00 - 09:00");
+  expect(engine.timesOf(show, at("2026-12-29T00:10:00+01:00"))).toBe("08:00 - 09:00");
   const night = { start: "00:00", end: "02:00", startAt: Date.parse("2026-12-29T00:00:00+01:00") };
-  expect(engine.timesOf(night, at("2026-12-28T22:30:00+01:00"), "Morgen")).toBe("00:00 - 02:00");
+  expect(engine.timesOf(night, at("2026-12-28T22:30:00+01:00"))).toBe("00:00 - 02:00");
 });
 
 test("another template moves along in the overlay, unless somebody moved it", () => {
@@ -141,8 +141,8 @@ test("the programme goes in pages, a day never shares one", () => {
   expect(pages({ gSpan: "week" })).toEqual([["28", 2], ["29", 1], ["31", 1]]);
   expect(pages({ gSpan: "week", gLook: "week" })).toEqual([["all", 4]]);
   expect(engine.pagesOf(engine.settings({}), null, noon)).toEqual([]);
-  const words = (day) => Object.values(engine.dayWords(day, "2026-12-31", engine.settings({})));
-  expect([words("2026-12-31"), words("2027-01-01"), words("2027-01-02")]).toEqual([["Vandaag", "Donderdag", "Donderdag 31 december"], ["Morgen", "Vrijdag", "Vrijdag 1 januari"], ["Zaterdag", "Zaterdag", "2 januari"]]);
+  const words = (day) => Object.values(engine.dayWords(day));
+  expect([words("2026-12-31"), words("2027-01-01"), words("2027-01-02")]).toEqual([["Donderdag", "31 december"], ["Vrijdag", "1 januari"], ["Zaterdag", "2 januari"]]);
 });
 
 test("the templates for the programme have something to show", () => {
@@ -244,8 +244,8 @@ test("a design of one show has that show, on now or at its next time", () => {
   const of = (ofShow) => engine.songOf({ show_source_id: "s", style: { content: "presenter", ofShow } }, { "s:programme": programme, "s:presenter": "Other", "s:show": "Now" }).onAir;
   expect(of("")).toMatchObject({ presenter: "Other" });
   expect(of("Morning")).toMatchObject({ presenter: "A", later: false, when: "" });
-  expect(of("Soon")).toMatchObject({ later: true, when: "Morgen", photos: ["p.png"] });
-  expect(engine.timesOf(of("Soon"), now / 1000, "Morgen")).toBe("Morgen 10:00 - 12:00");
+  expect(of("Soon")).toMatchObject({ later: true, when: engine.dayWords(day(1)).name, photos: ["p.png"] });
+  expect(engine.timesOf(of("Soon"), now / 1000)).toBe(`${engine.dayWords(day(1)).name} 10:00 - 12:00`);
   expect(of("Night").photos).toEqual(["logo.png"]);
   expect(of("Week").when).toMatch(/dag \d+ \w+$/); // the same day of next week needs a date
   expect([of("Over"), of("Gone")]).toEqual([null, null]);
