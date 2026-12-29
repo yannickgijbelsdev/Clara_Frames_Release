@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "9";
+export const ENGINE_VERSION = "10";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -131,6 +131,23 @@ export const GUIDE_PRESETS = [
       gLabel: { show: false }, gDay: { show: false }, gDate: { show: false }, gTime: line(42, { accent: true, weight: 700 }), gShow: line(54), gWho: line(34) } },
 ];
 
+// One show that somebody chooses, on now or not. The engine puts the day and times under it, and the bar when it is on.
+const ONE = { content: "presenter", noPresenter: "show", nextDay: "Morgen" };
+const soon = (text) => ({ nLabel: line(28, { text }) });
+export const SHOW_PRESETS = [
+  { id: "show-rings", name: "Large, like Nu live", hint: "The presenter large in the GRK rings, with the show and when it is on", width: 1920, height: 1080,
+    style: { ...GRK_BLUE, ...ONE, ...GRK_PRESENTER, ...soon("Binnenkort op GRK"), pTime: line(48, { show: false, accent: true, weight: 700 }) } },
+  { id: "show-bar", name: "Lower third", hint: "A bar at the bottom of the picture with the presenter standing in it", width: 1300, height: 300,
+    style: { ...CLEAN, ...ONE, ...soon("Binnenkort"), photoSize: 96, photoX: 12, photoY: 52, background: "color", bgColor: "#0a3a6b", bgOpacity: 0.92, radius: 28, gap: 2,
+      pTextX: 25, pTextY: 42, pTextW: 70, pLabel: line(28, { show: true, text: "Nu live" }), pName: line(66), pShow: line(40), pTime: line(34, { show: false, accent: true, weight: 700 }), barX: 25, barY: 84, barW: 70, barH: 12, barTime: line(28) } },
+  { id: "show-card", name: "Card in a corner", hint: "A small card that leaves most of the picture free", width: 640, height: 720,
+    style: { ...CLEAN, ...ONE, ...soon("Binnenkort"), photoShape: "circle", photoSize: 46, photoX: 50, photoY: 31, photoBg: "#1d5fa8", background: "color", bgColor: "#0a3a6b", bgOpacity: 0.95, radius: 36, gap: 4, textAnim: "slide-up",
+      pTextX: 6, pTextY: 74, pTextW: 88, pAlign: "center", pLabel: line(26, { show: true, text: "Nu live" }), pName: line(54), pShow: line(34), pTime: line(32, { show: false, accent: true, weight: 700 }), barX: 8, barY: 93, barW: 84, barH: 10, barTime: line(22) } },
+  { id: "show-poster", name: "Name of the show large", hint: "The show in large letters, with the presenter cut out beside it", width: 1920, height: 1080,
+    style: { ...GRK_BLUE, ...CLEAN, ...ONE, ...soon("Binnenkort op GRK"), glow: 0, photoSize: 78, photoX: 72.5, photoY: 50, pTextX: 6, pTextY: 45, pTextW: 48, pOrder: "show", textAnim: "slide-up",
+      pLabel: line(38, { show: true, text: "Nu live" }), pShow: line(120, { color: "#ffffff", weight: 800 }), pName: line(58, { color: "#d5def0", weight: 500 }), pTime: line(50, { show: false, accent: true, weight: 700 }), barX: 6, barY: 74, barW: 46, barH: 16, barTime: line(34) } },
+];
+
 export const PRESETS = [
   { id: "song-presenter", name: "Song, then the presenter", hint: "The cover first, then the presenter who is live, with a bar that shows how far the show is", width: 1920, height: 1080,
     style: { ...GRK_BLUE, content: "both", coverSize: 54, coverX: 28, coverY: 50, textX: 51, textY: 50, textW: 43, label: line(34, { show: true, text: "Nu speelt" }), title: line(100), artist: line(58), ...GRK_PRESENTER } },
@@ -153,6 +170,7 @@ export const PRESETS = [
   { id: "bar", name: "Lower third", hint: "A bar with a blurred cover behind it", width: 1200, height: 240,
     style: { shape: "square", coverSize: 74, coverX: 10.5, coverY: 50, ringCount: 1, ringLine: 0, pulse: 1.5, shadow: true, background: "cover", bgColor: "#0b1020", radius: 28, transition: "fade",
       textX: 21, textY: 50, textW: 75, gap: 4, textAnim: "slide-left", title: line(60), artist: line(38) } },
+  ...SHOW_PRESETS,
   ...NEXT_PRESETS,
   ...GUIDE_PRESETS,
 ];
@@ -215,6 +233,7 @@ function asIfLive(show, now = Date.now()) {
 export function previewShow(design, onAir, chosen) {
   const { content } = design.style || {};
   if (content === "schedule") return onAir?.guide?.includes('"show"') ? onAir : sampleGuide();
+  if (content === "presenter" && design.style.ofShow) return onAir;  // that show, or nothing when Clara does not have it
   if (chosen) return { ...asIfLive(chosen), next: onAir?.next?.show ? onAir.next : SAMPLE_NEXT };
   if (!onAir?.presenter && !onAir?.show) return sampleShow();
   return content !== "next" || onAir.next?.show ? onAir : { ...onAir, next: SAMPLE_NEXT };

@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '9';
+  var VERSION = '10';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -64,6 +64,8 @@
     // What the design shows: only the 'song', 'both' (the song and then the presenter), only the 'presenter',
     // the presenter and the 'next' one, or the 'schedule' of a day or a week
     content: 'song', songSec: 20, noPresenter: 'song',
+    // With 'presenter': one show as 'Name' or 'Name@1 10:00', whether it is on now or not. Empty: whoever is on now.
+    ofShow: '',
     // Photo of the presenter. Rings, movement, effects and background are those of the song.
     showPhoto: true, photoShape: 'rings', photoSize: 50, photoX: 50, photoY: 50, photoZoom: 1, photoPop: true, photoBg: '#1d5fa8', fallbackPhoto: '',
     pTextX: 50, pTextY: 50, pTextW: 40, pAlign: 'left', pOrder: 'name',
@@ -136,9 +138,13 @@
     });
     // After the song always comes what is on, unless somebody chose to keep the song when nobody presents.
     if (out.content === 'both' && given.noPresenter === undefined) out.noPresenter = 'show';
+    if (isOneShow(out)) out.noPresenter = 'show';
     out.ringCount = Math.round(out.ringCount); out.gRows = Math.round(out.gRows); out.nRingCount = Math.round(out.nRingCount);
     return out;
   }
+
+  // A design of one show that somebody chose.
+  function isOneShow(s) { return !!s && s.content === 'presenter' && !!s.ofShow; }
 
   // How far ring i is in its breath at time t (seconds): 0 = small, 1 = large. The wave travels outward.
   function pulseAt(t, i, s) { return (1 - Math.cos(((t - i * s.delay) / s.speed) * Math.PI * 2)) / 2; }
@@ -269,6 +275,7 @@
   // From when to when a show is, with the word for tomorrow when that is after the coming night.
   function timesOf(o, t, tomorrow) {
     if (!o || !o.start) return '';
+    if (o.when !== undefined) return (o.when ? o.when + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
     var p = o.start.split(':'), begin = p[0] * 60 + +p[1], away = o.startAt / 60000 - t / 60;
     return (tomorrow && begin >= 300 && away > begin ? tomorrow + ' ' : '') + o.start + (o.end ? ' - ' + o.end : '');
   }
@@ -324,6 +331,27 @@
     if (s.gLook === 'week') return left.some(function (x) { return days.indexOf(x.day) >= 0; }) ? [{ days: days, shows: left.filter(function (x) { return days.indexOf(x.day) >= 0; }) }] : [];
     days.forEach(function (day) { var all = of(day); for (i = 0; i < all.length; i += s.gRows) out.push({ days: [day], shows: all.slice(i, i + s.gRows) }); });
     return out;
+  }
+
+  /**
+   * The show that a design is about at time t (seconds): on now, or its next time with the day in `when` and `later`.
+   * Null when it is not in the coming days. `guide` is the text from the server.
+   */
+  var readGuide = { text: '', data: null };
+  function showOf(s, guide, t) {
+    if (guide !== readGuide.text) {
+      readGuide = { text: guide, data: null };
+      try { readGuide.data = JSON.parse(guide || 'null'); } catch (e) { /* no programme */ }
+    }
+    var data = readGuide.data, all = ((data && data.shows) || []).filter(function (x) {
+      return (showName(x) === s.ofShow || slotOf(x) === s.ofShow) && Date.parse(x.end_at) > t * 1000;
+    }).sort(function (a, b) { return Date.parse(a.start_at) - Date.parse(b.start_at); });
+    var x = all[0];
+    if (!x) return null;
+    var startAt = Date.parse(x.start_at), later = startAt > t * 1000, day = dayWords(x.day, data.today, s);
+    var photos = x.photos && x.photos.length ? x.photos : !x.presenter && data.logo ? [data.logo] : [];
+    return { presenter: x.presenter || '', show: x.show || '', photos: photos, start: x.start || '', end: x.end || '', startAt: startAt, endAt: Date.parse(x.end_at),
+      later: later, when: !later ? '' : x.day > dayAfter(data.today, 6) ? day.name + ' ' + day.date : day.day };
   }
 
   // A text with {show}, {presenter} and so on filled in. It is empty when it only has words that are not known now.
@@ -1395,17 +1423,18 @@
     var out = {}, fields = (design && design.fields) || {}, v = values || {};
     ['title', 'artist', 'artwork'].forEach(function (k) { out[k] = v[(design && design.source_id) + ':' + (fields[k] || k)]; });
     var content = design && design.show_source_id && design.style && design.style.content;
-    var showOf = function (of) {
+    if (isOneShow(design && design.style)) { out.onAir = content ? showOf(settings(design.style), v[design.show_source_id + ':programme'] || '', Date.now() / 1000) : null; return out; }
+    var told = function (of) {
       return { presenter: of('presenter'), show: of('show'), photos: [of('photo'), of('photo2'), of('photo3')].filter(Boolean),
         start: of('start'), end: of('end'), startAt: Date.parse(of('start_at')) || 0, endAt: Date.parse(of('end_at')) || 0 };
     };
     if (content === 'schedule') out.onAir = { guide: v[design.show_source_id + ':programme'] || '' };
     if (content === 'both' || content === 'presenter' || content === 'next') {
-      out.onAir = showOf(function (k) { return v[design.show_source_id + ':' + k] || ''; });
-      if (content === 'next') out.onAir.next = showOf(function (k) { return v[design.show_source_id + ':next_' + k] || ''; });
+      out.onAir = told(function (k) { return v[design.show_source_id + ':' + k] || ''; });
+      if (content === 'next') out.onAir.next = told(function (k) { return v[design.show_source_id + ':next_' + k] || ''; });
     }
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, isStation: isStation, showName: showName, slotOf: slotOf, isMixed: isMixed, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, isStation: isStation, showName: showName, slotOf: slotOf, isMixed: isMixed, isOneShow: isOneShow, showOf: showOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

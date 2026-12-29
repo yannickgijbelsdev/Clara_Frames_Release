@@ -96,3 +96,16 @@ def test_random_places_and_overlay_intro_only_use_own_overlays(victim, attacker)
                 outro={"pancarteId": theirs}, transition={"pancarteId": {"$ne": ""}})
     html = victim.get(f"/api/public/scene/{scene_with(victim, flow['id'])}/overlay").text
     assert all(n in html for n in ("MineA", "MineB", "MineC")) and "TheirSecret" not in html
+
+
+def test_one_flow_of_a_group_is_on_screen(victim):
+    ws = victim.post("/api/workspaces", json={"name": "Groups"}).json()["id"]
+    make = lambda group: victim.post("/api/flows", json={"name": "f", "workspace_id": ws, "pancarte_ids": ["x"], "button": True, "group": group}).json()["id"]
+    a, b, other = make("shows"), make("shows"), make(None)
+    state = lambda fid: (victim.get(f"/api/flows/{fid}").json().get("live") or {}).get("state")
+    for fid in (a, other, b):
+        assert victim.post(f"/api/flows/{fid}/live", json={"action": "start"}).status_code == 200
+    assert [state(a), state(b), state(other)] == ["off", "live", "live"]
+    # Saving a flow keeps its group.
+    victim.put(f"/api/flows/{b}", json={"name": "g", "pancarte_ids": ["x"], "button": True})
+    assert victim.get(f"/api/flows/{b}").json()["group"] == "shows"

@@ -569,6 +569,7 @@ class FlowInput(BaseModel):
     rounds: int = Field(default=1, ge=1, le=100)  # times the overlays are played between intro and outro
     overTalk: Optional[bool] = False          # may start by itself while somebody speaks or cuts by hand
     button: Optional[bool] = False            # a button that shows the first overlay, and takes it off when pressed again
+    group: Optional[str] = Field(default=None, max_length=100)  # only one flow of a group is on screen; stays as it was made
     durations: Optional[List[float]] = None   # per-item seconds (parallel to pancarte_ids)
     playouts: Optional[List[bool]] = None     # per-item "play out" flag (wait for media end)
     repeat: Optional[str] = "loop"            # loop | once | interval | schedule
@@ -1574,7 +1575,7 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
         return _station_row(start, end) if start <= at < end and end - start >= STATION_GAP else None
     out = {f["key"]: "" for f in ONAIR_FIELDS}
     today = now.astimezone(CLARA_ZONE).date()
-    out["programme"] = json.dumps({"today": str(today), "shows": [_programme_row(base, s, today) for s in joined if s["end"] > now or s["start"].date() >= today]})
+    out["programme"] = json.dumps({"today": str(today), **({"logo": _station_logo()} if _is_grk(base) else {}), "shows": [_programme_row(base, s, today) for s in joined if s["end"] > now or s["start"].date() >= today]})
     if live:
         out.update(_on_screen(base, live["show"], live["start"], live["end"]))
     else:
@@ -2103,6 +2104,8 @@ def design_keys(design: dict) -> list:
     """Every (source, field) that a design needs to draw itself."""
     if (design.get("style") or {}).get("content") == "schedule":
         return [(design.get("show_source_id"), "programme")]
+    if of_one_show(design):
+        return [now_playing_key(design, part) for part in ("title", "artist", "artwork")] + [(design["show_source_id"], "programme")]
     keys = [now_playing_key(design, part) for part in ("title", "artist", "artwork")]
     if shows_presenter(design):
         keys += [(design.get("show_source_id"), part) for part in SHOW_PARTS + (NEXT_PARTS if shows_next(design) else ())]
@@ -2110,6 +2113,10 @@ def design_keys(design: dict) -> list:
 
 def shows_presenter(design: dict) -> bool:
     return bool(design.get("show_source_id")) and (design.get("style") or {}).get("content") in ("both", "presenter", "next")
+
+def of_one_show(design: dict) -> bool:
+    """A design about one show that somebody chose, whether it is on now or not."""
+    return shows_presenter(design) and design["style"]["content"] == "presenter" and bool(design["style"].get("ofShow"))
 
 def shows_next(design: dict) -> bool:
     """The presenter who is live, together with the one who comes after."""
@@ -2165,7 +2172,7 @@ async def create_flow(body: FlowInput, user: dict = Depends(allow("edit"))):
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id,
         "name": body.name, "interval": body.interval, "entrance": body.entrance,
-        **flow_trigger_fields(body),
+        **flow_trigger_fields(body), "group": body.group,
         "entranceDuration": body.entranceDuration, "pancarte_ids": body.pancarte_ids,
         "durations": body.durations, "playouts": body.playouts,
         "repeat": body.repeat or "loop", "repeatEvery": body.repeatEvery,
@@ -2317,6 +2324,11 @@ async def live_flow(fid: str, body: FlowLiveInput, user: dict = Depends(allow("a
     new = {"state": {"auto": "auto", "end": "off"}.get(body.action, "live"), "ts": ts,
            "run": ts if body.action == "start" else live["run"],
            "pos": body.pos if body.action in ("start", "go") else live["pos"]}
+    if body.action == "start" and flow.get("group"):
+        # The one that was on makes way for this one.
+        others = {"user_id": user["id"], "workspace_id": flow.get("workspace_id"), "group": flow["group"], "id": {"$ne": fid}, "live.state": "live"}
+        async for other in db.flows.find(others, {"_id": 0, "id": 1, "live": 1}):
+            await db.flows.update_one({"id": other["id"], "live.ts": other["live"]["ts"]}, {"$set": {"live": {**other["live"], "state": "off", "ts": max(now, other["live"]["ts"] + 1)}}})
     await db.flows.update_one({"id": fid}, {"$set": {"live": new, "paused": False}})
     return {"ok": True, "live": new, "paused": False}
 
@@ -2405,7 +2417,7 @@ async def build_scene_data(scene: dict) -> Dict[str, Any]:
             design = await design_of(el, scene.get("user_id"))
             for part in ("title", "artist", "artwork"):
                 out[f"{name}_{part}"] = await source_value(*now_playing_key(design, part)) if design else ""
-            parts = ("presenter", "show", "photo", "start", "end") if design and shows_presenter(design) else ()
+            parts = ("presenter", "show", "photo", "start", "end") if design and shows_presenter(design) and not of_one_show(design) else ()
             for part in (*parts, *(f"next_{p}" for p in parts if shows_next(design))):
                 out[f"{name}_{part}"] = await source_value(design["show_source_id"], part)
     return out
@@ -2557,7 +2569,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=9"></script>
+<script src="/engine/now-playing.js?v=10"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4699,7 +4711,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=9"></script>
+<script src="/engine/now-playing.js?v=10"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

@@ -1,6 +1,7 @@
 import api from "@/lib/api";
 import { uid } from "@/lib/elementDefs";
 import { ensureShowSource } from "@/lib/nowPlaying";
+import { chosenName } from "@/lib/showChoice";
 
 const WIDTH = 1920, HEIGHT = 1080, EDGE = 70;
 
@@ -44,14 +45,14 @@ function lengthOf({ content, gSpan, gLook, gRows = 5, gSec = 10, gShows = [] }) 
 export const withShows = (preset, gShows) => (preset.style.content === "schedule" ? { ...preset, style: { ...preset.style, gShows } } : preset);
 
 /** Everything for a template with presenters or the programme: the design, the overlay, and a flow with a button in this scene. With `flow` false only the first two. */
-export async function createFromTemplate({ workspace, name, preset, scene, flow: button = true }) {
+export async function createFromTemplate({ workspace, name, preset, scene, flow: button = true, group }) {
   const source = await ensureShowSource(workspace);
   const make = (path, body) => api.post(path, { name, workspace_id: workspace, ...body }).then(({ data }) => data);
   const design = await make("/now-playing", { width: preset.width, height: preset.height, style: preset.style, show_source_id: source.id });
   const overlay = await make("/pancartes", { width: WIDTH, height: HEIGHT, background: { color: "transparent" },
     elements: [{ id: uid(), type: "now_playing", ...placeFor(preset), rotation: 0, opacity: 1, props: { name: preset.style.content === "schedule" ? "programme" : "now_next", designId: design.id }, style: {} }] });
   if (!button) return null;
-  const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [lengthOf(preset.style)], playouts: [preset.style.content === "schedule"], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true });
+  const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [lengthOf(preset.style)], playouts: [preset.style.content === "schedule"], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true, group });
   if (scene) {
     // As it is now, somebody can have changed it since the page was opened.
     const { data: s } = await api.get(`/scenes/${scene}`);
@@ -59,4 +60,12 @@ export async function createFromTemplate({ workspace, name, preset, scene, flow:
       flows: [...(s.flows || []), { id: uid(), flow_id: flow.id, x: 0, y: 0, w: s.width, h: s.height, enabled: true, disabledPancartes: [] }] });
   }
   return flow;
+}
+
+/** An overlay of its own for every chosen show. With a scene each gets a button, and showing one takes the other off. */
+export async function createForShows({ workspace, preset, shows, scene, done = () => {} }) {
+  for (const key of shows) {
+    await createFromTemplate({ workspace, name: chosenName(key), preset: { ...preset, style: { ...preset.style, ofShow: key } }, scene, flow: !!scene, group: `shows:${scene}` });
+    done(key);
+  }
 }

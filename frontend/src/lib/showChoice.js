@@ -34,5 +34,8 @@ export function toggleTime(chosen, show, time) {
   return [...without(chosen, show), ...(on.length === show.times.length ? [show.name] : on)];
 }
 
+/** What was chosen in words: 'Name', or 'Name, Mon 10:00'. */
+export const chosenName = (key) => key.replace(/@(\d) (\d\d:\d\d)$/, (all, day, start) => `, ${DAYS[day]} ${start}`);
+
 /** What was chosen but is not in the coming days. */
 export const awayFrom = (chosen, shows) => chosen.filter((k) => !shows.some((s) => s.name === k || s.times.some((t) => t.key === k)));

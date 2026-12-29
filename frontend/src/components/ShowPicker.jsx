@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import api from "@/lib/api";
+import { Pick } from "@/components/fields";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ensureShowSource, useEngine } from "@/lib/nowPlaying";
-import { awayFrom, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
+import { awayFrom, chosenName, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
 /** The shows of the coming days from Clara, or null while they are loading, and the values that they came with. */
 export function useGuide(workspace, on = true) {
@@ -32,21 +33,34 @@ export function useGuide(workspace, on = true) {
   return { guide, values };
 }
 
-/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. */
-export default function ShowPicker({ guide, chosen, onChange, choose = false }) {
+/** Which one show a design is about: `ofShow`. Empty is what is on now, when `now` allows that. */
+export function OneShow({ guide, value, onChange, now = true }) {
+  const engine = useEngine();
+  if (!engine) return null;
+  const shows = showsIn(engine, guide);
+  const options = shows.flatMap((s) => [[s.name, s.who ? `${s.name}, ${s.who}` : s.name], ...(s.times.length > 1 ? s.times.map((t) => [t.key, `${s.name}, only ${t.label}`]) : [])]);
+  if (value && !options.some(([k]) => k === value)) options.unshift([value, `${chosenName(value)} (not in the coming days)`]);
+  return <Pick label="Which show" value={value || "@"} onChange={(v) => onChange(v === "@" ? "" : v)} testId="np-ofShow" options={[...(now ? [["@", "Whoever is on now"]] : []), ...options]} />;
+}
+
+/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. With `each` every ticked show gets an overlay of its own. */
+export default function ShowPicker({ guide, chosen, onChange, choose = false, each = false }) {
   const engine = useEngine();
   const [open, setOpen] = useState(choose || chosen.length > 0);
-  const choosing = open || chosen.length > 0;
+  const choosing = each || open || chosen.length > 0;
   if (!engine) return null;
   const shows = showsIn(engine, guide), away = awayFrom(chosen, shows);
   return (
     <div className="space-y-2" data-testid="show-picker">
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1" role="group" aria-label="Which shows are on it">
+      {each ? <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-medium text-zinc-700">For which shows?</span>
+        {shows.length > 0 && <button type="button" data-testid="shows-every" className="text-xs font-medium text-brand-600" onClick={() => onChange(chosen.length ? [] : shows.map((s) => s.name))}>{chosen.length ? "Untick all" : "Tick all"}</button>}
+      </div> : <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1" role="group" aria-label="Which shows are on it">
         {[[false, "All shows"], [true, "Only the shows I choose"]].map(([v, label]) => (
           <button key={label} type="button" aria-pressed={choosing === v} data-testid={v ? "shows-choose" : "shows-all"} onClick={() => { setOpen(v); if (!v && chosen.length) onChange([]); }}
             className={`rounded-lg px-2 py-1.5 text-[13px] font-medium ${choosing === v ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-800"}`}>{label}</button>
         ))}
-      </div>
+      </div>}
       {choosing && <>
         <div className="max-h-72 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200">
           {guide === null && <p className="p-3 text-xs text-zinc-500">Loading the shows from Clara…</p>}
@@ -71,9 +85,9 @@ export default function ShowPicker({ guide, chosen, onChange, choose = false }) 
           })}
         </div>
         {guide !== null && away.length > 0 && <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">Not in the coming days:
-          {away.map((k) => <button key={k} type="button" title="Remove" onClick={() => onChange(chosen.filter((x) => x !== k))} className="inline-flex items-center gap-1 rounded-full border border-zinc-200 px-2 py-0.5 hover:bg-zinc-50">{k.replace(/@\d /, ", ")}<X className="h-3 w-3" /></button>)}
+          {away.map((k) => <button key={k} type="button" title="Remove" onClick={() => onChange(chosen.filter((x) => x !== k))} className="inline-flex items-center gap-1 rounded-full border border-zinc-200 px-2 py-0.5 hover:bg-zinc-50">{chosenName(k)}<X className="h-3 w-3" /></button>)}
         </div>}
-        <p className="text-xs text-zinc-500">{chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
+        <p className="text-xs text-zinc-500">{each ? (chosen.length ? `${chosen.length === 1 ? "One overlay" : `${chosen.length} overlays, one for each`}. The days, times and photos keep following the schedule.` : "Tick at least one show. Every show gets its own overlay.") : chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
       </>}
     </div>
   );

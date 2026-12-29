@@ -18,6 +18,8 @@ export default function FlowButtons({ flows, scenes, panById, sourceValues, onCh
     try {
       const { data } = await api.post(`/flows/${flow.id}/live`, { action: on ? "start" : "end", pos: 0 });
       onChange(flow.id, { live: data.live, paused: data.paused });
+      // The one of the same group that was on made way.
+      if (on && flow.group) flows.filter((f) => f.id !== flow.id && f.group === flow.group && f.live?.state === "live").forEach((f) => onChange(f.id, { live: null }));
     } catch (e) {
       // Somebody else already took it off.
       if (!on && e.response?.status === 409) onChange(flow.id, { live: null });

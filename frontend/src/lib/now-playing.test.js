@@ -5,7 +5,7 @@ import { listParts, loosen, placeAt, showPatch, together } from "@/lib/nowPlayin
 import { partsOf } from "@/lib/nowPlayingParts";
 import { movedElements, placeFor } from "@/lib/nowNext";
 import { ENGINE_VERSION, GUIDE_PRESETS, comingShows, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
-import { awayFrom, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
+import { awayFrom, chosenName, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
 // eslint-disable-next-line no-new-func
@@ -235,4 +235,24 @@ test("a preview has what is on now, and never the next show by itself", () => {
   const tried = previewShow({ style: { content: "presenter" } }, station, coming[0]);
   expect(tried).toMatchObject({ show: "First", presenter: "B" });
   expect(tried.startAt < now && now < tried.endAt).toBe(true);
+});
+
+test("a design of one show has that show, on now or at its next time", () => {
+  const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString(), today = at(0).slice(0, 10), day = (n) => at(24 * n).slice(0, 10);
+  const row = (show, presenter, h, d) => ({ show, presenter, photos: presenter ? ["p.png"] : [], day: d, start: "10:00", end: "12:00", start_at: at(h), end_at: at(h + 2) });
+  const programme = JSON.stringify({ today, logo: "logo.png", shows: [row("Morning", "A", -1, today), row("Morning", "A", 23, day(1)), row("Week", "B", 168, day(7)), row("Soon", "B", 24, day(1)), row("Night", "", 48, day(2)), row("Over", "C", -5, today)] });
+  const of = (ofShow) => engine.songOf({ show_source_id: "s", style: { content: "presenter", ofShow } }, { "s:programme": programme, "s:presenter": "Other", "s:show": "Now" }).onAir;
+  expect(of("")).toMatchObject({ presenter: "Other" });
+  expect(of("Morning")).toMatchObject({ presenter: "A", later: false, when: "" });
+  expect(of("Soon")).toMatchObject({ later: true, when: "Morgen", photos: ["p.png"] });
+  expect(engine.timesOf(of("Soon"), now / 1000, "Morgen")).toBe("Morgen 10:00 - 12:00");
+  expect(of("Night").photos).toEqual(["logo.png"]);
+  expect(of("Week").when).toMatch(/dag \d+ \w+$/); // the same day of next week needs a date
+  expect([of("Over"), of("Gone")]).toEqual([null, null]);
+  const s = engine.settings({ content: "presenter", ofShow: "Night" });
+  expect(engine.phaseOf(s, { onAir: of("Night"), now: now / 1000 })).toBe("presenter");
+  expect(engine.phaseOf(s, { onAir: null, now: now / 1000 })).toBe("none");
+  // The preview never has somebody else.
+  expect(previewShow({ style: s }, null)).toBe(null);
+  expect(chosenName("Morning@1 10:00")).toBe("Morning, Mon 10:00");
 });

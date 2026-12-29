@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, MoreHorizontal, Play, Radio, Shuffle, Square } from "lucide-react";
 import { toast } from "sonner";
@@ -23,14 +23,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
 import { useBranded } from "@/lib/branding";
-import { createFromTemplate, withShows } from "@/lib/nowNext";
-import { GUIDE_PRESETS, NEXT_PRESETS } from "@/lib/nowPlaying";
+import { createForShows, createFromTemplate, withShows } from "@/lib/nowNext";
+import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 import { exampleShow, newBlock } from "@/lib/show";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
 // Flows that come from a template, with their design and overlay.
 const TEMPLATES = {
+  one: { name: "", hint: "Looks like “Nu live”, for a show that you choose. Every show that you tick gets an overlay and a button of its own." },
   next: { name: "Now and next", hint: "The presenter who is live and the one who comes after, with a button to show and take off." },
   guide: { name: "Programme", hint: "The shows from Clara: of today, of the whole week, or only the ones you choose. With a button to show and take off." },
 };
@@ -58,18 +59,28 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const [what, setWhat] = useState("show");
   const [example, setExample] = useState(true);
   const [chosen, setChosen] = useState({});
-  const presets = { next: useBranded(NEXT_PRESETS), guide: useBranded(GUIDE_PRESETS) }[what];
+  const one = what === "one";
+  const presets = { one: useBranded(SHOW_PRESETS), next: useBranded(NEXT_PRESETS), guide: useBranded(GUIDE_PRESETS) }[what];
   const template = TEMPLATES[what], preset = presets && (presets.find((p) => p.id === chosen[what]) || presets[0]);
   const [chosenShows, setChosenShows] = useState([]);
   const [picked, setPicked] = useState("");
+  const [each, setEach] = useState([]); // the shows that get one of their own
+  const made = useRef(new Set()); // what already worked, when a later one fails
   const [busy, setBusy] = useState(false);
   const scene = scenes.some((s) => s.id === picked) ? picked : scenes.length === 1 ? scenes[0].id : "";
   const list = (path) => api.get(`${path}?workspace_id=${workspaceId}`).then(({ data }) => data).catch(() => []);
+  const ready = one ? each.length > 0 : !!name.trim();
   const create = async (e) => {
     e.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !ready) return;
     setBusy(true);
     try {
+      if (one) {
+        await createForShows({ workspace: workspaceId, preset, shows: each.filter((k) => !made.current.has(k)), scene, done: (k) => made.current.add(k) });
+        toast.success(scene ? "Ready. The buttons are at the top of this page." : "Overlays made. Without a scene they have no button yet.");
+        onCreated(); onClose();
+        return;
+      }
       if (template) {
         await createFromTemplate({ workspace: workspaceId, name: name.trim(), preset: withShows(preset, chosenShows), scene });
         toast.success("Ready. Its button is at the top of this page.");
@@ -96,12 +107,12 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
         <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
         <form onSubmit={create} className="space-y-4">
           <div>
-            <PageTabs value={what} onChange={(v) => { setWhat(v); setName((n) => (!n || Object.values(TEMPLATES).some((t) => t.name === n) ? TEMPLATES[v]?.name || "" : n)); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }, { id: "guide", label: "Programme", testId: "new-what-guide" }]} />
+            <PageTabs value={what} onChange={(v) => { setWhat(v); setName((n) => (!n || Object.values(TEMPLATES).some((t) => t.name === n) ? TEMPLATES[v]?.name || "" : n)); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }, { id: "one", label: "One per show", testId: "new-what-one" }, { id: "guide", label: "Programme", testId: "new-what-guide" }]} />
             <p className="text-xs text-zinc-500 mt-2">{template ? template.hint : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
           </div>
-          <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
-            <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>
-          {template ? <TemplateSetup key={what} workspace={workspaceId} shows={chosenShows} onShows={setChosenShows} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
+          {!one && <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
+            <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>}
+          {template ? <TemplateSetup key={what} workspace={workspaceId} each={one} shows={one ? each : chosenShows} onShows={one ? setEach : setChosenShows} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
                 <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}
@@ -128,7 +139,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
           </div>}
           <div className="flex justify-end gap-2">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
-            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !name.trim() || (!!template && scenes.length > 0 && !scene)}>Create</PrimaryButton>
+            <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !ready || (!!template && scenes.length > 0 && !scene)}>Create</PrimaryButton>
           </div>
         </form>
       </DialogContent>

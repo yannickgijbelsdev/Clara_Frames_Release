@@ -198,3 +198,10 @@ def test_a_show_without_a_presenter_has_the_logo():
     out = server.on_air_values(BASE, raw, datetime.fromisoformat("2026-12-29T02:40:00+01:00"))
     assert out["show"] == "Nacht" and out["photo"].endswith("/engine/grk-logo.png") and "presenter-image" in out["next_photo"]
     assert json.loads(out["programme"])["shows"][0]["photos"] == []
+
+
+def test_a_design_of_one_show_gets_the_programme():
+    import server
+    keys = server.design_keys({"source_id": "a", "show_source_id": "b", "style": {"content": "presenter", "ofShow": "X"}})
+    assert ("b", "programme") in keys and ("b", "presenter") not in keys
+    assert ("b", "presenter") in server.design_keys({"source_id": "a", "show_source_id": "b", "style": {"content": "presenter", "ofShow": ""}})

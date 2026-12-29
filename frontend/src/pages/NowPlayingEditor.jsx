@@ -8,7 +8,8 @@ import LiveViewDialog from "@/components/LiveViewDialog";
 import { SafeAreaBar, SafeAreaGrid } from "@/components/SafeArea";
 import { PartFields, PartsCard, PartsFrames, useParts } from "@/components/NowPlayingParts";
 import NowPlayingView from "@/components/NowPlayingView";
-import ShowPicker from "@/components/ShowPicker";
+import ShowPicker, { OneShow } from "@/components/ShowPicker";
+import { chosenName } from "@/lib/showChoice";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import UndoRedo from "@/components/UndoRedo";
 import { Color, Pick, Range, Row, Toggle } from "@/components/fields";
@@ -142,12 +143,13 @@ function GuideFields({ s, set, setLine, range, fontOptions, design, sources, pat
   );
 }
 
-function PresenterFields({ s, set, setLine, range, fontOptions, design, sources, patch, textStyle }) {
-  const shows = sources.filter((x) => x.type === "builtin_onair");
+function PresenterFields({ s, set, setLine, range, fontOptions, design, sources, patch, textStyle, guide }) {
+  const shows = sources.filter((x) => x.type === "builtin_onair"), one = s.content === "presenter" && !!s.ofShow;
   return (
     <div className="space-y-4">
+      {s.content === "presenter" && <OneShow guide={guide} value={s.ofShow} onChange={(v) => set({ ofShow: v, ...(v && !s.ofShow && s.nLabel.text === "Straks" && { nLabel: { ...s.nLabel, text: "Binnenkort" } }) })} />}
       {s.content === "both" && range("songSec", "The song stays", " s", 1, 180)}
-      {s.content !== "next" && <Pick label="When the show has no presenter" value={s.noPresenter} onChange={(v) => set({ noPresenter: v })} testId="np-noPresenter"
+      {s.content !== "next" && !one && <Pick label="When the show has no presenter" value={s.noPresenter} onChange={(v) => set({ noPresenter: v })} testId="np-noPresenter"
         options={[["song", s.content === "both" ? "Keep the song on screen" : "Hide everything"], ["show", "Show the name of the show, or the feelgood station"]]} />}
       <Pick label="Schedule" value={design.show_source_id || undefined} onChange={(v) => patch({ show_source_id: v })} testId="np-show-source" options={shows.map((x) => [x.id, x.name])} />
 
@@ -196,7 +198,15 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
         <Pick label="Align" value={s.pAlign} onChange={(v) => set({ pAlign: v })} options={[["left", "Left"], ["center", "Centre"], ["right", "Right"]]} />
         <Pick label="First" value={s.pOrder} onChange={(v) => set({ pOrder: v })} options={[["name", "Presenter"], ["show", "Show"]]} />
       </div>
-      {[["pName", "Presenter"], ["pShow", "Show"], ["pTime", "Start and end"], ["pLabel", "Line above"]].map(([k, name]) => <LineFields key={k} k={k} name={name} withText={k === "pLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
+      {[["pName", "Presenter"], ["pShow", "Show"], ["pTime", one ? "Day and times, while the show is not on yet" : "Start and end"], ["pLabel", "Line above"]].map(([k, name]) => <LineFields key={k} k={k} name={name} fixed={one && k === "pTime"} withText={k === "pLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
+      {one && <>
+        <Row label="Line above while the show is not on yet"><Input value={s.nLabel.text} maxLength={60} onChange={(e) => set({ nLabel: { ...s.nLabel, text: e.target.value } })} data-testid="np-soon" /></Row>
+        <div className="grid grid-cols-2 gap-2">
+          <Row label="Word for today"><Input value={s.gToday} maxLength={40} onChange={(e) => set({ gToday: e.target.value })} /></Row>
+          <Row label="Word for tomorrow"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} /></Row>
+        </div>
+        <p className="text-xs text-zinc-500">While the show is not on yet, the day and times stand there instead of the bar. When it is on, the bar comes by itself.</p>
+      </>}
       {s.content !== "both" && <div className="pt-4 border-t border-zinc-100 space-y-4">{textStyle}</div>}
       <p className="text-xs text-zinc-500">Name, show, photo and times come from the schedule in Clara.{s.content === "both" && " Rings, movement, effects and background are the same as for the song."}</p>
     </div>
@@ -274,7 +284,8 @@ export default function NowPlayingEditor() {
   const hasLive = !!(onAir.title || onAir.artist);
   const presenterLive = !!(s.content === "schedule" ? onAir.onAir?.guide?.includes('"show"') : onAir.onAir?.presenter);
   const guide = guideIn(values, design.show_source_id);
-  const coming = s.content === "song" || s.content === "schedule" ? [] : comingShows(guide).filter((x, i, all) => all.findIndex((y) => y.show === x.show && y.presenter === x.presenter) === i);
+  const one = engine.isOneShow(s) ? s.ofShow : "", its = one ? onAir.onAir : null;
+  const coming = one || s.content === "song" || s.content === "schedule" ? [] : comingShows(guide).filter((x, i, all) => all.findIndex((y) => y.show === x.show && y.presenter === x.presenter) === i);
   const example = coming.find((x) => x.show + x.presenter === trying);
   const station = !presenterLive && engine.isStation(onAir.onAir), onNow = presenterLive || !!onAir.onAir?.show;
   const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, example) };
@@ -309,7 +320,7 @@ export default function NowPlayingEditor() {
       try { show_source_id = (await ensureShowSource(ws)).id; } catch (e) { toast.error("The schedule of Clara could not be added"); return; }
       api.get(`/sources?workspace_id=${ws}`).then(({ data }) => setSources(data)).catch(() => {});
     }
-    patch({ width: p.width, height: p.height, style: p.style, show_source_id });
+    patch({ width: p.width, height: p.height, style: engine.isOneShow(s) && p.style.content === "presenter" ? { ...p.style, ofShow: s.ofShow } : p.style, show_source_id });
     moveWithTemplate(ws, design.id, design, p).catch(() => toast.error("Check the place of this design in your overlays"));
     if (withoutSong(p)) setTab(firstTab(p.style.content));
   };
@@ -346,7 +357,7 @@ export default function NowPlayingEditor() {
                 {coming.map((x) => <option key={x.show + x.presenter} value={x.show + x.presenter}>{x.show}, {x.presenter}</option>)}
               </select>}
               <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Click a part to change it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
-                ? `${example ? `An example with “${example.show}”. It is not on now.` : presenterLive ? "This is the presenter who is live now." : onNow ? `This is what is on now in Clara: ${station ? "nothing is programmed, so the feelgood station" : `“${onAir.onAir.show}”, without a presenter`}.${s.content !== "next" && s.noPresenter !== "show" ? (s.content === "both" ? " On air the song stays." : " On air the design is hidden now, see “When the show has no presenter”.") : ""}` : "There is no schedule yet, so this is a sample presenter."} Click a part to change it.`
+                ? `${one ? (!its ? (guide ? `“${chosenName(one)}” is not in the schedule of the coming days, so this design stays empty.` : "There is no schedule yet.") : its.later ? `“${its.show || its.presenter}” is not on yet, so its next time is on it.` : `“${its.show || its.presenter}” is on now.`) : example ? `An example with “${example.show}”. It is not on now.` : presenterLive ? "This is the presenter who is live now." : onNow ? `This is what is on now in Clara: ${station ? "nothing is programmed, so the feelgood station" : `“${onAir.onAir.show}”, without a presenter`}.${s.content !== "next" && s.noPresenter !== "show" ? (s.content === "both" ? " On air the song stays." : " On air the design is hidden now, see “When the show has no presenter”.") : ""}` : "There is no schedule yet, so this is a sample presenter."} Click a part to change it.`
                 : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Click a part to change it.`}</p>
             </div>
           </div>
@@ -373,7 +384,7 @@ export default function NowPlayingEditor() {
         <div className="clara-card p-4 space-y-4">
           <Row label="Name"><Input value={design.name} onChange={(e) => patch({ name: e.target.value })} data-testid="np-name" /></Row>
           <Pick label="What this design shows" value={s.content} onChange={choose} testId="np-content"
-            options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter"], ["next", "The presenter now and the next one"], ["schedule", "The programme of today or the week"]]} />
+            options={[["song", "The song"], ["both", "The song, then the presenter"], ["presenter", "Only the presenter, of now or of one show"], ["next", "The presenter now and the next one"], ["schedule", "The programme of today or the week"]]} />
           <div className="flex flex-wrap gap-1" role="tablist">
             {tabsFor(s.content).map((t) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`np-tab-${t.toLowerCase()}`} onClick={() => { setTab(t); setPlaying(false); setDemo(false); parts.choose(null); }}
@@ -503,7 +514,7 @@ export default function NowPlayingEditor() {
               <PrimaryButton data-testid="np-add-presenter" onClick={() => choose("both")}>Show the presenter after the song</PrimaryButton>
             </div>
           ) : (
-            <PresenterFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} textStyle={textStyle} />
+            <PresenterFields s={s} set={set} setLine={setLine} range={range} fontOptions={fontOptions} design={design} sources={sources} patch={patch} textStyle={textStyle} guide={guide} />
           ))}
 
           {tab === "Song" && (

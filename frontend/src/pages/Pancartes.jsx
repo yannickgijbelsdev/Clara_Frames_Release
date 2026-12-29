@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
@@ -16,13 +16,14 @@ import TemplateSetup from "@/components/flow/TemplateSetup";
 import ShowsDialog from "@/components/ShowsDialog";
 import { PageTabs } from "@/components/shell/PageHeader";
 import { newCanvas, useBranded, useBranding } from "@/lib/branding";
-import { createFromTemplate, designIn, withShows } from "@/lib/nowNext";
-import { GUIDE_PRESETS, NEXT_PRESETS } from "@/lib/nowPlaying";
+import { createForShows, createFromTemplate, designIn, withShows } from "@/lib/nowNext";
+import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS } from "@/lib/nowPlaying";
 import { BACKEND } from "@/lib/api";
 import LiveViewDialog from "@/components/LiveViewDialog";
 
 const KINDS = {
-  guide: { name: "Shows", hint: "Choose a template, and then which shows from Clara are on it." },
+  one: { name: "", hint: "Looks like “Nu live”, for a show that you choose. Every show that you tick gets an overlay of its own." },
+  guide: { name: "Shows", hint: "Several shows on one overlay. Choose a template, and then which shows from Clara are on it." },
   next: { name: "Now and next", hint: "The presenter who is live and the one who comes after." },
   empty: { name: "", hint: "Start with two texts and add everything yourself." },
 };
@@ -30,23 +31,36 @@ const KINDS = {
 function NewOverlay({ workspace, onClose, onMade }) {
   const nav = useNavigate();
   const branding = useBranding();
-  const [kind, setKind] = useState("guide");
-  const [name, setName] = useState(KINDS.guide.name);
+  const [kind, setKind] = useState("one");
+  const [name, setName] = useState(KINDS.one.name);
   const [chosen, setChosen] = useState({});
   const [shows, setShows] = useState([]);
+  const [each, setEach] = useState([]); // the shows that get an overlay of their own
+  const [left, setLeft] = useState(0);
   const [scenes, setScenes] = useState([]);
   const [picked, setPicked] = useState(null); // null: nobody chose yet
   const [busy, setBusy] = useState(false);
-  const presets = { guide: useBranded(GUIDE_PRESETS), next: useBranded(NEXT_PRESETS) }[kind];
+  const one = kind === "one";
+  const presets = { one: useBranded(SHOW_PRESETS), guide: useBranded(GUIDE_PRESETS), next: useBranded(NEXT_PRESETS) }[kind];
   const preset = presets && (presets.find((p) => p.id === chosen[kind]) || presets[0]);
   const scene = picked === null && scenes.length === 1 ? scenes[0].id : picked || "";
   useEffect(() => { api.get(`/scenes?workspace_id=${workspace}`).then(({ data }) => setScenes(data)).catch(() => {}); }, [workspace]);
 
+  const made = useRef(new Set()); // what already worked, when a later one fails
+  const ready = one ? each.length > 0 : !!name.trim();
   const create = async (e) => {
     e.preventDefault();
-    if (busy || !name.trim()) return;
+    if (busy || !ready) return;
     setBusy(true);
     try {
+      if (one) {
+        const todo = each.filter((k) => !made.current.has(k));
+        setLeft(todo.length);
+        await createForShows({ workspace, preset, shows: todo, scene, done: (k) => { made.current.add(k); setLeft((n) => n - 1); } });
+        toast.success(scene ? "Ready. The buttons to show them are on the Flows page." : each.length === 1 ? "Overlay made" : `${each.length} overlays made`);
+        onMade(); onClose();
+        return;
+      }
       if (preset) {
         await createFromTemplate({ workspace, name: name.trim(), preset: withShows(preset, shows), scene, flow: !!scene });
         toast.success(scene ? "Ready. The button to show it is on the Flows page." : "Overlay made");
@@ -71,16 +85,16 @@ function NewOverlay({ workspace, onClose, onMade }) {
         <DialogHeader><DialogTitle>New overlay</DialogTitle></DialogHeader>
         <form onSubmit={create} className="space-y-4">
           <div>
-            <PageTabs value={kind} onChange={change} tabs={[{ id: "guide", label: "Shows", testId: "new-overlay-shows" }, { id: "next", label: "Now and next", testId: "new-overlay-next" }, { id: "empty", label: "Empty", testId: "new-overlay-empty" }]} />
+            <PageTabs value={kind} onChange={change} tabs={[{ id: "one", label: "One per show", testId: "new-overlay-one" }, { id: "guide", label: "Shows together", testId: "new-overlay-shows" }, { id: "next", label: "Now and next", testId: "new-overlay-next" }, { id: "empty", label: "Empty", testId: "new-overlay-empty" }]} />
             <p className="mt-2 text-xs text-zinc-500">{KINDS[kind].hint}</p>
           </div>
-          <div className="space-y-1.5"><Label htmlFor="overlay-name">Overlay name</Label>
-            <Input id="overlay-name" data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" /></div>
+          {!one && <div className="space-y-1.5"><Label htmlFor="overlay-name">Overlay name</Label>
+            <Input id="overlay-name" data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" /></div>}
           {preset && <TemplateSetup key={kind} workspace={workspace} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [kind]: p.id }))}
-            shows={shows} onShows={setShows} scenes={scenes} scene={scene} onScene={setPicked} optional />}
+            each={one} shows={one ? each : shows} onShows={one ? setEach : setShows} scenes={scenes} scene={scene} onScene={setPicked} optional />}
           <div className="flex justify-end gap-2 pt-1">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
-            <PrimaryButton type="submit" data-testid="create-pancarte-confirm" disabled={busy || !name.trim()}>Create</PrimaryButton>
+            <PrimaryButton type="submit" data-testid="create-pancarte-confirm" disabled={busy || !ready}>{busy && left > 1 ? `Still ${left} to make` : one && each.length > 1 ? `Create ${each.length} overlays` : "Create"}</PrimaryButton>
           </div>
         </form>
       </DialogContent>
@@ -100,7 +114,7 @@ export default function Pancartes() {
 
   const loadDesigns = () => { if (current) api.get(`/now-playing?workspace_id=${current}`).then(({ data }) => setDesigns(data)).catch(() => {}); };
   // The design with the programme on an overlay, when it has one.
-  const guideOf = (p) => designs.find((d) => d.id === designIn(p) && d.style?.content === "schedule");
+  const guideOf = (p) => designs.find((d) => d.id === designIn(p) && (d.style?.content === "schedule" || (d.style?.content === "presenter" && d.style.ofShow)));
   const load = () => { if (current) api.get(`/pancartes?workspace_id=${current}`).then(({ data }) => setItems(data)).catch(() => {}); loadDesigns(); };
   useEffect(() => { load(); }, [current]);
   useEffect(() => {
@@ -147,7 +161,7 @@ export default function Pancartes() {
                 <button data-testid={`link-pancarte-${p.id}`} onClick={() => copyLink(p)} title="Copy vMix link" className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"><Link2 className="h-4 w-4" /></button>
                 <button data-testid={`dup-pancarte-${p.id}`} onClick={() => duplicate(p)} className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 transition-colors"><Copy className="h-4 w-4" /></button>
                 <SecondaryButton className="ml-auto" icon={Pencil} data-testid={`edit-pancarte-${p.id}`} onClick={() => nav(`/overlays/${p.id}`)}>Edit</SecondaryButton>
-                {guideOf(p) && <SecondaryButton icon={CalendarDays} data-testid={`shows-pancarte-${p.id}`} onClick={() => setEditing(guideOf(p))}>Shows</SecondaryButton>}
+                {guideOf(p) && <SecondaryButton icon={CalendarDays} data-testid={`shows-pancarte-${p.id}`} onClick={() => setEditing(guideOf(p))}>{guideOf(p).style.ofShow && guideOf(p).style.content === "presenter" ? "Show" : "Shows"}</SecondaryButton>}
                 <button data-testid={`del-pancarte-${p.id}`} onClick={() => remove(p.id)} className="h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"><Trash2 className="h-4 w-4" /></button>
               </div>
             </motion.div>
