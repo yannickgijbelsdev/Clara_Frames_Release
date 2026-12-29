@@ -9,7 +9,7 @@ jest.mock("@/lib/api", () => ({ __esModule: true, default: {}, BACKEND: "" }));
 global.crypto = global.crypto || {};  // jsdom has none
 const read = (p) => fs.readFileSync(path.resolve(__dirname, "../../..", p), "utf8");
 // eslint-disable-next-line no-new-func
-new Function(read("frontend/public/engine/screens.js"))();
+new Function(read("frontend/public/engine/now-playing.js") + "\n" + read("frontend/public/engine/screens.js"))();
 const engine = window.ClaraScreens;
 
 test("the editor, the TV page and the engine name the same version", () => {
@@ -94,6 +94,8 @@ test("the schedule is only asked for when something shows it", () => {
 test("a part shows when it should", () => {
   const song = { title: "x" }, live = { now: { show: "y" }, next: null };
   expect(["always", "song", "no_song", "live", "not_live", "next"].map((w) => engine.isOn(w, song, live))).toEqual([true, true, false, true, false, false]);
+  // The music of the station is on, but nobody is live.
+  expect(["live", "not_live"].map((w) => engine.isOn(w, song, { now: { show: "the feelgood station" } }))).toEqual([false, true]);
 });
 
 test("screens have their place in the picture over all of them", () => {

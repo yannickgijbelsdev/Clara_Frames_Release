@@ -6,7 +6,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '3';
+  var VERSION = '4';
   var RATIOS = { '16:9': [16, 9], '21:9': [21, 9], '32:9': [32, 9], '16:10': [16, 10], '4:3': [4, 3], '1:1': [1, 1] };
   var FADE = 0.7;
   var TEXT_KINDS = ['title', 'artist', 'song', 'text', 'clock'];
@@ -72,7 +72,7 @@
   /** Whether a part shows now, by its setting "when". */
   function isOn(when, song, live) {
     var has = !!(song.title || song.artist);
-    return when === 'song' ? has : when === 'no_song' ? !has : when === 'live' ? !!live.now : when === 'not_live' ? !live.now : when === 'next' ? !!live.next : true;
+    return when === 'song' ? has : when === 'no_song' ? !has : when === 'live' ? !!live.now && !root.ClaraNowPlaying.isStation(live.now) : when === 'not_live' ? !live.now || root.ClaraNowPlaying.isStation(live.now) : when === 'next' ? !!live.next : true;
   }
 
   function div(css) { var d = document.createElement('div'); d.style.cssText = css; return d; }

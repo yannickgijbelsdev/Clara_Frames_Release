@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "8";
+export const ENGINE_VERSION = "9";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -134,9 +134,9 @@ export const GUIDE_PRESETS = [
 export const PRESETS = [
   { id: "song-presenter", name: "Song, then the presenter", hint: "The cover first, then the presenter who is live, with a bar that shows how far the show is", width: 1920, height: 1080,
     style: { ...GRK_BLUE, content: "both", coverSize: 54, coverX: 28, coverY: 50, textX: 51, textY: 50, textW: 43, label: line(34, { show: true, text: "Nu speelt" }), title: line(100), artist: line(58), ...GRK_PRESENTER } },
-  { id: "presenter", name: "Presenter", hint: "Only the presenter, the show and the bar", width: 1920, height: 1080, style: { ...GRK_BLUE, content: "presenter", ...GRK_PRESENTER } },
+  { id: "presenter", name: "Presenter", hint: "Only the presenter, the show and the bar", width: 1920, height: 1080, style: { ...GRK_BLUE, content: "presenter", noPresenter: "show", ...GRK_PRESENTER } },
   { id: "presenter-bar", name: "Presenter lower third", hint: "A bar with the presenter standing in it", width: 1300, height: 300,
-    style: { content: "presenter", ringCount: 1, ringLine: 0, pulse: 0, photoShape: "free", photoSize: 96, photoX: 12, photoY: 52, background: "color", bgColor: "#0a3a6b", bgOpacity: 0.92, radius: 28, gap: 2, transition: "fade",
+    style: { content: "presenter", noPresenter: "show", ringCount: 1, ringLine: 0, pulse: 0, photoShape: "free", photoSize: 96, photoX: 12, photoY: 52, background: "color", bgColor: "#0a3a6b", bgOpacity: 0.92, radius: 28, gap: 2, transition: "fade",
       textAnim: "slide-left", pTextX: 25, pTextY: 35, pTextW: 70, pName: line(72), pShow: line(42), barX: 25, barY: 78, barW: 70, barH: 12, barTime: line(30) } },
   { id: "rings", name: "GRK rings", hint: "The cover in the heart of the rings of grk.fm", width: 1920, height: 1080,
     style: { shape: "rings", fill: "inside", coverSize: 46, coverX: 50, coverY: 50, showText: false } },
@@ -185,8 +185,13 @@ export function sampleGuide() {
 /** Whether a design shows nothing about the song, so its preview needs a presenter or a programme. */
 export const withoutSong = (design) => ["presenter", "next", "schedule"].includes(design.style?.content);
 
-/** The programme in the values of the sources: of this source, or of any when it is not known yet. */
-export const guideIn = (values, sourceId) => (sourceId ? values?.[`${sourceId}:programme`] : Object.entries(values || {}).find(([k, v]) => k.endsWith(":programme") && v)?.[1]) || "";
+/** The programme of a source in the values of all sources. */
+export const guideIn = (values, sourceId) => values?.[`${sourceId}:programme`] || "";
+/** What is on now, for a template that has no source yet. */
+export function onAirFor(preset, values, engine) {
+  const key = Object.keys(values || {}).find((k) => k.endsWith(":programme") && values[k]);
+  return key && engine ? engine.songOf({ ...preset, show_source_id: key.slice(0, -10) }, values).onAir : null;
+}
 
 let read = { guide: "", shows: [] };
 /** The shows with a presenter that are still to come in Clara, the first one first. */
@@ -205,13 +210,14 @@ function asIfLive(show, now = Date.now()) {
   return { ...show, startAt, endAt: startAt + long };
 }
 
-/** What a design that needs a presenter gets in a preview: who is live, else the next show in `guide`, else somebody to look at. */
-export function previewShow(design, onAir, guide) {
-  if (design.style?.content === "schedule") return onAir?.guide?.includes('"show"') ? onAir : sampleGuide();
-  const coming = comingShows(guide || "");
-  if (design.style?.content !== "next") return onAir?.presenter ? onAir : coming.length ? asIfLive(coming[0]) : sampleShow();
-  if (!onAir?.presenter && coming.length) return { ...asIfLive(coming[0]), next: coming[1] || SAMPLE_NEXT };
-  return onAir?.presenter && onAir.next?.show ? onAir : { ...sampleShow(), ...(onAir?.presenter && { ...onAir, next: SAMPLE_NEXT }) };
+/** What a design that needs a presenter gets in a preview: what is on now in Clara, or `chosen` (a coming show that somebody
+ * wants to try). Never the next show by itself. Without a schedule there is somebody to look at. */
+export function previewShow(design, onAir, chosen) {
+  const { content } = design.style || {};
+  if (content === "schedule") return onAir?.guide?.includes('"show"') ? onAir : sampleGuide();
+  if (chosen) return { ...asIfLive(chosen), next: onAir?.next?.show ? onAir.next : SAMPLE_NEXT };
+  if (!onAir?.presenter && !onAir?.show) return sampleShow();
+  return content !== "next" || onAir.next?.show ? onAir : { ...onAir, next: SAMPLE_NEXT };
 }
 
 /** The settings for the presenter when a design that only had a song gets one: in the places and colours of the song. */

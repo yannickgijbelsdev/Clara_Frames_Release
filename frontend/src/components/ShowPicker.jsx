@@ -5,9 +5,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ensureShowSource, useEngine } from "@/lib/nowPlaying";
 import { awayFrom, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
-/** The shows of the coming days from Clara, or null while they are loading. */
+/** The shows of the coming days from Clara, or null while they are loading, and the values that they came with. */
 export function useGuide(workspace, on = true) {
   const [guide, setGuide] = useState(null);
+  const [values, setValues] = useState(null);
   useEffect(() => {
     if (!workspace || !on) return undefined;
     let alive = true, later;
@@ -16,7 +17,9 @@ export function useGuide(workspace, on = true) {
       let text = "";
       try {
         const { id } = await ensureShowSource(workspace);
-        text = (await api.get(`/sources/values?workspace_id=${workspace}`)).data[`${id}:programme`] || "";
+        const { data } = await api.get(`/sources/values?workspace_id=${workspace}`);
+        text = data[`${id}:programme`] || "";
+        if (alive) setValues(data);
       } catch (e) { /* tried again below */ }
       if (!alive) return;
       const found = text.includes('"show"');
@@ -26,7 +29,7 @@ export function useGuide(workspace, on = true) {
     pull(2);
     return () => { alive = false; clearTimeout(later); };
   }, [workspace, on]);
-  return guide;
+  return { guide, values };
 }
 
 /** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. */

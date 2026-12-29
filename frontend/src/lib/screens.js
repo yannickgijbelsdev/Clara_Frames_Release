@@ -4,7 +4,7 @@ import { uid } from "@/lib/elementDefs";
 import { loadEngine, sampleGuide, sampleShow, sampleSong } from "@/lib/nowPlaying";
 
 // The same number as VERSION in public/engine/screens.js and SCREENS_VERSION in server.py.
-export const SCREENS_VERSION = "3";
+export const SCREENS_VERSION = "4";
 
 let engine = null;
 /** The code that draws a screen. The TVs load the same file. */

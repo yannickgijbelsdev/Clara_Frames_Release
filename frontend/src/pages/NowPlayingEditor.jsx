@@ -148,7 +148,7 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
     <div className="space-y-4">
       {s.content === "both" && range("songSec", "The song stays", " s", 1, 180)}
       {s.content !== "next" && <Pick label="When the show has no presenter" value={s.noPresenter} onChange={(v) => set({ noPresenter: v })} testId="np-noPresenter"
-        options={[["song", s.content === "both" ? "Keep the song on screen" : "Hide everything"], ["show", "Show the name of the show"]]} />}
+        options={[["song", s.content === "both" ? "Keep the song on screen" : "Hide everything"], ["show", "Show the name of the show, or the feelgood station"]]} />}
       <Pick label="Schedule" value={design.show_source_id || undefined} onChange={(v) => patch({ show_source_id: v })} testId="np-show-source" options={shows.map((x) => [x.id, x.name])} />
 
       <Heading>Photo</Heading>
@@ -215,6 +215,7 @@ export default function NowPlayingEditor() {
   const [sample, setSample] = useState(null);
   const [tab, setTab] = useState("Cover");
   const [live, setLive] = useState(false);
+  const [trying, setTrying] = useState(""); // a coming show in the preview, instead of what is on now
   const [demo, setDemo] = useState(false); // the intro plays once
   const [playing, setPlaying] = useState(false); // the preview changes by itself, as on air
   const [safe, setSafe] = useSafeArea();
@@ -273,8 +274,10 @@ export default function NowPlayingEditor() {
   const hasLive = !!(onAir.title || onAir.artist);
   const presenterLive = !!(s.content === "schedule" ? onAir.onAir?.guide?.includes('"show"') : onAir.onAir?.presenter);
   const guide = guideIn(values, design.show_source_id);
-  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, guide) };
-  const coming = presenterLive ? null : comingShows(guide)[0];
+  const coming = s.content === "song" || s.content === "schedule" ? [] : comingShows(guide).filter((x, i, all) => all.findIndex((y) => y.show === x.show && y.presenter === x.presenter) === i);
+  const example = coming.find((x) => x.show + x.presenter === trying);
+  const station = !presenterLive && engine.isStation(onAir.onAir), onNow = presenterLive || !!onAir.onAir?.show;
+  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, example) };
   const choose = async (content) => {
     let show_source_id = design.show_source_id || "";
     if (content !== "song" && !sources.some((x) => x.id === show_source_id)) {
@@ -338,8 +341,12 @@ export default function NowPlayingEditor() {
               {(playing || showing === "song") && <SecondaryButton data-testid="np-next-song" onClick={() => setSample((n) => (n === null ? 0 : n + 1))}>Try another song</SecondaryButton>}
               {s.content === "both" && <SecondaryButton data-testid="np-as-live" aria-pressed={playing} onClick={() => setPlaying((v) => !v)}>{playing ? "Stop playing" : "Play as on air"}</SecondaryButton>}
               {sample !== null && hasLive && (playing || showing === "song") && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
+              {showing === "presenter" && !playing && coming.length > 0 && <select value={example ? trying : ""} onChange={(e) => setTrying(e.target.value)} aria-label="Preview with" data-testid="np-preview-with" className="h-9 max-w-[220px] rounded-full border border-zinc-200 bg-white px-3 text-[13px] text-zinc-700">
+                <option value="">Preview: on now</option>
+                {coming.map((x) => <option key={x.show + x.presenter} value={x.show + x.presenter}>{x.show}, {x.presenter}</option>)}
+              </select>}
               <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Click a part to change it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
-                ? `${presenterLive ? "This is the presenter who is live now." : coming ? `Nobody is live now. This is “${coming.show}”, the next show in Clara, as if it is on.${content === "presenter" ? ` In vMix it stays hidden until ${coming.start}.` : ""}` : "Nobody is live now, so this is a sample presenter."} Click a part to change it.`
+                ? `${example ? `An example with “${example.show}”. It is not on now.` : presenterLive ? "This is the presenter who is live now." : onNow ? `This is what is on now in Clara: ${station ? "nothing is programmed, so the feelgood station" : `“${onAir.onAir.show}”, without a presenter`}.${s.content !== "next" && s.noPresenter !== "show" ? (s.content === "both" ? " On air the song stays." : " On air the design is hidden now, see “When the show has no presenter”.") : ""}` : "There is no schedule yet, so this is a sample presenter."} Click a part to change it.`
                 : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Click a part to change it.`}</p>
             </div>
           </div>

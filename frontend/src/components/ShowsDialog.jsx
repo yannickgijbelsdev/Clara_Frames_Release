@@ -13,7 +13,7 @@ export default function ShowsDialog({ design, onClose }) {
   const [chosen, setChosen] = useState(design.style.gShows || []);
   const [busy, setBusy] = useState(false);
   const [onAir, setOnAir] = useState(null);
-  const guide = useGuide(design.workspace_id);
+  const { guide } = useGuide(design.workspace_id);
   useEffect(() => { if (guide !== null) setOnAir(previewShow(design, { guide })); }, [design, guide]);
   const styled = { ...design, style: { ...design.style, gShows: chosen } };
   const save = async () => {

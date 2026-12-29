@@ -106,15 +106,17 @@ def test_who_is_live():
     assert at(25, "03:00")["show"] == "Nacht"
     party = at(26, "15:00")
     assert party["presenter"] == "Ann, Bo, Cas & Dee" and party["photo3"].split("?")[0].endswith("/3.png")
-    assert {v for k, v in at(26, "18:00").items() if k != "programme"} == {""}
+    # Nothing programmed: the station itself, until the end of what is known
+    assert {k: v for k, v in at(26, "18:00").items() if v and k not in ("programme", "photo", "start_at", "end_at")} == {"show": "the feelgood station", "start": "17:00", "end": "00:00"}
     # Who comes after: also with a gap in between, across midnight, and with nobody live
     after = lambda day, clock: tuple(at(day, clock)[f"next_{k}"] for k in ("presenter", "show", "start", "end"))
     assert after(24, "17:00") == ("", "Kerst", "18:00", "01:00") and after(24, "12:00") == ("Ann", "Onderweg", "16:00", "18:00")
     assert after(25, "00:30") == ("", "Nacht", "01:00", "06:00")  # it began under the one before
-    assert after(25, "03:00") == ("Ann, Bo, Cas & Dee", "Party", "14:00", "17:00") and at(25, "03:00")["next_photo3"].split("?")[0].endswith("/3.png")
+    assert after(25, "03:00") == ("", "the feelgood station", "06:00", "14:00")
+    assert after(26, "13:00") == ("Ann, Bo, Cas & Dee", "Party", "14:00", "17:00") and at(26, "13:00")["next_photo3"].split("?")[0].endswith("/3.png")
     special = clara(("2026-12-26", "10:00", "14:00", "Lang", ["Ann"]), ("2026-12-26", "12:00", "13:00", "Special", ["Bo"]))
     then = lambda clock: server.on_air_values(BASE, special, datetime.fromisoformat(f"2026-12-26T{clock}:00+01:00"))
-    assert [(then(c)["show"], then(c)["next_show"], then(c)["next_start"]) for c in ("11:00", "12:30", "13:30")] == [("Lang", "Special", "12:00"), ("Special", "Lang", "13:00"), ("Lang", "", "")]
+    assert [(then(c)["show"], then(c)["next_show"], then(c)["next_start"]) for c in ("11:00", "12:30", "13:30")] == [("Lang", "Special", "12:00"), ("Special", "Lang", "13:00"), ("Lang", "the feelgood station", "14:00")]
     for odd in (None, [], {"days": None}, {"days": ["x", {"shows": None}]}, {"_text": "down"}):
         assert server.on_air_values(BASE, odd, datetime.now(timezone.utc))["show"] == ""
 
@@ -175,3 +177,18 @@ def test_a_dead_source_does_not_hold_up_the_programme(victim, monkeypatch):
     values()
     assert len(asked) == times  # it failed, so it gets a pause
     assert "no answer" in victim.post(f"/api/sources/{dead['id']}/test").json()["error"] and len(asked) == times + 1
+
+
+def test_hours_without_a_programme_are_the_station():
+    grk = "https://clr.test/api/public/schedule/grk/grk"
+    raw = clara(("2026-12-28", "20:00", "22:00", "Class-x", ["Bart"]), ("2026-12-29", "08:00", "09:00", "Genkluistert", ["Mike"]), ("2026-12-29", "09:02", "10:00", "Kort", ["Ann"]), ("2026-12-29", "12:00", "13:00", "Middag", ["Bo"]))
+    at = lambda day, clock, base=grk: server.on_air_values(base, raw, datetime.fromisoformat(f"2026-12-{day}T{clock}:00+01:00"))
+    night = at(29, "01:35")
+    assert (night["show"], night["presenter"], night["start"], night["end"], night["next_show"]) == ("the feelgood station", "", "22:00", "08:00", "Genkluistert")
+    assert night["photo"].endswith("/engine/grk-logo.png") and night["start_at"] == "2026-12-28T22:00:00+01:00"
+    assert (at(28, "21:00")["next_show"], at(29, "09:30")["next_show"], at(29, "09:30")["next_end"]) == ("the feelgood station", "the feelgood station", "12:00")
+    assert (at(29, "08:30")["next_show"], at(29, "09:01")["show"]) == ("Kort", "")  # two minutes are no gap
+    assert (at(29, "14:00")["show"], at(29, "14:00")["end"]) == ("the feelgood station", "00:00")
+    assert "feelgood" not in night["programme"]
+    assert at(29, "01:35", grk.replace("grk", "fm"))["show"] == ""  # another station
+    assert server.on_air_values(grk, {"_text": "down"}, datetime.now(timezone.utc))["show"] == ""  # Clara gives nothing: not known

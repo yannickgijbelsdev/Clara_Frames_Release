@@ -2,20 +2,21 @@ import { Pick } from "@/components/fields";
 import NowPlayingView from "@/components/NowPlayingView";
 import ShowPicker, { useGuide } from "@/components/ShowPicker";
 import { placeFor, withShows } from "@/lib/nowNext";
-import { previewShow } from "@/lib/nowPlaying";
+import { onAirFor, previewShow, useEngine } from "@/lib/nowPlaying";
 
 // Once, or every preview would start again at each key press.
 const songs = {};
-const songFor = (p, guide) => {
-  const key = p.style.content + (guide || "");
-  return (songs[key] = songs[key] || { onAir: previewShow(p, guide ? { guide } : null, guide) });
+const songFor = (p, onAir) => {
+  const key = p.style.content + JSON.stringify(onAir || "");
+  return (songs[key] = songs[key] || { onAir: previewShow(p, onAir) });
 };
 const ONLY = "none";
 
 /** Choose a template, which shows are on it, and in which scene it comes. `optional`: it can also do without a scene. */
 export default function TemplateSetup({ workspace, presets, preset, onPreset, shows, onShows, scenes, scene, onScene, optional = false }) {
   const programme = preset.style.content === "schedule";
-  const guide = useGuide(workspace);
+  const { guide, values } = useGuide(workspace);
+  const engine = useEngine();
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Template">
@@ -25,7 +26,7 @@ export default function TemplateSetup({ workspace, presets, preset, onPreset, sh
             <button key={p.id} type="button" aria-pressed={preset.id === p.id} title={p.hint} onClick={() => onPreset(p)} data-testid={`template-${p.id}`}
               className={`rounded-2xl border p-1.5 text-left ${preset.id === p.id ? "border-brand-500 bg-brand-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
               <span className="relative block aspect-video overflow-hidden rounded-xl bg-zinc-700">
-                <span className="absolute" style={{ left: `${box.x / 19.2}%`, top: `${box.y / 10.8}%`, width: `${box.w / 19.2}%`, height: `${box.h / 10.8}%` }}><NowPlayingView design={withShows(p, shows)} song={songFor(p, guide)} /></span>
+                <span className="absolute" style={{ left: `${box.x / 19.2}%`, top: `${box.y / 10.8}%`, width: `${box.w / 19.2}%`, height: `${box.h / 10.8}%` }}><NowPlayingView design={withShows(p, shows)} song={songFor(p, onAirFor(p, values, engine))} /></span>
               </span>
               <span className="block px-1 pb-0.5 pt-1.5 text-[13px] font-medium text-zinc-900">{p.name}</span>
             </button>

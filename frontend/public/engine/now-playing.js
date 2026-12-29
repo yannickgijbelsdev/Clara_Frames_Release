@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '8';
+  var VERSION = '9';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -232,6 +232,8 @@
         left -= 1;
         if (left) return;
         got = got.filter(Boolean);
+        // The logo of the station is no person: it fills the shape.
+        if (got.length === 1 && /\/engine\/grk-logo\.png$/.test(urls[0])) { done({ img: got[0].c.img, w: got[0].c.w, h: got[0].c.h, solid: false, logo: true }, complete); return; }
         if (!got.length) { done(null, complete); return; }
         if (got.length === 1 && got[0].part.solid) { done({ img: got[0].c.img, w: got[0].c.w, h: got[0].c.h, solid: true }, complete); return; }
         var tall = 900, at = 0, wide = 0;
@@ -284,6 +286,8 @@
     var word = day === today ? s.gToday : day === dayAfter(today, 1) ? s.nextDay : '';
     return { day: word || name, name: name, date: word ? name + ' ' + date : date };
   }
+  // Hours without a programme: the music of the station, with nobody live. The server gives it this name.
+  function isStation(o) { return !!o && !o.presenter && o.show === 'the feelgood station'; }
   function showName(x) { return String(x.show || x.presenter || '').trim(); }
   // One time of a show in the week, like 'Name@1 10:00' for Monday at ten.
   function slotOf(x) { return showName(x) + '@' + new Date((String(x.start_at || '').slice(0, 10) || x.day) + 'T12:00:00Z').getUTCDay() + ' ' + x.start; }
@@ -515,7 +519,8 @@
     function writeText() {
       var write = function (g, k, text) { g.nodes[k].span.textContent = around(s[k], text || ''); };
       write(songText, 'label', s.label.text); write(songText, 'title', song && song.title); write(songText, 'artist', song && song.artist);
-      write(showText, 'pLabel', onAir && onAir.later ? s.nLabel.text : s.pLabel.text);
+      // Nobody is live while the station plays its music.
+      write(showText, 'pLabel', onAir && onAir.later ? s.nLabel.text : isStation(onAir) ? s.pLabel.text.replace(/^nu live$/i, 'Nu') : s.pLabel.text);
       write(showText, 'pTime', timesOf(onAir, now(), s.nextDay));
       write(showText, 'pName', onAir && (onAir.presenter || onAir.show));
       write(showText, 'pShow', onAir && onAir.presenter && onAir.show);
@@ -1124,7 +1129,8 @@
         }
       }
       if (pic) {
-        if (pic.solid && !free) { ctx.clip(paths[0]); drawImage(pic, r * 1.08 * s.photoZoom); }
+        if (pic.logo) { if (!free) ctx.clip(paths[0]); drawImage(pic, r * (free ? 0.96 : 1.04)); }
+        else if (pic.solid && !free) { ctx.clip(paths[0]); drawImage(pic, r * 1.08 * s.photoZoom); }
         else {
           high = Math.min((free ? 2 : 2.16) * r, 2.2 * r * pic.h / pic.w) * s.photoZoom; wide = high * pic.w / pic.h;
           if (!free) {
@@ -1399,5 +1405,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, showName: showName, slotOf: slotOf, isMixed: isMixed, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, isStation: isStation, showName: showName, slotOf: slotOf, isMixed: isMixed, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

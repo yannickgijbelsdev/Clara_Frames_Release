@@ -1514,6 +1514,15 @@ def on_air_url(base: str, now: datetime) -> str:
     day = now.astimezone(CLARA_ZONE).date()
     return f"{base.rstrip('/')}/range?from={day - timedelta(days=1)}&to={day + timedelta(days=PROGRAMME_DAYS)}"
 
+# Hours without a programme are the non-stop music of GRK: the same name and the same shortest gap as on grk.fm.
+STATION_NAME = "the feelgood station"
+STATION_GAP = timedelta(minutes=5)  # Clara often ends a show at 23:59 and starts the next at 00:01
+
+def _station_row(start: datetime, end: datetime) -> Dict[str, str]:
+    logo = f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/engine/grk-logo.png"
+    return {"show": STATION_NAME, "photo": logo, "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"),
+            "start_at": start.isoformat(), "end_at": end.isoformat()}
+
 def _show_times(show: dict) -> Optional[tuple]:
     try:
         day = datetime.strptime(show["date"], "%Y-%m-%d")
@@ -1523,7 +1532,7 @@ def _show_times(show: dict) -> Optional[tuple]:
     return start, end if end > start else end + timedelta(days=1)
 
 def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
-    """The show of this moment and the one after it. A show past midnight is two shows in Clara; here it is one again."""
+    """The show of this moment and the one after it, or the station itself when nothing is programmed. A show past midnight is two shows in Clara; here it is one again."""
     days = raw.get("days") if isinstance(raw, dict) else None
     found = []
     for show in (s for d in (days if isinstance(days, list) else []) if isinstance(d, dict) for s in d.get("shows") or [] if isinstance(s, dict)):
@@ -1543,16 +1552,32 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
     # When two overlap, the one that ends first is the special inside the longer one.
     on_at = lambda at: min((s for s in joined if s["start"] <= at < s["end"]), key=lambda s: s["end"], default=None)
     live = on_at(now)
+    known = [str(d["date"]) for d in (days if isinstance(days, list) else []) if isinstance(d, dict) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(d.get("date")))]
+
+    def station_at(at: datetime) -> Optional[Dict[str, str]]:
+        """The station itself, when nothing is programmed at this moment."""
+        if not known or "/schedule/grk/" not in f"{base}/" or on_at(at):
+            return None
+        first, last = (datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=CLARA_ZONE) for d in (min(known), max(known)))
+        start = max((s["end"] for s in joined if s["end"] <= at), default=first)
+        end = min((s["start"] for s in joined if s["start"] > at), default=last + timedelta(days=1))
+        return _station_row(start, end) if start <= at < end and end - start >= STATION_GAP else None
     out = {f["key"]: "" for f in ONAIR_FIELDS}
     today = now.astimezone(CLARA_ZONE).date()
     out["programme"] = json.dumps({"today": str(today), "shows": [_programme_row(base, s, today) for s in joined if s["end"] > now or s["start"].date() >= today]})
     if live:
         out.update(_told_of(base, live["show"], live["start"], live["end"]))
+    else:
+        out.update(station_at(now) or {})
     # Who comes after: whoever is on at the first change. After a special that can be the longer show again.
     for at in sorted({t for s in joined for t in (s["start"], s["end"]) if t > now}):
         then = on_at(at)
         if then and then is not live:
             out.update({f"next_{k}": v for k, v in _told_of(base, then["show"], at, then["end"]).items()})
+            break
+        gap = None if then else station_at(at)
+        if gap:
+            out.update({f"next_{k}": v for k, v in gap.items()})
             break
     return out
 
@@ -2522,7 +2547,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=8"></script>
+<script src="/engine/now-playing.js?v=9"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4441,7 +4466,7 @@ async def root():
 # ---------------------------------------------------------------------------
 # A TV opens /tv, gets a key of its own and shows a code. Who types that code on the Screens page
 # connects the TV to a screen. A display on a computer can also open the address of its screen.
-SCREENS_VERSION = "3"  # the same as VERSION in frontend/public/engine/screens.js
+SCREENS_VERSION = "4"  # the same as VERSION in frontend/public/engine/screens.js
 TV_SILENT = 20  # seconds without a question before a TV counts as off
 TV_CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # none that look alike
 IDENTIFY_SECONDS = 10
@@ -4664,7 +4689,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=8"></script>
+<script src="/engine/now-playing.js?v=9"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

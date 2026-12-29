@@ -4,7 +4,7 @@ import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { listParts, loosen, placeAt, showPatch, together } from "@/lib/nowPlayingEdit";
 import { partsOf } from "@/lib/nowPlayingParts";
 import { movedElements, placeFor } from "@/lib/nowNext";
-import { ENGINE_VERSION, GUIDE_PRESETS, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
+import { ENGINE_VERSION, GUIDE_PRESETS, comingShows, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
 import { awayFrom, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
 const file = path.resolve(__dirname, "../../public/engine/now-playing.js");
@@ -220,14 +220,18 @@ describe("the shows that somebody chooses", () => {
   });
 });
 
-test("with nobody live, a preview has the next show of Clara", () => {
+test("a preview has what is on now, and never the next show by itself", () => {
+  const station = { presenter: "", show: "the feelgood station", start: "22:00", end: "08:00", next: { presenter: "B", show: "First" } };
+  ["presenter", "both", "next"].forEach((content) => expect(previewShow({ style: { content } }, station)).toBe(station));
+  expect(engine.isStation(station)).toBe(true);
+  expect(engine.isStation({ ...station, presenter: "A" })).toBe(false);
+  expect(engine.phaseOf(engine.settings({ content: "presenter", noPresenter: "show" }), { onAir: station, now: 1 })).toBe("presenter");
+  expect(engine.phaseOf(engine.settings({ content: "both" }), { onAir: station, now: 1, hasSong: true, songFor: 999 })).toBe("song");
+  // Only when somebody asks for it
   const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString();
-  const guide = JSON.stringify({ today: "x", shows: [["Over", "A", -3], ["Nobody", "", 1], ["Later", "C", 5], ["First", "B", 2]].map(([show, presenter, h]) => ({ show, presenter, photos: ["p"], start: "08:00", end: "09:00", start_at: at(h), end_at: at(h + 1) })) });
-  const shown = previewShow({ style: { content: "presenter" } }, { presenter: "", show: "" }, guide);
-  expect(shown).toMatchObject({ show: "First", presenter: "B", start: "08:00" });
-  expect(shown.startAt < now && now < shown.endAt).toBe(true);
-  expect(previewShow({ style: { content: "next" } }, null, guide)).toMatchObject({ show: "First", next: { show: "Later" } });
-  const live = { presenter: "Live" };
-  expect(previewShow({ style: { content: "both" } }, live, guide)).toBe(live);
-  expect(previewShow({ style: { content: "both" } }, null, "").presenter).toBe("Sam Peeters");
+  const coming = comingShows(JSON.stringify({ shows: [["Over", "A", -3], ["Nobody", "", 1], ["Later", "C", 5], ["First", "B", 2]].map(([show, presenter, h]) => ({ show, presenter, start_at: at(h), end_at: at(h + 1) })) }));
+  expect(coming.map((x) => x.show)).toEqual(["First", "Later"]);
+  const tried = previewShow({ style: { content: "presenter" } }, station, coming[0]);
+  expect(tried).toMatchObject({ show: "First", presenter: "B" });
+  expect(tried.startAt < now && now < tried.endAt).toBe(true);
 });
