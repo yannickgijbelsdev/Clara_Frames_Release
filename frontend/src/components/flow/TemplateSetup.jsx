@@ -8,14 +8,14 @@ import { previewShow } from "@/lib/nowPlaying";
 const songs = {};
 const songFor = (p, guide) => {
   const key = p.style.content + (guide || "");
-  return (songs[key] = songs[key] || { onAir: previewShow(p, guide ? { guide } : null) });
+  return (songs[key] = songs[key] || { onAir: previewShow(p, guide ? { guide } : null, guide) });
 };
 const ONLY = "none";
 
 /** Choose a template, which shows are on it, and in which scene it comes. `optional`: it can also do without a scene. */
 export default function TemplateSetup({ workspace, presets, preset, onPreset, shows, onShows, scenes, scene, onScene, optional = false }) {
   const programme = preset.style.content === "schedule";
-  const guide = useGuide(workspace, programme);
+  const guide = useGuide(workspace);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Template">

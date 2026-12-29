@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { brandDesign, useBranded, useBranding } from "@/lib/branding";
-import { PRESETS, SONG_SOURCES, ensureShowSource, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
+import { PRESETS, SONG_SOURCES, comingShows, ensureShowSource, guideIn, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { introStart } from "@/lib/nowPlayingEdit";
 import { moveWithTemplate } from "@/lib/nowNext";
@@ -272,7 +272,9 @@ export default function NowPlayingEditor() {
   const onAir = engine.songOf(design, values);
   const hasLive = !!(onAir.title || onAir.artist);
   const presenterLive = !!(s.content === "schedule" ? onAir.onAir?.guide?.includes('"show"') : onAir.onAir?.presenter);
-  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir) };
+  const guide = guideIn(values, design.show_source_id);
+  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, guide) };
+  const coming = presenterLive ? null : comingShows(guide)[0];
   const choose = async (content) => {
     let show_source_id = design.show_source_id || "";
     if (content !== "song" && !sources.some((x) => x.id === show_source_id)) {
@@ -337,7 +339,7 @@ export default function NowPlayingEditor() {
               {s.content === "both" && <SecondaryButton data-testid="np-as-live" aria-pressed={playing} onClick={() => setPlaying((v) => !v)}>{playing ? "Stop playing" : "Play as on air"}</SecondaryButton>}
               {sample !== null && hasLive && (playing || showing === "song") && <SecondaryButton onClick={() => setSample(null)}>Back to the song on air</SecondaryButton>}
               <p className="text-xs text-zinc-500 min-w-0 flex-1 basis-52">{s.content === "schedule" ? `${presenterLive ? "These are the shows in Clara." : "This is a sample programme."} Click a part to change it.` : playing ? `The presenter comes on ${s.songSec} seconds after a new song.` : showing === "presenter"
-                ? `${presenterLive ? "This is the presenter who is live now." : "Nobody is live now, so this is a sample presenter."} Click a part to change it.`
+                ? `${presenterLive ? "This is the presenter who is live now." : coming ? `Nobody is live now. This is “${coming.show}”, the next show in Clara, as if it is on.${content === "presenter" ? ` In vMix it stays hidden until ${coming.start}.` : ""}` : "Nobody is live now, so this is a sample presenter."} Click a part to change it.`
                 : `${sample === null && hasLive ? "This is the song on air." : "This is a sample song, only in this preview."} Click a part to change it.`}</p>
             </div>
           </div>

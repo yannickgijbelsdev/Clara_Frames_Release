@@ -219,3 +219,15 @@ describe("the shows that somebody chooses", () => {
     expect(showsIn(engine, "")).toEqual([]);
   });
 });
+
+test("with nobody live, a preview has the next show of Clara", () => {
+  const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString();
+  const guide = JSON.stringify({ today: "x", shows: [["Over", "A", -3], ["Nobody", "", 1], ["Later", "C", 5], ["First", "B", 2]].map(([show, presenter, h]) => ({ show, presenter, photos: ["p"], start: "08:00", end: "09:00", start_at: at(h), end_at: at(h + 1) })) });
+  const shown = previewShow({ style: { content: "presenter" } }, { presenter: "", show: "" }, guide);
+  expect(shown).toMatchObject({ show: "First", presenter: "B", start: "08:00" });
+  expect(shown.startAt < now && now < shown.endAt).toBe(true);
+  expect(previewShow({ style: { content: "next" } }, null, guide)).toMatchObject({ show: "First", next: { show: "Later" } });
+  const live = { presenter: "Live" };
+  expect(previewShow({ style: { content: "both" } }, live, guide)).toBe(live);
+  expect(previewShow({ style: { content: "both" } }, null, "").presenter).toBe("Sam Peeters");
+});

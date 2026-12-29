@@ -185,10 +185,32 @@ export function sampleGuide() {
 /** Whether a design shows nothing about the song, so its preview needs a presenter or a programme. */
 export const withoutSong = (design) => ["presenter", "next", "schedule"].includes(design.style?.content);
 
-/** What a design that needs a presenter gets in a preview: who is live, or somebody to look at. */
-export function previewShow(design, onAir) {
+/** The programme in the values of the sources: of this source, or of any when it is not known yet. */
+export const guideIn = (values, sourceId) => (sourceId ? values?.[`${sourceId}:programme`] : Object.entries(values || {}).find(([k, v]) => k.endsWith(":programme") && v)?.[1]) || "";
+
+let read = { guide: "", shows: [] };
+/** The shows with a presenter that are still to come in Clara, the first one first. */
+export function comingShows(guide, now = Date.now()) {
+  if (guide !== read.guide) {
+    let shows = [];
+    try { shows = JSON.parse(guide || "{}").shows || []; } catch (e) { /* no programme */ }
+    read = { guide, shows: shows.filter((x) => x.presenter).map((x) => ({ presenter: x.presenter, show: x.show, photos: x.photos || [], start: x.start, end: x.end, startAt: Date.parse(x.start_at) || 0, endAt: Date.parse(x.end_at) || 0 })) };
+  }
+  return read.shows.filter((x) => x.startAt > now).sort((a, b) => a.startAt - b.startAt);
+}
+// A show that is not on yet, as if it is a bit over half now. It moves on in steps, or the preview would never stand still.
+const STEP = 10 * 60000;
+function asIfLive(show, now = Date.now()) {
+  const long = Math.max(STEP * 3, show.endAt - show.startAt), startAt = Math.floor(now / STEP) * STEP - long * 0.55;
+  return { ...show, startAt, endAt: startAt + long };
+}
+
+/** What a design that needs a presenter gets in a preview: who is live, else the next show in `guide`, else somebody to look at. */
+export function previewShow(design, onAir, guide) {
   if (design.style?.content === "schedule") return onAir?.guide?.includes('"show"') ? onAir : sampleGuide();
-  if (design.style?.content !== "next") return onAir?.presenter ? onAir : sampleShow();
+  const coming = comingShows(guide || "");
+  if (design.style?.content !== "next") return onAir?.presenter ? onAir : coming.length ? asIfLive(coming[0]) : sampleShow();
+  if (!onAir?.presenter && coming.length) return { ...asIfLive(coming[0]), next: coming[1] || SAMPLE_NEXT };
   return onAir?.presenter && onAir.next?.show ? onAir : { ...sampleShow(), ...(onAir?.presenter && { ...onAir, next: SAMPLE_NEXT }) };
 }
 
@@ -212,6 +234,6 @@ export function presenterStart(s, height) {
 
 // A presenter to try a design with, for when nobody is live.
 const PERSON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="700" height="940" viewBox="0 0 700 940"><path d="M20 940C10 640 60 520 210 480L350 450 490 480C640 520 690 640 680 940Z" fill="#27364f"/><path d="M270 400H430V500Q350 580 270 500Z" fill="#d99f7c"/><ellipse cx="350" cy="250" rx="138" ry="176" fill="#efb995"/><path d="M200 260C170 60 290 10 370 20 500 20 540 130 500 260 480 170 430 150 350 150 260 150 220 180 200 260Z" fill="#4a2f22"/><path d="M285 320Q350 380 415 320" fill="none" stroke="#a35f43" stroke-width="10" stroke-linecap="round"/><circle cx="298" cy="245" r="12" fill="#33241d"/><circle cx="402" cy="245" r="12" fill="#33241d"/></svg>')}`;
-const opened = Date.now();
-const SAMPLE_NEXT = { presenter: "Noor & Elias", show: "Avondeditie", photos: [PERSON.replace("%2327364f", "%23803a4b").replace("%234a2f22", "%23c98f4e")], start: "18:00", end: "20:00", startAt: opened + 50 * 60000, endAt: opened + 170 * 60000 };
-export const sampleShow = () => ({ next: SAMPLE_NEXT, presenter: "Sam Peeters", show: "De Namiddagshow", photos: [PERSON], start: "16:00", end: "18:00", startAt: opened - 70 * 60000, endAt: opened + 50 * 60000 });
+const hours = (from, to) => { const now = Math.floor(Date.now() / STEP) * STEP; return { startAt: now + from * 60000, endAt: now + to * 60000 }; };
+const SAMPLE_NEXT = { presenter: "Noor & Elias", show: "Avondeditie", photos: [PERSON.replace("%2327364f", "%23803a4b").replace("%234a2f22", "%23c98f4e")], start: "18:00", end: "20:00", ...hours(50, 170) };
+export const sampleShow = () => ({ next: SAMPLE_NEXT, presenter: "Sam Peeters", show: "De Namiddagshow", photos: [PERSON], start: "16:00", end: "18:00", ...hours(-70, 50) });
