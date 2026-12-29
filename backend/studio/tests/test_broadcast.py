@@ -17,6 +17,7 @@ from PIL import Image
 
 from clara_studio.config import Store
 from clara_studio.engine import Engine, Problem
+from clara_studio.gst import Gst
 from clara_studio.outputs import Output
 
 ORIGIN = "http://127.0.0.1:47999"
@@ -257,6 +258,15 @@ def sound_after_picture(file) -> list:
     gaps = [min((b - f for b in beeps), key=abs) for f in flashes[1:-1]]
     print("sound after picture, in seconds:", gaps)
     return gaps
+
+
+@pytest.mark.parametrize("form", ["I420", "NV12", "YUY2", "BGRx"])
+def test_a_camera_is_as_bright_as_it_is(engine, monkeypatch, form):
+    def source(*_):
+        return Gst.parse_bin_from_description(f"videotestsrc is-live=true pattern=white ! video/x-raw,format={form},width=1280,height=720 ! identity", True), None
+    monkeypatch.setattr(engine.devices, "source", source)
+    engine.take(engine.add_input("camera", "White", device_id="camera:1"))
+    assert wait_for(lambda: "program" in engine.pictures and min(pixel(engine, 0.5, 0.5)) > 245, 8), pixel(engine, 0.5, 0.5)
 
 
 def test_overlay_is_see_through(engine, tmp_path):

@@ -26,6 +26,8 @@ import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
 
 const KINDS = { camera: "Camera", audio: "Sound", ndi: "NDI", sdi: "SDI", url: "Stream", test: "Test picture" };
 const OUTPUTS = { rtmp: "RTMP stream", srt: "SRT stream", clara: "Clara", record: "Recording", ndi: "NDI", sdi: "SDI" };
+const GROUPS = [[["camera"], "Cameras and capture cards"], [["sdi"], "SDI"], [["ndi"], "NDI"], [["audio"], "Microphones and sound cards"],
+  [["url", "test"], "Streams and test pictures in that Studio"]];
 const INPUT_STATE = {
   starting: ["neutral", "Starting"], running: ["green", "Ready"], no_signal: ["amber", "No signal"],
   retrying: ["red", "Not connected"], stopped: ["neutral", "Off"],
@@ -83,7 +85,7 @@ function InputTile({ input, live, preview, send, onEdit, number, meter = false }
       <div className="flex items-center gap-1 py-2 pl-3.5 pr-2">
         <div className="mr-auto min-w-0">
           <div className="truncate text-[13px] font-medium text-zinc-900">{input.name}</div>
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-500"><RowIcon tone={tone} />{KINDS[input.kind]}</div>
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-zinc-500"><RowIcon tone={tone} /><span className="truncate">{KINDS[input.kind]}{input.computer && ` · ${input.computer}`}</span></div>
         </div>
         <RowButton onClick={() => run(send("take", { id: input.id }))} disabled={live}>Go live</RowButton>
         <RowButton icon={Pencil} aria-label={`Edit ${input.name}`} onClick={onEdit} />
@@ -124,57 +126,77 @@ function SoundRow({ input, send }) {
 
 function AddInput({ open, onClose, state, send }) {
   const [url, setUrl] = useState("");
-  const used = new Set(state.inputs.map((i) => i.device_id || `${i.kind}:${i.device}`));
+  const [chosen, setChosen] = useState("");
+  const others = (state.studios || []).filter((o) => o.sources?.length);
+  const other = others.find((o) => o.computer === chosen);
+  const used = new Set(state.inputs.map((i) => `${i.computer || ""}\n${i.device_id || `${i.kind}:${i.device}`}`));
   const add = async (args) => {
     const id = await run(send("add_input", args));
     if (id) { toast.success(`${args.name} added`); setUrl(""); onClose(); }
   };
-  const group = (kind, title, empty) => {
-    const found = state.devices.filter((d) => d.kind === kind);
-    return (
-      <div>
-        <div className="mb-1.5 text-[12px] font-medium text-zinc-500">{title}</div>
-        {found.length === 0 ? <p className="text-[13px] text-zinc-400">{empty}</p> : (
-          <div className="clara-well divide-y divide-black/[0.05]">
-            {found.map((d) => (
+  const group = (title, found, empty) => (
+    <div>
+      <div className="mb-1.5 text-[12px] font-medium text-zinc-500">{title}</div>
+      {found.length === 0 ? <p className="text-[13px] text-zinc-400">{empty}</p> : (
+        <div className="clara-well divide-y divide-black/[0.05]">
+          {found.map((d) => {
+            const has = used.has(`${other?.computer || ""}\n${d.id}`);
+            return (
               <div key={d.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-2">
                 <span className="min-w-0 flex-1 truncate text-sm text-zinc-900">{d.name}</span>
-                <RowButton primary={!used.has(d.id)} disabled={used.has(d.id)}
-                  onClick={() => add({ kind, name: d.name, device: d.device, device_id: d.id })}>{used.has(d.id) ? "Added" : "Add"}</RowButton>
+                <RowButton primary={!has} disabled={has}
+                  onClick={() => add({ kind: d.kind, name: d.name, device: d.device, device_id: d.id, ...(other && { computer: other.computer }) })}>{has ? "Added" : "Add"}</RowButton>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  };
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+  const here = (kind) => state.devices.filter((d) => d.kind === kind);
+  const place = (name, label) => (
+    <button key={name} type="button" aria-pressed={(other?.computer || "") === name} onClick={() => setChosen(name)} data-testid="studio-computer"
+      className={`max-w-full truncate rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors ${(other?.computer || "") === name ? "bg-zinc-900 text-white" : "bg-black/[0.05] text-zinc-600 hover:bg-black/[0.09]"}`}>{label}</button>
+  );
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add input</DialogTitle>
-          <DialogDescription>Everything this computer can see. New devices show up within a few seconds.</DialogDescription>
+          <DialogDescription>{other ? `Everything ${other.computer} can see. It comes in through Clara Frames, about a second later than it happens.`
+            : "Everything this computer can see. New devices show up within a few seconds."}</DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
-          {group("camera", "Cameras and capture cards", "No cameras found. Is the camera used by another program?")}
-          {group("sdi", "SDI (Blackmagic DeckLink or UltraStudio)", state.can.sdi ? "No SDI card found. It needs the Blackmagic Desktop Video driver." : "SDI is not available on this computer.")}
-          {group("ndi", "NDI on your network", state.can.ndi_in ? "No NDI sources found. This computer needs the NDI Runtime or NDI Tools, and the same network as the source." : "NDI is not available on this computer.")}
-          {group("audio", "Microphones and sound cards", "No sound inputs found.")}
-          <form onSubmit={(e) => { e.preventDefault(); add({ kind: "url", name: "Stream", device: url }); }}>
-            <Label htmlFor="studio-url" className="mb-1.5 block text-[12px] font-medium text-zinc-500">Network stream (RTSP, SRT, RTMP or HLS)</Label>
-            <div className="flex gap-2">
-              <Input id="studio-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="rtsp://camera.local/stream" />
-              <SecondaryButton type="submit" disabled={!url.trim()}>Add</SecondaryButton>
-            </div>
-          </form>
-          <SecondaryButton onClick={() => add({ kind: "test", name: "Test picture" })}>Add test picture</SecondaryButton>
+          {others.length > 0 && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Computer">{place("", "This computer")}{others.map((o) => place(o.computer, o.computer))}</div>}
+          {other ? GROUPS.map(([kinds, title]) => {
+            const found = other.sources.filter((d) => kinds.includes(d.kind));
+            return found.length > 0 && <div key={title}>{group(title, found)}</div>;
+          }) : (
+            <>
+              {group("Cameras and capture cards", here("camera"), "No cameras found. Is the camera used by another program?")}
+              {group("SDI (Blackmagic DeckLink or UltraStudio)", here("sdi"), state.can.sdi ? "No SDI card found. It needs the Blackmagic Desktop Video driver." : "SDI is not available on this computer.")}
+              {group("NDI on your network", here("ndi"), state.can.ndi_in ? "No NDI sources found. This computer needs the NDI Runtime or NDI Tools, and the same network as the source." : "NDI is not available on this computer.")}
+              {group("Microphones and sound cards", here("audio"), "No sound inputs found.")}
+              <form onSubmit={(e) => { e.preventDefault(); add({ kind: "url", name: "Stream", device: url }); }}>
+                <Label htmlFor="studio-url" className="mb-1.5 block text-[12px] font-medium text-zinc-500">Network stream (RTSP, SRT, RTMP or HLS)</Label>
+                <div className="flex gap-2">
+                  <Input id="studio-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="rtsp://camera.local/stream" />
+                  <SecondaryButton type="submit" disabled={!url.trim()}>Add</SecondaryButton>
+                </div>
+              </form>
+              <SecondaryButton onClick={() => add({ kind: "test", name: "Test picture" })}>Add test picture</SecondaryButton>
+              {state.studios && others.length === 0 && (
+                <p className="text-[12px] leading-relaxed text-zinc-500">A camera on another computer, here or somewhere else? Start Clara Frames Studio there and open this page once on that computer, signed in with the same account. Its cameras and microphones then show up here.</p>
+              )}
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function EditInput({ input, onClose, send, live }) {
+function EditInput({ input, state, onClose, send, live }) {
   const [name, setName] = useState(input.name);
   const [delay, setDelay] = useState(String(input.delay_ms));
   const save = async (e) => {
@@ -184,13 +206,13 @@ function EditInput({ input, onClose, send, live }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Edit input</DialogTitle><DialogDescription>{KINDS[input.kind]}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Edit input</DialogTitle><DialogDescription>{KINDS[input.kind]}{input.computer && ` of ${input.computer}`}</DialogDescription></DialogHeader>
         <form onSubmit={save} className="space-y-4">
           <div className="space-y-1.5"><Label htmlFor="in-name">Name</Label><Input id="in-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <div className="space-y-1.5">
             <Label htmlFor="in-delay">Delay the sound (milliseconds)</Label>
-            <Input id="in-delay" type="number" min="0" max="1000" step="10" value={delay} onChange={(e) => setDelay(e.target.value)} />
-            <p className="text-[12px] text-zinc-500">Use this when you hear someone before you see them speak.</p>
+            <Input id="in-delay" type="number" min="0" max={state.studios ? 3000 : 1000} step="10" value={delay} onChange={(e) => setDelay(e.target.value)} />
+            <p className="text-[12px] text-zinc-500">Use this when you hear someone before you see them speak.{state.inputs.some((i) => i.computer) && !input.computer && " Pictures of another computer come about a second late, so try 1000 for a microphone here that belongs to them."}</p>
           </div>
           <div className="flex items-center gap-2 pt-1">
             <RowButton icon={Trash2} danger aria-label="Remove input" disabled={live} onClick={() => run(send("remove_input", { id: input.id }).then(onClose))} />
@@ -564,10 +586,12 @@ function SettingsDialog({ state, onClose, send }) {
   const [folder, setFolder] = useState(state.record_dir);
   const [fade, setFade] = useState(String(state.transition_ms));
   const [vmix, setVmix] = useState(state.vmix?.host || "");
+  const [share, setShare] = useState(state.share);
   const busy = state.outputs.some((o) => o.state !== "stopped");
   const save = async (e) => {
     e.preventDefault();
     await run((async () => {
+      if (share !== state.share) await send("set_share", { on: share });
       await send("set_transition", { ms: Number(fade) || 500 });
       if (state.vmix && vmix.trim() !== state.vmix.host) await send("set_vmix", { host: vmix });
       if (!busy) await send("set_format", { format, bitrate: Number(bitrate) || state.bitrate, record_dir: folder });
@@ -597,6 +621,13 @@ function SettingsDialog({ state, onClose, send }) {
             <div className="space-y-1.5"><Label htmlFor="set-vmix">Computer with vMix</Label>
               <Input id="set-vmix" value={vmix} onChange={(e) => setVmix(e.target.value)} placeholder="127.0.0.1" />
               <p className="text-[12px] text-zinc-500">127.0.0.1 is this computer. {state.vmix.connected ? "vMix is connected." : "vMix is not connected."}</p></div>
+          )}
+          {state.share !== undefined && (
+            <div className="flex items-center gap-3">
+              <div className="mr-auto min-w-0"><Label htmlFor="set-share">Share the cameras and microphones of this computer</Label>
+                <p className="mt-0.5 text-[12px] text-zinc-500">Clara Frames Studio on your other computers can use them. This computer is called {state.computer}.</p></div>
+              <Switch id="set-share" checked={share} onCheckedChange={setShare} />
+            </div>
           )}
           <div className="flex justify-end"><PrimaryButton type="submit">Save</PrimaryButton></div>
         </form>
@@ -713,6 +744,10 @@ export default function Studio({ operator = false }) {
             </div>
           )}
 
+          {state.sending?.length > 0 && (
+            <div className="clara-card px-5 py-3 text-[13px] text-zinc-600" data-testid="studio-sending">Another computer uses {state.sending.join(", ")} of this one now.</div>
+          )}
+
           <div className="grid items-center gap-4 lg:grid-cols-[1fr_132px_1fr]">
             <Monitor title="Preview" name={state.preview} tag={byId[state.preview]?.name} />
             <div className="order-last flex justify-center gap-2 lg:order-none lg:flex-col">
@@ -791,7 +826,7 @@ export default function Studio({ operator = false }) {
       {online && (
         <>
           <AddInput open={dialog?.type === "input"} onClose={close} state={state} send={send} />
-          {dialog?.type === "edit" && byId[dialog.id] && <EditInput input={byId[dialog.id]} live={onAir && state.live === dialog.id} onClose={close} send={send} />}
+          {dialog?.type === "edit" && byId[dialog.id] && <EditInput input={byId[dialog.id]} state={state} live={onAir && state.live === dialog.id} onClose={close} send={send} />}
           {dialog?.type === "output" && <OutputDialog output={output || {}} state={state} onClose={close} send={send} />}
           {dialog?.type === "stop" && output && <StopDialog output={output} onClose={close} send={send} />}
           {dialog?.type === "auto" && <AutoCutDialog state={state} place={dialog.id} onClose={close} send={send} />}

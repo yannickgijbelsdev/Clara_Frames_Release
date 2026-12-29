@@ -18,7 +18,7 @@ COMMANDS = {"add_input", "update_input", "remove_input", "restart_input", "set_p
             "set_transition", "add_overlay", "show_overlay", "remove_overlay", "save_output", "remove_output",
             "start_output", "stop_output", "set_format", "scan", "connect_clara", "disconnect_clara",
             "clara_endpoints", "add_clara_endpoint", "set_auto_cut", "set_talk", "set_volume", "set_processing", "set_vmix", "end_pause",
-            "connect_frames", "set_project", "set_clips", "conversation_text", "open_conversation", "delete_conversation"}
+            "connect_frames", "set_share", "set_project", "set_clips", "conversation_text", "open_conversation", "delete_conversation"}
 
 WINDOW = Path(__file__).parent / "window"
 # The page of the window is for this computer alone: no other website may show it or load a part of it.
@@ -113,7 +113,7 @@ class Server:
         return web.json_response({"made": True}, headers=PRIVATE)
 
     def busy(self) -> bool:
-        return self.engine.on_air or bool(self.engine.clips.now)
+        return self.engine.on_air or bool(self.engine.clips.now) or bool(self.engine.sharing.sending)
 
     async def status(self, request):
         """What the window shows. No keys, addresses or errors."""
@@ -125,6 +125,7 @@ class Server:
         conversation = engine.clips.now
         if conversation:
             outputs.append({"name": "Conversation", "record": True, "state": "running", "since": conversation.details["started"]})
+        outputs += [{"name": name, "record": False, "shared": True, "state": "running", "since": None} for name in engine.sharing.sending]
         return web.json_response({
             "version": __version__, "project": engine.conf["project"] if link else "", "page_open": bool(self.clients),
             "url": link["url"] if link else "https://frames.koodh.com",

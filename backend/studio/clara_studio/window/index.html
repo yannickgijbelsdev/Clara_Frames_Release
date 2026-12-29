@@ -140,7 +140,7 @@ function show(s) {
   put($("project"), s.project || "Clara Frames");
   put($("version"), `Version ${s.version}`);
   $("open").href = `${s.url}/studio`;
-  const air = s.outputs.some((o) => o.state === "running" && !o.record), rec = s.outputs.some((o) => o.state === "running" && o.record);
+  const air = s.outputs.some((o) => o.state === "running" && !o.record && !o.shared), rec = s.outputs.some((o) => o.state === "running" && o.record);
   $("pill").hidden = false;
   $("pill").className = `pill ${air ? "air" : rec ? "rec" : ""}`;
   put($("pill"), air ? "On air" : rec ? "Recording" : "Off air");
@@ -148,7 +148,7 @@ function show(s) {
     const row = document.createElement("div"), name = document.createElement("b"), time = document.createElement("em");
     row.className = `row ${o.state === "running" ? "" : "wait"}`;
     name.textContent = o.name;
-    time.textContent = o.state === "running" ? `${o.record ? "Recording" : "On air"} ${o.since ? clock(o.since) : ""}` : "Connecting";
+    time.textContent = o.state === "running" ? o.shared ? "Used by another computer" : `${o.record ? "Recording" : "On air"} ${o.since ? clock(o.since) : ""}` : "Connecting";
     row.append(name, time);
     return row;
   }));

@@ -58,7 +58,10 @@ class Reporter:
         self.stopped = threading.Event()
         self.watched = threading.Event()    # someone looks at the picture
         self.reached = None     # did the last message to Clara Frames arrive? None: nothing sent yet
-        self.computer = socket.gethostname()[:200]
+
+    @property
+    def computer(self) -> str:
+        return self.engine.conf["computer"] or socket.gethostname()[:200]
 
     def start(self):
         threading.Thread(target=self._loop, name="live for Clara Frames", daemon=True).start()
@@ -71,12 +74,15 @@ class Reporter:
     def news(self) -> dict:
         engine = self.engine
         names = {s["id"]: s["name"] for s in list(engine.conf["inputs"])}
-        return {"computer": self.computer, "camera": names.get(engine.live), "next": names.get(engine.preview),
+        return {"computer": self.computer, "studio": engine.conf["studio"], "sources": engine.sharing.offered(), "camera": names.get(engine.live), "next": names.get(engine.preview),
                 "talking": engine.talking, "hands_on": engine.hands_on, "can": engine.usable(),
                 "on_air": any(o.state == "running" and o.kind != "record" for o in list(engine.outputs.values()))}
 
     def _told(self, answer):
         (self.watched.set if answer.get("watched") else self.watched.clear)()
+        if answer.get("name_taken"):    # always the same name, because shows remember it
+            self.engine.rename_computer(f"{socket.gethostname()[:190]} {self.engine.conf['studio'][:4]}")
+        self.engine.sharing.told(answer)
 
     def _loop(self):
         told, told_at, failed = None, 0, False
@@ -108,7 +114,7 @@ class Reporter:
 
     def _picture_loop(self):
         """Only while someone looks. One at a time, so a slow connection gets fewer pictures and no queue."""
-        sent, path = None, f"/api/studio/picture?computer={urllib.parse.quote(self.computer, safe='')}"
+        sent = None
         while not self.stopped.wait(PICTURE):
             if not self.watched.wait(1):
                 continue
@@ -116,6 +122,7 @@ class Reporter:
             if not link or not picture or picture is sent:
                 continue
             try:
+                path = f"/api/studio/picture?computer={urllib.parse.quote(self.computer, safe='')}"
                 self._told(tell(link["url"], link["key"], path, smaller(picture), "image/jpeg"))
                 sent = picture
             except Exception:  # noqa: BLE001 - the other thread tells what is wrong
@@ -124,8 +131,8 @@ class Reporter:
 
     def _cue_loop(self):
         """Shows run in Clara Frames. What they want here comes in this way, one after another."""
-        path = f"/api/studio/cues?computer={urllib.parse.quote(self.computer, safe='')}"
         while not self.stopped.is_set():
+            path = f"/api/studio/cues?computer={urllib.parse.quote(self.computer, safe='')}"
             link = self.engine.conf["frames"]
             if not link:
                 self.stopped.wait(1)
