@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { CalendarDays, Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
+import ShowVisuals from "@/components/flow/ShowVisuals";
 import TemplateSetup from "@/components/flow/TemplateSetup";
 import SnowButton from "@/components/SnowButton";
 import ShowsDialog from "@/components/ShowsDialog";
@@ -26,6 +27,7 @@ const KINDS = {
   one: { name: "", hint: "Looks like “Nu live”, for a show that you choose. Every show that you tick gets an overlay of its own." },
   guide: { name: "Shows", hint: "Several shows on one overlay. Choose a template, and then which shows from Clara are on it." },
   next: { name: "Now and next", hint: "The presenter who is live and the one who comes after." },
+  visuals: { name: "", hint: "Pictures, videos or overlays that are only on screen while a programme from Clara is on." },
   empty: { name: "", hint: "Start with two texts and add everything yourself." },
 };
 
@@ -52,7 +54,7 @@ function NewOverlay({ workspace, onClose, onMade }) {
   const ready = one ? each.length > 0 : !!name.trim();
   const create = async (e) => {
     e.preventDefault();
-    if (busy || !ready) return;
+    if (busy || !ready || kind === "visuals") return;
     setBusy(true);
     try {
       if (one) {
@@ -83,13 +85,14 @@ function NewOverlay({ workspace, onClose, onMade }) {
   const change = (k) => { setKind(k); setName((n) => (!n || Object.values(KINDS).some((x) => x.name === n) ? KINDS[k].name : n)); };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>New overlay</DialogTitle></DialogHeader>
-        <form onSubmit={create} className="space-y-4">
+        <form onSubmit={create} className="min-w-0 space-y-4">
           <div>
-            <PageTabs value={kind} onChange={change} tabs={[{ id: "one", label: "One per show", testId: "new-overlay-one" }, { id: "guide", label: "Shows together", testId: "new-overlay-shows" }, { id: "next", label: "Now and next", testId: "new-overlay-next" }, { id: "empty", label: "Empty", testId: "new-overlay-empty" }]} />
+            <PageTabs value={kind} onChange={change} tabs={[{ id: "one", label: "One per show", testId: "new-overlay-one" }, { id: "guide", label: "Shows together", testId: "new-overlay-shows" }, { id: "next", label: "Now and next", testId: "new-overlay-next" }, { id: "visuals", label: "During a programme", testId: "new-overlay-visuals" }, { id: "empty", label: "Empty", testId: "new-overlay-empty" }]} />
             <p className="mt-2 text-xs text-zinc-500">{KINDS[kind].hint}</p>
           </div>
+          {kind === "visuals" ? <ShowVisuals workspace={workspace} scenes={scenes} onClose={onClose} onDone={() => { toast.success("Ready. You can change it on the Flows page."); onMade(); onClose(); }} /> : <>
           {!one && <div className="space-y-1.5"><Label htmlFor="overlay-name">Overlay name</Label>
             <Input id="overlay-name" data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" /></div>}
           {preset && <TemplateSetup key={kind} workspace={workspace} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [kind]: p.id }))}
@@ -98,6 +101,7 @@ function NewOverlay({ workspace, onClose, onMade }) {
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton type="submit" data-testid="create-pancarte-confirm" disabled={busy || !ready}>{busy && left > 1 ? `Still ${left} to make` : one && each.length > 1 ? `Create ${each.length} overlays` : "Create"}</PrimaryButton>
           </div>
+          </>}
         </form>
       </DialogContent>
     </Dialog>

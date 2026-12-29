@@ -1,12 +1,13 @@
 import fs from "fs";
 import path from "path";
-import { dataFires, flowSeconds, pickRound, flowAfter, flowSteps, flowTriggers, nextStartMs, plannedRuns } from "@/lib/flow";
+import { WHOLE_SHOW, dataFires, flowSeconds, inWindows, nextOnMs, pickRound, flowAfter, flowSteps, flowTriggers, nextStartMs, plannedRuns, showWindows } from "@/lib/flow";
+import { visualsTiming } from "@/lib/nowNext";
 
 // The rules as the vMix overlay runs them, cut out of the page that the server makes.
 const server = fs.readFileSync(path.resolve(__dirname, "../../../backend/server.py"), "utf8");
 const block = server.split("// [flow-triggers]")[1].split("// [/flow-triggers]")[0];
 // eslint-disable-next-line no-new-func
-const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires, pickRound };`)();
+const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires, pickRound, showWindows, inWindows };`)();
 
 const at = (h, m = 0, day = 23) => new Date(2026, 11, day, h, m).getTime(); // 23 Dec 2026 is a Wednesday
 const flow = (triggers, extra) => ({ id: "f", triggers, after: "stop", pancarte_ids: ["a"], interval: 10, ...extra });
@@ -38,6 +39,9 @@ describe("the app and the overlay agree", () => {
     })));
   });
 });
+
+// jsdom has none.
+if (!global.crypto) global.crypto = {};
 
 test("random picks: same seed, same picks, in the app and the overlay", () => {
   const slots = [{ pos: 0, ids: ["a"] }, { pos: 1, ids: ["b", "c", "d"] }, { pos: 2, ids: ["b", "c", "d"] }];
@@ -118,5 +122,57 @@ describe("planned runs", () => {
     const [r] = plannedRuns([f], { f: 10 }, at(9), at(10)).f;
     expect(r.to).toBe(Infinity);
     expect(r.approx).toBe(true);
+  });
+});
+
+describe("only during chosen programmes", () => {
+  const p2 = (x) => String(x).padStart(2, "0");
+  const row = (show, day, from, to) => ({ show, presenter: "", day: `2026-12-${day}`, start: `${p2(from)}:00`, end: `${p2(to)}:00`, start_at: new Date(at(from, 0, day)).toISOString(), end_at: new Date(at(to, 0, day)).toISOString() });
+  const text = (...shows) => JSON.stringify({ today: "2026-12-23", shows });
+  // Wednesday 23 and 30: Quiz inside a long Morning; two shows of the evening right after each other.
+  const guide = text(row("Morning", 23, 8, 12), row("Quiz", 23, 9, 10), row("Quiz", 24, 15, 16), row("Early", 23, 18, 20), row("Late", 23, 20, 22));
+
+  test("the app and the overlay find the same times", () => {
+    [["Quiz"], ["Quiz@3 09:00"], ["Quiz@4 09:00"], ["Morning"], ["Early", "Late"], ["Morning", "Quiz"], []].forEach((shows) => {
+      const w = showWindows(guide, shows);
+      expect(overlay.showWindows(guide, shows)).toEqual(w);
+      const f = flow([{ type: "every", minutes: 25 }]);
+      for (let t = at(6); t < at(20, 0, 24); t += 17 * 6e4) {
+        expect(overlay.nextStartMs(f, t, w)).toBe(nextStartMs(f, t, w));
+        expect(overlay.inWindows(w, t)).toBe(inWindows(w, t));
+      }
+    });
+    ["", "{", "{}", undefined].forEach((bad) => { expect(showWindows(bad, ["Quiz"])).toEqual([]); expect(overlay.showWindows(bad, ["Quiz"])).toEqual([]); });
+  });
+  test("every time of a show, or one of them", () => {
+    expect(showWindows(guide, ["Quiz"])).toEqual([[at(9), at(10)], [at(15, 0, 24), at(16, 0, 24)]]);
+    expect(showWindows(guide, ["Quiz@4 15:00"])).toEqual([[at(15, 0, 24), at(16, 0, 24)]]);
+  });
+  test("a special takes the place of the longer show, shows in a row are one", () => {
+    expect(showWindows(guide, ["Morning"])).toEqual([[at(8), at(9)], [at(10), at(12)]]);
+    expect(showWindows(guide, ["Early", "Late"])).toEqual([[at(18), at(22)]]);
+  });
+  test("the clock only counts during the show, its first minute included and its last not", () => {
+    const f = flow([{ type: "every", minutes: 30 }]), w = showWindows(guide, ["Quiz"]);
+    expect(nextStartMs(f, at(7), w)).toBe(at(9));
+    expect(nextStartMs(f, at(9), w)).toBe(at(9, 30));
+    expect(nextStartMs(f, at(9, 30), w)).toBe(at(15, 0, 24));
+    expect(nextStartMs(f, at(16, 0, 24), w)).toBeNull();
+    expect(nextOnMs(flow([{ type: "always" }]), at(7), w)).toBe(at(9));
+  });
+  test("planned: it leaves when the show ends, and comes back the next time", () => {
+    const loop = flow([{ type: "always" }], { after: "loop", during: {} });
+    const after = flow([{ type: "flow", flowId: "f" }], { id: "g" });
+    const w = { f: showWindows(guide, ["Quiz"]) };
+    const plan = plannedRuns([loop, after], { f: 86400, g: 10 }, at(7), at(20, 0, 24), w);
+    expect(plan.f.map((r) => [r.from, r.to])).toEqual([[at(9), at(10)], [at(15, 0, 24), at(16, 0, 24)]]);
+    expect(plan.g.map((r) => r.from)).toEqual([at(10), at(16, 0, 24)]);
+    const often = flow([{ type: "every", minutes: 20 }]);
+    expect(plannedRuns([often], { f: 1800 }, at(7), at(12), w).f.map((r) => [r.from, r.to])).toEqual([[at(9), at(9, 30)], [at(9, 40), at(10)]]);
+  });
+  test("the timing of visuals", () => {
+    const image = { file: { kind: "image" } }, video = { file: { kind: "video" }, length: 7.2 };
+    expect(visualsTiming({ visuals: [video], whole: true, seconds: 15 })).toMatchObject({ durations: [WHOLE_SHOW], playouts: [false], rounds: 1, after: "loop" });
+    expect(visualsTiming({ visuals: [image, video, { overlay: "o" }], whole: false, minutes: 10, seconds: 15 })).toMatchObject({ durations: [15, 8, 15], playouts: [false, true, false], rounds: 1, after: "stop", triggers: [{ type: "every", minutes: 10 }] });
   });
 });

@@ -1,6 +1,7 @@
 import api from "@/lib/api";
 import { uid } from "@/lib/elementDefs";
 import { ensureShowSource } from "@/lib/nowPlaying";
+import { WHOLE_SHOW } from "@/lib/flow";
 import { chosenName } from "@/lib/showChoice";
 
 const WIDTH = 1920, HEIGHT = 1080, EDGE = 70;
@@ -53,13 +54,42 @@ export async function createFromTemplate({ workspace, name, preset, scene, flow:
     elements: [{ id: uid(), type: "now_playing", ...placeFor(preset), rotation: 0, opacity: 1, props: { name: preset.style.content === "schedule" ? "programme" : "now_next", designId: design.id }, style: {} }] });
   if (!button) return null;
   const flow = await make("/flows", { pancarte_ids: [overlay.id], durations: [lengthOf(preset.style)], playouts: [preset.style.content === "schedule"], triggers: [], after: "stop", entrance: "fade", entranceDuration: 0.6, button: true, group });
-  if (scene) {
-    // As it is now, somebody can have changed it since the page was opened.
-    const { data: s } = await api.get(`/scenes/${scene}`);
-    await api.put(`/scenes/${scene}`, { name: s.name, width: s.width, height: s.height, background: s.background, elements: s.elements,
-      flows: [...(s.flows || []), { id: uid(), flow_id: flow.id, x: 0, y: 0, w: s.width, h: s.height, enabled: true, disabledPancartes: [] }] });
-  }
+  if (scene) await addToScene(scene, flow.id);
   return flow;
+}
+
+async function addToScene(scene, flowId) {
+  // As it is now, somebody can have changed it since the page was opened.
+  const { data: s } = await api.get(`/scenes/${scene}`);
+  await api.put(`/scenes/${scene}`, { name: s.name, width: s.width, height: s.height, background: s.background, elements: s.elements,
+    flows: [...(s.flows || []), { id: uid(), flow_id: flowId, x: 0, y: 0, w: s.width, h: s.height, enabled: true, disabledPancartes: [] }] });
+}
+
+export const TURNS = 100; // rounds in one go, so visuals that take turns do not leave in between
+
+/** The timing of a flow with visuals during a programme. `visuals`: [{ file, length } or { overlay }], length in seconds. */
+export function visualsTiming({ visuals, whole, minutes, seconds }) {
+  const video = visuals.map(({ file }) => file?.kind === "video"), alone = whole && visuals.length === 1;
+  return {
+    durations: visuals.map(({ length }, i) => (alone ? WHOLE_SHOW : video[i] && length > 0 && Number.isFinite(length) ? Math.max(1, Math.ceil(length)) : seconds)),
+    playouts: video.map((v) => v && !alone), rounds: whole && !alone ? TURNS : 1, after: whole ? "loop" : "stop",
+    triggers: [whole ? { id: uid(), type: "always" } : { id: uid(), type: "every", minutes }],
+  };
+}
+
+/** Pictures, videos and overlays that are only on screen during the chosen programmes: an overlay per file and one flow. `made` remembers what already worked. */
+export async function createVisuals({ workspace, name, visuals, during, whole, minutes, seconds, overTalk, scene, made = {} }) {
+  const ids = [];
+  for (const { file, overlay } of visuals) {
+    if (file && !made[file.id]) {
+      const { data } = await api.post("/pancartes", { name: file.name.replace(/\.[^.]+$/, "") || file.name, workspace_id: workspace, width: WIDTH, height: HEIGHT, background: { color: "transparent" },
+        elements: [{ id: uid(), type: "overlay", x: 0, y: 0, w: WIDTH, h: HEIGHT, rotation: 0, opacity: 1, props: { name: "overlay", overlayId: file.id, url: file.url, kind: file.kind }, style: { objectFit: "contain" } }] });
+      made[file.id] = data.id;
+    }
+    ids.push(overlay || made[file.id]);
+  }
+  if (!made.flow) made.flow = (await api.post("/flows", { name, workspace_id: workspace, pancarte_ids: ids, during, overTalk, entrance: "fade", entranceDuration: 0.6, ...visualsTiming({ visuals, whole, minutes, seconds }) })).data.id;
+  if (scene) await addToScene(scene, made.flow);
 }
 
 /** An overlay of its own for every chosen show. With a scene each gets a button, and showing one takes the other off. */

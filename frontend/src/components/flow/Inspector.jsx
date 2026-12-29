@@ -5,9 +5,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import ShowPicker, { useGuide } from "@/components/ShowPicker";
 import PancarteView from "@/components/PancarteView";
 import { TRANSITIONS, WEEK, flowAfter, hasPart, itemSeconds, slotIds } from "@/lib/flow";
-import { KINDS } from "./kinds";
+import { DURING, KINDS } from "./kinds";
 
 const Field = ({ label, hint, children }) => (
   <div className="space-y-1.5">
@@ -146,6 +147,19 @@ function TriggerForm({ t, set, sources, sourceValues, flows, scenes, flowId }) {
   return <p className="text-sm text-zinc-500">Starts as soon as vMix opens the scene, and again after you resume it.</p>;
 }
 
+/** The programmes of Clara that a flow follows. */
+function DuringForm({ flow, set, onRemove }) {
+  const { guide, source } = useGuide(flow.workspace_id);
+  return (
+    <>
+      <p className="text-sm text-zinc-500">The triggers then only count while one of these programmes is on. When it ends, the flow leaves the screen. By hand it always plays.</p>
+      <ShowPicker during guide={guide} chosen={flow.during?.shows || []} onChange={(shows) => source && set({ during: { sourceId: source, shows } })} />
+      {flow.during && <button type="button" data-testid="remove-during" onClick={onRemove}
+        className="h-9 px-3 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1.5"><Trash2 className="w-3.5 h-3.5" />Not only during programmes</button>}
+    </>
+  );
+}
+
 const PART_HINT = { intro: "Plays once, before the first overlay.", transition: "Plays between every two overlays.", outro: "Plays once, after the last overlay or when you stop the flow." };
 
 function PartForm({ part, flow, set, assets, pancartes }) {
@@ -240,6 +254,9 @@ export default function Inspector({ flow, set, selection, onSelect, panById, pan
   } else if (type === "part") {
     title = { intro: "Intro", transition: "Transition", outro: "Outro" }[key];
     body = <PartForm key={key} part={key} flow={flow} set={set} assets={assets} pancartes={pancartes} />;
+  } else if (type === "during") {
+    title = DURING.label;
+    body = <DuringForm flow={flow} set={set} onRemove={() => { set({ during: null }); onSelect(null); }} />;
   } else if (type === "after") {
     title = "After the last overlay";
     body = (

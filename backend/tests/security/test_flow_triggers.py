@@ -109,3 +109,25 @@ def test_one_flow_of_a_group_is_on_screen(victim):
     # Saving a flow keeps its group.
     victim.put(f"/api/flows/{b}", json={"name": "g", "pancarte_ids": ["x"], "button": True})
     assert victim.get(f"/api/flows/{b}").json()["group"] == "shows"
+
+
+def test_programmes_that_a_flow_follows(victim, attacker, monkeypatch):
+    async def values(source, patience=None):
+        return {"programme": '{"shows": []}', "show": "Quiz"}
+    monkeypatch.setattr("server.resolve_source_values", values)
+    src = victim.post("/api/sources", json={"name": "Clara", "type": "builtin_onair", "url": "", "workspace_id": "ws-1"}).json()["id"]
+    during = {"sourceId": src, "shows": ["Quiz", "Morning@1 10:00"]}
+    flow = make(victim, [], during=during)
+    assert flow["during"] == during
+    token = scene_with(victim, flow["id"])
+    assert victim.get(f"/api/public/scene/{token}/values.json").json() == {f"{src}:programme": '{"shows": []}'}
+    assert victim.post(f"/api/flows/{flow['id']}/duplicate").json()["during"] == during
+    # The source of somebody else gives nothing.
+    other = scene_with(attacker, make(attacker, [], during=during)["id"])
+    assert attacker.get(f"/api/public/scene/{other}/values.json").json() == {f"{src}:programme": ""}
+    assert victim.put(f"/api/flows/{flow['id']}", json={"name": "Flow", "triggers": []}).json()["during"] is None
+
+
+@pytest.mark.parametrize("bad", [{"shows": ["Quiz"]}, {"sourceId": {"$ne": ""}, "shows": []}, {"sourceId": "s", "shows": [""]}, {"sourceId": "s", "shows": [{"$gt": ""}]}])
+def test_odd_programmes_are_refused(victim, bad):
+    assert victim.post("/api/flows", json={"name": "Flow", "during": bad}).status_code == 422

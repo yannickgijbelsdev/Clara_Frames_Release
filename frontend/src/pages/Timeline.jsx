@@ -12,7 +12,7 @@ import { KINDS } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useMode } from "@/lib/modes";
-import { flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, plannedRuns, waitsFor } from "@/lib/flow";
+import { flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, flowWindows, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
@@ -111,8 +111,8 @@ export default function Timeline() {
   const plans = useMemo(() => Object.fromEntries(rows.map(({ scene, flows: list }) => {
     const on = list.filter((r) => r.enabled);
     const unique = [...new Map(on.map((r) => [r.flow.id, r])).values()];
-    return [scene.id, plannedRuns(unique.map((r) => r.flow), Object.fromEntries(unique.map((r) => [r.flow.id, flowSeconds(r.flow, r.disabled)])), span.from, span.to)];
-  })), [rows, span]);
+    return [scene.id, plannedRuns(unique.map((r) => r.flow), Object.fromEntries(unique.map((r) => [r.flow.id, flowSeconds(r.flow, r.disabled)])), span.from, span.to, Object.fromEntries(unique.map((r) => [r.flow.id, flowWindows(r.flow, sourceValues)])))];
+  })), [rows, span, sourceValues]);
 
   const flowsData = useMemo(() => Object.fromEntries(flows.map((f) => [f.id, { flow: f, pancartes: flowOverlayIds(f).map((id) => panById[id]).filter(Boolean) }])), [flows, panById]);
   const busy = rows.filter((r) => r.flows.length || r.elements.length);

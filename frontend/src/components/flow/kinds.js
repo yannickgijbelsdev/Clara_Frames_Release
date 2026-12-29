@@ -1,4 +1,4 @@
-import { CalendarClock, Database, Hand, Infinity as InfinityIcon, Timer, Workflow } from "lucide-react";
+import { CalendarClock, CalendarRange, Database, Hand, Infinity as InfinityIcon, Timer, Workflow } from "lucide-react";
 
 // One colour and icon per kind of trigger, the same on every page.
 export const KINDS = {
@@ -9,6 +9,8 @@ export const KINDS = {
   always: { label: "Always on", hint: "As soon as the scene opens", icon: InfinityIcon, tint: "bg-emerald-50 text-emerald-600", bar: "bg-emerald-500" },
   manual: { label: "By hand", hint: "Only when you press Play", icon: Hand, tint: "bg-zinc-100 text-zinc-600", bar: "bg-zinc-500" },
 };
+// Not a trigger: when the triggers count.
+export const DURING = { label: "Only during a programme", icon: CalendarRange, tint: "bg-brand-50 text-brand-600" };
 export const TRIGGER_TYPES = ["every", "times", "data", "flow", "always"];
 
 // Why a planned run starts -> which kind it is drawn as.

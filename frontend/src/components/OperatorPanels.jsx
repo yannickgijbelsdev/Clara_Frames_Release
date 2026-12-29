@@ -8,13 +8,13 @@ import ShowList, { useShows } from "@/components/show/ShowList";
 import AutoHold from "@/components/flow/AutoHold";
 import FlowButtons from "@/components/flow/FlowButtons";
 import { useFlowControls } from "@/components/flow/useFlowControls";
-import { flowSeconds, nextStartMs } from "@/lib/flow";
+import { flowSeconds, flowWindows, nextOnMs } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
 const EMPTY = "clara-card px-4 py-5 text-[13px] text-zinc-500";
 
-function FlowList({ flows, scenes, controls }) {
+function FlowList({ flows, scenes, controls, values }) {
   const nav = useNavigate();
   const now = useNow();
   return (
@@ -24,7 +24,7 @@ function FlowList({ flows, scenes, controls }) {
           {flows.map((f) => {
             const placed = scenes.some((s) => (s.flows || []).some((p) => p.flow_id === f.id && p.enabled !== false));
             const ready = placed && flowSeconds(f) > 0;
-            const next = f.paused || !placed ? null : nextStartMs(f, now);
+            const next = f.paused || !placed ? null : nextOnMs(f, now, flowWindows(f, values));
             const state = f.live?.state === "live" ? <Pill tone="red" live>Live</Pill> : f.paused ? <Pill tone="amber">Stopped</Pill> : null;
             return (
               <ListRow key={f.id} title={f.name} testId={`operator-flow-${f.id}`} meta={!placed ? "Not in a scene" : next ? `Starts in ${fmtCountdown(next - now)}` : "Ready"}>
@@ -89,7 +89,7 @@ export default function OperatorPanels({ workspaceId }) {
       <FlowButtons flows={flows} scenes={scenes} panById={panById} sourceValues={sourceValues} onChange={patchFlow} />
       {shows?.length > 0 && <ShowList shows={shows} reload={reloadShows} />}
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <FlowList flows={flows} scenes={scenes} controls={controls} />
+        <FlowList values={sourceValues} flows={flows} scenes={scenes} controls={controls} />
         <DataSources sources={sources} values={sourceValues} />
       </div>
       {streams.length > 0 && (

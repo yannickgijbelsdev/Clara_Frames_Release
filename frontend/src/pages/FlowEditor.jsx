@@ -12,7 +12,8 @@ import RunTrack, { ClockRuler } from "@/components/flow/RunTrack";
 import StepTimeline from "@/components/flow/StepTimeline";
 import { newTrigger } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
-import { flowAfter, flowSeconds, flowSteps, flowTriggers, itemSeconds, nextStartMs, plannedRuns, waitsFor } from "@/lib/flow";
+import { WHOLE_SHOW, flowAfter, flowSeconds, flowSteps, flowTriggers, flowWindows, itemSeconds, nextOnMs, plannedRuns, waitsFor } from "@/lib/flow";
+import { TURNS } from "@/lib/nowNext";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
@@ -31,7 +32,7 @@ const cleanTrigger = (t) => ({
 
 const payload = (f) => ({
   name: f.name, interval: f.interval, entrance: f.entrance, entranceDuration: f.entranceDuration,
-  triggers: f.triggers.map(cleanTrigger), after: f.after, retrigger: f.retrigger || "ignore", repeatEvery: f.repeatEvery ?? 5,
+  triggers: f.triggers.map(cleanTrigger), after: f.after, retrigger: f.retrigger || "ignore", during: f.during || null, repeatEvery: f.repeatEvery ?? 5,
   pancarte_ids: f.pancarte_ids, pools: f.pools, durations: f.durations, playouts: f.playouts,
   shuffle: !!f.shuffle, rounds: f.rounds || 1, overTalk: !!f.overTalk, button: !!f.button,
   showCountdown: !!f.showCountdown, countdownLabel: f.countdownLabel || "",
@@ -49,7 +50,7 @@ const prepare = (f) => {
 };
 
 /** The next 24 hours of this one flow. */
-function DayStrip({ flow, scenes, flows, ctx, seconds }) {
+function DayStrip({ flow, scenes, flows, ctx, seconds, values }) {
   const now = useNow();
   const minute = Math.floor(now / 6e4);
   const from = minute * 6e4 - 36e5, to = from + 25 * 36e5;
@@ -58,9 +59,9 @@ function DayStrip({ flow, scenes, flows, ctx, seconds }) {
     const scene = scenes.find((s) => (s.flows || []).some((p) => p.flow_id === flow.id));
     const near = flows.filter((f) => f.id !== flow.id && (!scene || scene.flows.some((p) => p.flow_id === f.id && p.enabled !== false)));
     const all = [flow, ...near];
-    return plannedRuns(all, Object.fromEntries(all.map((f) => [f.id, flowSeconds(f)])), from, to)[flow.id] || [];
-  }, [flow, flows, scenes, from, to]);
-  const next = nextStartMs(flow, now);
+    return plannedRuns(all, Object.fromEntries(all.map((f) => [f.id, flowSeconds(f)])), from, to, Object.fromEntries(all.map((f) => [f.id, flowWindows(f, values)])))[flow.id] || [];
+  }, [flow, flows, scenes, from, to, values]);
+  const next = nextOnMs(flow, now, flowWindows(flow, values));
   const waits = waitsFor(flow, ctx);
   return (
     <div className="clara-card p-5" data-testid="flow-day">
@@ -72,7 +73,7 @@ function DayStrip({ flow, scenes, flows, ctx, seconds }) {
       </div>
       <ClockRuler from={from} to={to} now={now} />
       <RunTrack runs={runs} from={from} to={to} now={now} muted={flow.paused}
-        idle={!seconds ? "Add an overlay first." : flow.paused ? "Stopped" : waits ? `No fixed time. Waits for: ${waits}` : "No fixed time. Starts by hand."} />
+        idle={!seconds ? "Add an overlay first." : flow.paused ? "Stopped" : waits ? `No fixed time. Waits for: ${waits}` : flow.during ? "Not in the next 24 hours." : "No fixed time. Starts by hand."} />
     </div>
   );
 }
@@ -99,6 +100,11 @@ function Editor({ id }) {
   }, [id, nav, reset]);
   useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []))).catch(() => {}); }, []);
 
+  // The schedule of Clara can be made here, when the first programme is chosen.
+  const { reload, loaded } = data, follows = flow?.during?.sourceId;
+  const known = !follows || !!data.ctx.sources[follows];
+  useEffect(() => { if (loaded && !known) reload(); }, [follows, loaded, known, reload]);
+
   const set = (patch) => setFlow((f) => ({ ...f, ...patch }));
   const saved = useMemo(() => (flow ? JSON.stringify(payload(flow)) : null), [flow]);
   const save = () => api.put(`/flows/${flow.id}`, payload(flow));
@@ -113,10 +119,16 @@ function Editor({ id }) {
   if (!flow) return <AppLayout loading />;
 
   const list = flow.pancarte_ids.map((pid, i) => ({ id: pid, pool: flow.pools[i], dur: flow.durations[i], play: flow.playouts[i] }));
-  const commit = (next) => set({ pancarte_ids: next.map((x) => x.id), pools: next.map((x) => x.pool), durations: next.map((x) => x.dur), playouts: next.map((x) => x.play) });
+  const fields = (next) => ({ pancarte_ids: next.map((x) => x.id), pools: next.map((x) => x.pool), durations: next.map((x) => x.dur), playouts: next.map((x) => x.play) });
+  const commit = (next) => set(fields(next));
+  const whole = !!flow.during && list.length === 1 && list[0].dur >= WHOLE_SHOW;
   const items = {
     list,
-    add: ([pid, ...pool]) => { commit([...list, { id: pid, pool, dur: flow.interval || 5, play: false }]); setSelection({ type: "item", key: list.length }); },
+    add: ([pid, ...pool]) => {
+      const added = { id: pid, pool, dur: flow.interval || 5, play: false };
+      // One that stays the whole programme would never make room for the next: from now on they take turns.
+      if (whole) set({ ...fields([...list, added].map((x) => ({ ...x, dur: 15 }))), rounds: TURNS }); else commit([...list, added]); setSelection({ type: "item", key: list.length });
+    },
     update: (i, patch) => commit(list.map((x, k) => (k === i ? { ...x, ...patch } : x))),
     remove: (i) => { commit(list.filter((_, k) => k !== i)); setSelection(null); },
     duplicate: (i) => { commit([...list.slice(0, i + 1), { ...list[i] }, ...list.slice(i + 1)]); setSelection({ type: "item", key: i + 1 }); },
@@ -152,10 +164,10 @@ function Editor({ id }) {
           </div>
           <div className="clara-card p-5">
             <h2 className="text-[15px] font-semibold text-zinc-900 mb-4">One run, second by second</h2>
-            <StepTimeline flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} selection={selection} onSelect={select}
-              onDuration={(i, dur) => items.update(i, { dur, play: false })} onMove={items.move} onAddPart={(part) => select({ type: "part", key: part })} />
+            {whole ? <p className="text-sm text-zinc-500" data-testid="flow-whole">On screen for as long as the programme is on. Choose it above to give it a time of its own, or add another one and they take turns.</p> : <StepTimeline flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} selection={selection} onSelect={select}
+              onDuration={(i, dur) => items.update(i, { dur, play: false })} onMove={items.move} onAddPart={(part) => select({ type: "part", key: part })} />}
           </div>
-          <DayStrip flow={flow} scenes={scenes} flows={flows} ctx={ctx} seconds={flowSeconds(flow)} />
+          <DayStrip flow={flow} scenes={scenes} flows={flows} ctx={ctx} seconds={flowSeconds(flow)} values={sourceValues} />
         </div>
         <div ref={panel} className="xl:sticky xl:top-[88px]">
           <Inspector flow={flow} set={set} selection={selection} onSelect={setSelection} panById={panById} pancartes={pancartes} items={items} onAddToPool={setAdding}

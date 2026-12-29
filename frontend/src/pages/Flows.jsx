@@ -6,6 +6,7 @@ import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import AutoHold from "@/components/flow/AutoHold";
 import FlowButtons from "@/components/flow/FlowButtons";
+import ShowVisuals from "@/components/flow/ShowVisuals";
 import TemplateSetup from "@/components/flow/TemplateSetup";
 import { EmptyState, Pill, RowButton, Section } from "@/components/shell/Overview";
 import { PageTabs } from "@/components/shell/PageHeader";
@@ -21,7 +22,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
+import { WHOLE_SHOW, describeAfter, flowAfter, flowSeconds, flowSteps, flowTriggers, flowWindows, nextOnMs } from "@/lib/flow";
 import { useBranded } from "@/lib/branding";
 import { createForShows, createFromTemplate, withShows } from "@/lib/nowNext";
 import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS, withPhoto } from "@/lib/nowPlaying";
@@ -73,7 +74,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const ready = one ? each.length > 0 : !!name.trim();
   const create = async (e) => {
     e.preventDefault();
-    if (busy || !ready) return;
+    if (busy || !ready || what === "visuals") return;
     setBusy(true);
     try {
       if (one) {
@@ -104,13 +105,14 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   };
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader><DialogTitle>New flow</DialogTitle></DialogHeader>
-        <form onSubmit={create} className="space-y-4">
+        <form onSubmit={create} className="min-w-0 space-y-4">
           <div>
-            <PageTabs value={what} onChange={(v) => { setWhat(v); setName((n) => (!n || Object.values(TEMPLATES).some((t) => t.name === n) ? TEMPLATES[v]?.name || "" : n)); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "next", label: "Now and next", testId: "new-what-next" }, { id: "one", label: "One per show", testId: "new-what-one" }, { id: "guide", label: "Programme", testId: "new-what-guide" }]} />
-            <p className="text-xs text-zinc-500 mt-2">{template ? template.hint : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
+            <PageTabs value={what} onChange={(v) => { setWhat(v); setName((n) => (!n || Object.values(TEMPLATES).some((t) => t.name === n) ? TEMPLATES[v]?.name || "" : n)); }} tabs={[{ id: "show", label: "Whole show", testId: "new-what-show" }, { id: "overlays", label: "Only overlays", testId: "new-what-overlays" }, { id: "visuals", label: "During a programme", testId: "new-what-visuals" }, { id: "next", label: "Now and next", testId: "new-what-next" }, { id: "one", label: "One per show", testId: "new-what-one" }, { id: "guide", label: "Programme", testId: "new-what-guide" }]} />
+            <p className="text-xs text-zinc-500 mt-2">{template ? template.hint : what === "visuals" ? "Pictures, videos or overlays that are only on screen while a programme from Clara is on." : what === "show" ? "Draw what the cameras, overlays, player, screens and sound do, from start to end." : "Overlays that come on screen by themselves, on the clock or on a new song."}</p>
           </div>
+          {what === "visuals" ? <ShowVisuals workspace={workspaceId} scenes={scenes} onClose={onClose} onDone={() => { toast.success("Ready. It follows the schedule of Clara."); onCreated(); onClose(); }} /> : <>
           {!one && <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
             <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>}
           {template ? <TemplateSetup key={what} workspace={workspaceId} each={one} photo={photo} onPhoto={setPhoto} shows={one ? each : chosenShows} onShows={one ? setEach : setChosenShows} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
@@ -142,6 +144,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton type="submit" data-testid="create-flow-confirm" disabled={busy || !ready || (!!template && scenes.length > 0 && !scene)}>Create</PrimaryButton>
           </div>
+          </>}
         </form>
       </DialogContent>
     </Dialog>
@@ -188,8 +191,8 @@ export default function Flows() {
       {flows.length > 0 && (
         <Section title="Only overlays" hint="These come on screen by themselves. A show can play them too."><div className="space-y-3 clara-stagger">
           {flows.map((f) => {
-            const scenesOf = placedIn(f), next = f.paused ? null : nextStartMs(f, now), then = describeAfter(f);
-            const total = flowSeconds(f);
+            const scenesOf = placedIn(f), next = f.paused ? null : nextOnMs(f, now, flowWindows(f, sourceValues)), then = describeAfter(f);
+            const total = flowSeconds(f), whole = f.during && (flowAfter(f) === "loop" || total >= WHOLE_SHOW);
             return (
               <div key={f.id} data-testid={`flow-card-${f.id}`} className="clara-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
                 <button type="button" onClick={() => nav(`/flows/${f.id}`)} className="min-w-0 flex-1 text-left grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_16px_minmax(0,1.4fr)_16px_minmax(0,.8fr)] items-center gap-3">
@@ -202,8 +205,8 @@ export default function Flows() {
                   <Film flow={f} panById={panById} sourceValues={sourceValues} />
                   <ArrowRight className="hidden lg:block w-4 h-4 text-zinc-400" />
                   <span className="min-w-0">
-                    <span className="block text-[13px] text-zinc-900 truncate">{then.title}</span>
-                    <span className="block text-xs text-zinc-500 truncate">{total ? `after ${fmtLength(total)}` : ""}</span>
+                    <span className="block text-[13px] text-zinc-900 truncate">{whole ? "Leaves the screen" : then.title}</span>
+                    <span className="block text-xs text-zinc-500 truncate">{whole ? "when the programme ends" : total ? `after ${fmtLength(total)}` : ""}</span>
                   </span>
                 </button>
                 <div className="flex items-center gap-1.5 lg:w-[240px] lg:justify-end shrink-0">

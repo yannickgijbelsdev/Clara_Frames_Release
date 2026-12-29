@@ -547,6 +547,12 @@ class FlowTrigger(BaseModel):
     # data + flow: wait this many seconds before starting
     delay: Optional[float] = Field(default=None, ge=0, le=86400)
 
+class FlowDuring(BaseModel):
+    """Programmes of Clara: the flow only comes by itself while one of them is on, and leaves with it."""
+    sourceId: str = Field(min_length=1, max_length=64)  # a source of the type builtin_onair
+    # The name of a show, for every time it is on, or 'Name@1 10:00' for only Monday at ten, like `gShows` of a design.
+    shows: List[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default=[], max_length=200)
+
 class FlowLiveInput(BaseModel):
     """Playing a flow by hand: start, go to an item, let the clock take over from here, or end."""
     action: Literal["start", "go", "auto", "end"]
@@ -561,6 +567,7 @@ class FlowInput(BaseModel):
     triggers: Optional[List[FlowTrigger]] = Field(default=None, max_length=50)  # None = derived from the legacy repeat fields
     after: Optional[Literal["loop", "stop", "wait"]] = None  # what happens after the last overlay (wait uses repeatEvery)
     retrigger: Optional[Literal["ignore", "restart"]] = None  # triggered again while playing
+    during: Optional[FlowDuring] = None  # only while one of these programmes is on
     interval: int = 5
     entrance: str = "fade"
     entranceDuration: float = 0.6
@@ -2137,7 +2144,7 @@ async def design_of(el: dict, owner: Optional[str]) -> Optional[dict]:
 def flow_trigger_fields(body: FlowInput) -> dict:
     triggers = None if body.triggers is None else [t.model_dump(exclude_none=True) for t in body.triggers]
     return {"triggers": triggers, "after": body.after, "retrigger": body.retrigger or "ignore",
-            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds, "overTalk": bool(body.overTalk), "button": bool(body.button)}
+            "pools": body.pools, "shuffle": bool(body.shuffle), "rounds": body.rounds, "during": body.during.model_dump() if body.during else None, "overTalk": bool(body.overTalk), "button": bool(body.button)}
 
 def slot_ids(flow: dict, pos: int) -> List[str]:
     """The overlays that can play at one place in a flow: one, or several for a random place."""
@@ -3034,15 +3041,43 @@ function nextTriggerMs(t, fromMs){
   }
   return null;
 }
-function nextStartMs(flow, fromMs){
+// `windows`: only starts while one of the chosen programmes is on.
+function nextStartMs(flow, fromMs, windows){
   var best=null;
   flowTriggers(flow).forEach(function(t){
     if(t.type!=='every' && t.type!=='times') return;
-    var at=nextTriggerMs(t, fromMs);
+    var at=null;
+    if(!windows) at=nextTriggerMs(t, fromMs);
+    else for(var i=0;i<windows.length && at===null;i++){
+      if(windows[i][1]<=fromMs) continue;
+      at=nextTriggerMs(t, Math.max(fromMs, windows[i][0]-501));
+      if(at!==null && at>=windows[i][1]) at=null;
+    }
     if(at!==null && (best===null || at<best)) best=at;
   });
   return best;
 }
+// When one of the chosen shows is on: [[from, to]] in ms, from the programme that a Clara source gives.
+// When two overlap, the one that ends first is on: the special inside the longer show.
+function showWindows(programme, shows){
+  var rows=[], edges=[], out=[];
+  try{ rows=JSON.parse(programme||'{}').shows||[]; }catch(e){}
+  rows=rows.map(function(x){
+    var name=String(x.show||x.presenter||'').trim(), day=new Date(String(x.start_at||'').slice(0,10)+'T12:00:00Z').getUTCDay();
+    return {from:Date.parse(x.start_at), to:Date.parse(x.end_at), on:!!name && (shows.indexOf(name)>=0 || shows.indexOf(name+'@'+day+' '+x.start)>=0)};
+  }).filter(function(r){ return r.from<r.to; }).sort(function(a,b){ return a.from-b.from; });
+  rows.forEach(function(r){ edges.push(r.from, r.to); });
+  edges.sort(function(a,b){ return a-b; });
+  for(var i=0;i<edges.length-1;i++){
+    var a=edges[i], b=edges[i+1], live=null;
+    if(a===b) continue;
+    rows.forEach(function(r){ if(r.from<=a && r.to>a && (!live || r.to<live.to)) live=r; });
+    if(!live || !live.on) continue;
+    if(out.length && out[out.length-1][1]===a) out[out.length-1][1]=b; else out.push([a,b]);
+  }
+  return out;
+}
+function inWindows(windows, ms){ return !windows || windows.some(function(w){ return ms>=w[0] && ms<w[1]; }); }
 // Whether a data trigger fires when its field goes from prev to next (prev undefined = first look).
 function dataFires(t, prev, next){
   if(prev===undefined) return false;
@@ -3235,6 +3270,8 @@ var placements = [];
   function hideEverything(){ hideParts(); seriesLayer.style.display='none'; }
   // nextTimed: next clock trigger. waitUntil: end of the pause when the flow repeats by itself.
   var waitUntil=0, nextTimed=null, stopped=false, playing=false, delays=[];
+  // Only while one of the chosen programmes is on. Until the programme is known, nothing starts by itself.
+  var during=(flow && flow.during) || null, windows=during ? [] : null, inShow=!during, programme='';
   function clearDelays(){ delays.forEach(clearTimeout); delays=[]; due=null; }
   // An automatic start that has to happen: at once, or as soon as nobody speaks. byHand: somebody
   // pressed play, so the rounds of a loop go on whatever is said.
@@ -3265,7 +3302,7 @@ var placements = [];
   function onEnd(){
     playing=false;
     if(flow) flowEvent(flow.id, 'end', runSeed);
-    if(after==='loop'){ round+=1; if(byHand) start(runSeed, round); else startSoon(runSeed, round); }
+    if(after==='loop' && (byHand || inShow)){ round+=1; if(byHand) start(runSeed, round); else startSoon(runSeed, round); }
     else {
       waitUntil = after==='wait' ? Date.now()+Math.max(0.1,(flow&&flow.repeatEvery!=null?flow.repeatEvery:5))*60000 : 0;
       idle();
@@ -3282,7 +3319,7 @@ var placements = [];
   // A trigger went off. While the flow is on screen it is ignored, unless it should start over.
   // A flow that is played live only listens to whoever plays it.
   function fire(delay, seed){
-    if(stopped || !slots.length) return;
+    if(stopped || !slots.length || !inShow) return;
     if(delay>0){ delays.push(setTimeout(function(){ fire(0, seed); }, delay*1000)); return; }
     if(live || (playing && !(flow && flow.retrigger==='restart'))) return;
     startSoon(seed);
@@ -3332,23 +3369,49 @@ var placements = [];
       tmr=setTimeout(function(){ if(outroNode) outroNode.style.display='none'; hideEverything(); }, partSec(fOutro,3)*1000); }
     else { hideEverything(); }
   }
+  var always=triggers.some(function(t){ return t.type==='always'; });
+  // A chosen programme starts or ends. At its end the flow leaves the screen, unless it is played live.
+  function followShow(nowMs){
+    if(!during || inWindows(windows, nowMs)===inShow) return;
+    inShow=!inShow;
+    if(stopped || live) return;
+    if(inShow){
+      if(always && !playing) startSoon(windows.filter(function(w){ return nowMs<w[1]; })[0][0]);
+      return;
+    }
+    clearDelays(); waitUntil=0;
+    if(!playing){ idle(); return; }
+    var st=stepArr[sIdx]; byHand=false;
+    if(st && st.t==='part' && st.node===outroNode) return;  // already leaving
+    var gone=function(){ playing=false; if(flow) flowEvent(flow.id, 'end', runSeed); idle(); };
+    clearTmr();
+    if(outroNode){ showPart(outroNode, fOutro); afterPart(outroNode, fOutro, partSec(fOutro,3), gone); } else gone();
+  }
   // Ready for the triggers again; an "always" flow starts right away.
   function arm(){
-    stopped=false; nextTimed=nextStartMs(flow, Date.now());
-    if(triggers.some(function(t){ return t.type==='always'; })){ idle(); startSoon(Date.now()); } else idle();
+    stopped=false; nextTimed=nextStartMs(flow, Date.now(), windows);
+    if(always && inShow){ idle(); startSoon(Date.now()); } else idle();
   }
-  function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now()); byHand=true; start(ts); }
+  function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now(), windows); byHand=true; start(ts); }
 
   function tickPlacement(nowMs){
+    followShow(nowMs);
     if(stopped) return;
     var turn=0;
-    if(nextTimed && nowMs>=nextTimed){ turn=nextTimed; nextTimed=nextStartMs(flow, nowMs); }
+    if(nextTimed && nowMs>=nextTimed){ turn=nextTimed; nextTimed=nextStartMs(flow, nowMs, windows); }
     if(waitUntil && nowMs>=waitUntil){ turn=turn||(runSeed+'w'); waitUntil=0; }
     if(turn) fire(0, turn); else if(due && !holding) startDue();
     if(!playing && nextAt()) cdTime.textContent=fmtCountdown(nextAt()-nowMs);
   }
   var seen={};
   function onValues(values){
+    var told=during && values[during.sourceId+':programme'];
+    // Without an answer the programme of the last time still counts.
+    if(told && told!==programme){
+      programme=told; windows=showWindows(told, during.shows||[]);
+      if(slots.length) followShow(Date.now());
+      if(!nextTimed || nextTimed>Date.now()) nextTimed=nextStartMs(flow, Date.now(), windows);
+    }
     triggers.forEach(function(t){
       if(t.type!=='data') return;
       var key=t.sourceId+':'+t.fieldKey; if(!(key in values)) return;
@@ -3365,7 +3428,7 @@ var placements = [];
 
   var me={pl:pl, flow:flow, cont:cont, seriesLayer:seriesLayer,
     getCur:function(){return cur;}, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
-    boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now()); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
+    boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now(), windows); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
     _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
     _lastStop:(flow && flow.manual_stop) || 0, stopNow:stopNow,
     _paused:!!(flow && flow.paused), _lastLive:(flow && flow.live && flow.live.ts) || 0, setLive:function(l){ if(slots.length) setLive(l); },
@@ -3701,6 +3764,8 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         for trig in flow.get("triggers") or []:
             if trig.get("type") == "data":
                 await add_key(trig.get("sourceId"), trig.get("fieldKey"))
+        if flow.get("during"):
+            await add_key(flow["during"].get("sourceId"), "programme")
         for pid in flow_pancarte_ids(flow):
             pan = await find_owned("pancartes", owner, pid)
             if not pan:

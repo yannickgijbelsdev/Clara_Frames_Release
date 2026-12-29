@@ -6,10 +6,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ensureShowSource, useEngine } from "@/lib/nowPlaying";
 import { awayFrom, chosenName, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
-/** The shows of the coming days from Clara, or null while they are loading, and the values that they came with. */
+/** The shows of the coming days from Clara, or null while they are loading, the values that they came with and the id of their source. */
 export function useGuide(workspace, on = true) {
   const [guide, setGuide] = useState(null);
   const [values, setValues] = useState(null);
+  const [source, setSource] = useState(null);
   useEffect(() => {
     if (!workspace || !on) return undefined;
     let alive = true, later;
@@ -18,6 +19,7 @@ export function useGuide(workspace, on = true) {
       let text = "";
       try {
         const { id } = await ensureShowSource(workspace);
+        if (alive) setSource(id);
         const { data } = await api.get(`/sources/values?workspace_id=${workspace}`);
         text = data[`${id}:programme`] || "";
         if (alive) setValues(data);
@@ -30,7 +32,7 @@ export function useGuide(workspace, on = true) {
     pull(2);
     return () => { alive = false; clearTimeout(later); };
   }, [workspace, on]);
-  return { guide, values };
+  return { guide, values, source };
 }
 
 /** Which one show a design is about: `ofShow`. Empty is what is on now, when `now` allows that. */
@@ -43,18 +45,19 @@ export function OneShow({ guide, value, onChange, now = true }) {
   return <Pick label="Which show" value={value || "@"} onChange={(v) => onChange(v === "@" ? "" : v)} testId="np-ofShow" options={[...(now ? [["@", "Whoever is on now"]] : []), ...options]} />;
 }
 
-/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. With `each` every ticked show gets an overlay of its own. */
-export default function ShowPicker({ guide, chosen, onChange, choose = false, each = false }) {
+/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. With `each` every ticked show gets an overlay of its own; with `during` something is on screen while they are on. */
+export default function ShowPicker({ guide, chosen, onChange, choose = false, each = false, during = false }) {
   const engine = useEngine();
   const [open, setOpen] = useState(choose || chosen.length > 0);
-  const choosing = each || open || chosen.length > 0;
+  const [first] = useState(during ? chosen : []); // what was chosen before comes first, or it is out of sight
+  const choosing = each || during || open || chosen.length > 0;
   if (!engine) return null;
-  const shows = showsIn(engine, guide), away = awayFrom(chosen, shows);
+  const all = showsIn(engine, guide), shows = [...all.filter((s) => isOn(first, s)), ...all.filter((s) => !isOn(first, s))], away = awayFrom(chosen, shows);
   return (
     <div className="space-y-2" data-testid="show-picker">
-      {each ? <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-medium text-zinc-700">For which shows?</span>
-        {shows.length > 0 && <button type="button" data-testid="shows-every" className="text-xs font-medium text-brand-600" onClick={() => onChange(chosen.length ? [] : shows.map((s) => s.name))}>{chosen.length ? "Untick all" : "Tick all"}</button>}
+      {each || during ? <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-medium text-zinc-700">{during ? "During which programmes?" : "For which shows?"}</span>
+        {each && shows.length > 0 && <button type="button" data-testid="shows-every" className="text-xs font-medium text-brand-600" onClick={() => onChange(chosen.length ? [] : shows.map((s) => s.name))}>{chosen.length ? "Untick all" : "Tick all"}</button>}
       </div> : <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1" role="group" aria-label="Which shows are on it">
         {[[false, "All shows"], [true, "Only the shows I choose"]].map(([v, label]) => (
           <button key={label} type="button" aria-pressed={choosing === v} data-testid={v ? "shows-choose" : "shows-all"} onClick={() => { setOpen(v); if (!v && chosen.length) onChange([]); }}
@@ -87,7 +90,7 @@ export default function ShowPicker({ guide, chosen, onChange, choose = false, ea
         {guide !== null && away.length > 0 && <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">Not in the coming days:
           {away.map((k) => <button key={k} type="button" title="Remove" onClick={() => onChange(chosen.filter((x) => x !== k))} className="inline-flex items-center gap-1 rounded-full border border-zinc-200 px-2 py-0.5 hover:bg-zinc-50">{chosenName(k)}<X className="h-3 w-3" /></button>)}
         </div>}
-        <p className="text-xs text-zinc-500">{each ? (chosen.length ? `${chosen.length === 1 ? "One overlay" : `${chosen.length} overlays, one for each`}. The days, times and photos keep following the schedule.` : "Tick at least one show. Every show gets its own overlay.") : chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
+        <p className="text-xs text-zinc-500">{during ? (chosen.length ? "Follows the schedule of Clara, every time the programme is on." : "Tick at least one programme. With several times you can also choose only some of them.") : each ? (chosen.length ? `${chosen.length === 1 ? "One overlay" : `${chosen.length} overlays, one for each`}. The days, times and photos keep following the schedule.` : "Tick at least one show. Every show gets its own overlay.") : chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
       </>}
     </div>
   );

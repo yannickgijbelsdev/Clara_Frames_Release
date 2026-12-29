@@ -3,9 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowRight, Plus, Repeat, Shuffle, Square, Timer, TriangleAlert } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import PancarteView from "@/components/PancarteView";
-import { describeAfter, describeTrigger, flowAfter, flowSeconds } from "@/lib/flow";
+import { WHOLE_SHOW, describeAfter, describeDuring, describeTrigger, flowAfter, flowSeconds } from "@/lib/flow";
 import { fmtLength } from "@/lib/schedule";
-import { KINDS, TRIGGER_TYPES } from "./kinds";
+import { DURING, KINDS, TRIGGER_TYPES } from "./kinds";
 
 const nodeClass = (on) => `w-full flex items-center gap-3 p-3 rounded-2xl border text-left transition-colors ${on ? "border-brand-500 bg-brand-50" : "border-zinc-200 bg-white hover:bg-zinc-50"}`;
 
@@ -71,7 +71,7 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
             return (
               <Fragment key={t.id}>
                 {i > 0 && <div className="text-[11px] text-zinc-400 pl-7">or</div>}
-                <Node icon={k.icon} tint={k.tint} {...describeTrigger(t, ctx)} on={is("trigger", t.id)} onClick={() => onSelect({ type: "trigger", key: t.id })} testId={`trigger-${t.type}`} />
+                <Node icon={k.icon} tint={k.tint} {...describeTrigger(t, { ...ctx, during: flow.during })} on={is("trigger", t.id)} onClick={() => onSelect({ type: "trigger", key: t.id })} testId={`trigger-${t.type}`} />
               </Fragment>
             );
           })}
@@ -83,13 +83,18 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
               <Plus className="w-3.5 h-3.5" />Add trigger
             </button>
           </AddTrigger>
+          {flow.during ? <Node icon={DURING.icon} tint={DURING.tint} {...describeDuring(flow.during, ctx)} on={is("during")} onClick={() => onSelect({ type: "during" })} testId="flow-during" /> : (
+            <button type="button" data-testid="add-during" onClick={() => onSelect({ type: "during" })} className="w-full h-10 rounded-2xl border border-dashed border-zinc-300 text-[13px] font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 inline-flex items-center justify-center gap-1.5">
+              <DURING.icon className="w-3.5 h-3.5" />{DURING.label}
+            </button>
+          )}
         </div>
       </div>
 
       <Arrow />
 
       <div className="min-w-0">
-        <Heading side={steps.length ? [flow.rounds > 1 && `${flow.rounds} times`, flow.shuffle && "random order", fmtLength(flowSeconds(flow))].filter(Boolean).join(" · ") : null}>Plays</Heading>
+        <Heading side={steps.length ? [flow.rounds > 1 && `${flow.rounds} times`, flow.shuffle && "random order", flowSeconds(flow) < WHOLE_SHOW && fmtLength(flowSeconds(flow))].filter(Boolean).join(" · ") : null}>Plays</Heading>
         <div className="flex flex-wrap gap-2">
           {steps.filter((s) => s.kind !== "transition").map((s) => {
             const pan = panById[s.kind === "overlay" ? s.id : flow[s.kind].pancarteId];
@@ -105,7 +110,7 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
                   {random && <span className="absolute top-1 right-1 w-5 h-5 rounded-md bg-white text-zinc-900 flex items-center justify-center"><Shuffle className="w-3 h-3" /></span>}
                 </span>
                 <span className="block mt-1 px-0.5 text-[11px] font-medium text-zinc-900 truncate">{name}</span>
-                <span className="block px-0.5 text-[11px] text-zinc-500 tabular-nums">{s.playout ? "until it ends" : fmtLength(s.sec)}</span>
+                <span className="block px-0.5 text-[11px] text-zinc-500 tabular-nums">{flow.during && s.sec >= WHOLE_SHOW ? "whole programme" : s.playout ? "until it ends" : fmtLength(s.sec)}</span>
               </button>
             );
           })}

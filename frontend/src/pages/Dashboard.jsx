@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ChevronRight, Database, Inbox, MonitorPlay, Pause } from "lucide-react";
 import api from "@/lib/api";
-import { nextStartMs } from "@/lib/flow";
+import { flowWindows, nextOnMs } from "@/lib/flow";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import AppLayout from "@/components/AppLayout";
 import SceneCanvas from "@/components/SceneCanvas";
@@ -37,9 +37,9 @@ function Card({ title, action, onAction, children, i = 0, testId }) {
 
 const rowClass = "w-full flex items-center gap-3 py-2.5 border-b border-zinc-100 last:border-0 text-left hover:opacity-80";
 
-function NextUp({ flows, now, onOpen, onAll }) {
+function NextUp({ flows, values, now, onOpen, onAll }) {
   const next = flows.filter((f) => !f.paused)
-    .map((f) => ({ flow: f, at: nextStartMs(f, now) })).filter((x) => x.at !== null).sort((a, b) => a.at - b.at).slice(0, 5);
+    .map((f) => ({ flow: f, at: nextOnMs(f, now, flowWindows(f, values)) })).filter((x) => x.at !== null).sort((a, b) => a.at - b.at).slice(0, 5);
   return (
     <Card title="Next up" action="Timeline" onAction={onAll} i={5} testId="dashboard-nextup">
       {next.length === 0 ? <p className="text-sm text-zinc-500">No flows on the clock.</p> : next.map(({ flow, at }) => (
@@ -70,8 +70,8 @@ export default function Dashboard() {
     let alive = true;
     setData(null);
     const list = (path) => api.get(`${path}?workspace_id=${current}`).then(({ data: d }) => d).catch(() => []);
-    Promise.all([list("/scenes"), list("/sources"), list("/flows"), list("/submissions")])
-      .then(([scenes, sources, flows, messages]) => { if (alive) setData({ scenes, sources, flows, messages }); });
+    Promise.all([list("/scenes"), list("/sources"), list("/flows"), list("/submissions"), list("/sources/values")])
+      .then(([scenes, sources, flows, messages, values]) => { if (alive) setData({ scenes, sources, flows, messages, values }); });
     return () => { alive = false; };
   }, [current]);
 
@@ -135,7 +135,7 @@ export default function Dashboard() {
                   </button>
                 ))}
               </Card>
-              <NextUp flows={data.flows} now={now} onOpen={(f) => nav(`/flows/${f.id}`)} onAll={() => nav("/timeline")} />
+              <NextUp flows={data.flows} values={data.values} now={now} onOpen={(f) => nav(`/flows/${f.id}`)} onAll={() => nav("/timeline")} />
             </div>
           </>
         )}

@@ -1,4 +1,5 @@
 import { fmtLength } from "@/lib/schedule";
+import { chosenName } from "@/lib/showChoice";
 
 /**
  * What a flow does, in one place: what starts it, what it plays and what
@@ -49,11 +50,56 @@ export function nextTriggerMs(t, fromMs = Date.now()) {
   return null;
 }
 
-/** Next start on the clock, or null when nothing on the clock starts this flow. */
-export function nextStartMs(flow, fromMs = Date.now()) {
-  const all = flowTriggers(flow).map((t) => nextTriggerMs(t, fromMs)).filter((t) => t !== null);
+/** Next start on the clock, or null when nothing on the clock starts this flow. `windows`: see showWindows. */
+export function nextStartMs(flow, fromMs = Date.now(), windows = null) {
+  const next = (t) => {
+    if (!windows) return nextTriggerMs(t, fromMs);
+    for (const [from, to] of windows) {
+      const at = to > fromMs ? nextTriggerMs(t, Math.max(fromMs, from - 501)) : null;
+      if (at !== null && at < to) return at;
+    }
+    return null;
+  };
+  const all = flowTriggers(flow).map(next).filter((t) => t !== null);
   return all.length ? Math.min(...all) : null;
 }
+
+// ---- Only during chosen programmes of Clara: `flow.during`, { sourceId, shows } ----
+
+/**
+ * When one of the chosen shows is on: [[from, to]] in ms. `programme` is the text of a Clara source, `shows` are names
+ * or 'Name@1 10:00' (see showChoice.js). When two overlap, the one that ends first is on: the special inside the longer show.
+ */
+export function showWindows(programme, shows) {
+  let rows = [];
+  try { rows = JSON.parse(programme || "{}").shows || []; } catch (e) { /* not there yet */ }
+  rows = rows.map((x) => {
+    const name = String(x.show || x.presenter || "").trim(), day = new Date(`${String(x.start_at || "").slice(0, 10)}T12:00:00Z`).getUTCDay();
+    return { from: Date.parse(x.start_at), to: Date.parse(x.end_at), on: !!name && (shows.includes(name) || shows.includes(`${name}@${day} ${x.start}`)) };
+  }).filter((r) => r.from < r.to).sort((a, b) => a.from - b.from);
+  const edges = [...new Set(rows.flatMap((r) => [r.from, r.to]))].sort((a, b) => a - b);
+  const out = [];
+  edges.slice(0, -1).forEach((a, i) => {
+    const live = rows.filter((r) => r.from <= a && r.to > a).reduce((x, r) => (!x || r.to < x.to ? r : x), null);
+    if (!live?.on) return;
+    if (out.length && out[out.length - 1][1] === a) out[out.length - 1][1] = edges[i + 1]; else out.push([a, edges[i + 1]]);
+  });
+  return out;
+}
+export const inWindows = (windows, ms) => !windows || windows.some(([from, to]) => ms >= from && ms < to);
+
+/** The windows of a flow, or null when it does not follow programmes. `values` are the values of the sources. */
+export const flowWindows = (flow, values) => (flow?.during ? showWindows(values?.[`${flow.during.sourceId}:programme`], flow.during.shows || []) : null);
+
+/** When a flow comes by itself again, for people: also the start of a programme that it stays on for. */
+export function nextOnMs(flow, fromMs, windows) {
+  const clock = nextStartMs(flow, fromMs, windows);
+  const show = windows && flowTriggers(flow).some((t) => t.type === "always") ? windows.find(([from]) => from > fromMs)?.[0] : undefined;
+  return show === undefined ? clock : clock === null ? show : Math.min(clock, show);
+}
+
+/** A visual that stays until the programme is over: longer than any show. */
+export const WHOLE_SHOW = 86400;
 
 /** Whether a data trigger fires when its field goes from prev to next (prev undefined = first look). */
 export function dataFires(t, prev, next) {
@@ -165,9 +211,9 @@ const MAX_EVENTS = 20000;
  * starting a day earlier. Covers what can be known ahead: the clock, "always", a
  * manual start and flows that follow one of those. Data triggers have no known time.
  * `approx`: goes back to an "always" flow, which starts when the scene was opened.
- * `seconds` gives the length of one run per flow.
+ * `seconds` gives the length of one run per flow, `windows` when its programmes are on (flowWindows).
  */
-export function plannedRuns(flows, seconds, from, to) {
+export function plannedRuns(flows, seconds, from, to, windows = {}) {
   const t0 = from - DAY;
   const out = {}, state = {}, queue = [];
   const active = flows.filter((f) => !f.paused && seconds[f.id] > 0);
@@ -185,9 +231,11 @@ export function plannedRuns(flows, seconds, from, to) {
     if (s.run && s.run.to > at) s.run.to = at;
     const endless = flowAfter(flow) === "loop" && !hasDependents(flow.id);
     s.gen += 1;
-    s.run = { from: at, to: endless ? Infinity : at + len, why, approx };
+    // The end of its programme takes a flow off the screen.
+    const over = windows[flow.id]?.find((w) => w[1] > at)?.[1] ?? Infinity, till = endless ? Infinity : at + len;
+    s.run = { from: at, to: Math.min(till, over), why, approx };
     out[flow.id].push(s.run);
-    if (!endless) push(at + len, "end", flow.id, { gen: s.gen });
+    if (s.run.to < Infinity) push(s.run.to, "end", flow.id, { gen: s.gen, over: over <= till });
     emit(flow.id, "start", at, approx);
   };
 
@@ -197,13 +245,15 @@ export function plannedRuns(flows, seconds, from, to) {
     const triggers = flowTriggers(f);
     // Stopped by hand and resumed: nothing from before the stop still counts.
     const since = Math.max(t0, f.manual_stop || 0);
-    if (triggers.some((t) => t.type === "always")) push(since, "fire", f.id, { why: "always", approx: true });
+    const shows = windows[f.id];
+    if (shows && triggers.some((t) => t.type === "always")) shows.forEach((w) => { if (w[1] > since) push(Math.max(w[0], since), "fire", f.id, { why: "always" }); });
+    else if (triggers.some((t) => t.type === "always")) push(since, "fire", f.id, { why: "always", approx: true });
     else if (flowAfter(f) !== "stop") {
       // Still going from a start before the day we look back.
-      const earlier = nextStartMs(f, t0 - 7 * DAY);
+      const earlier = nextStartMs(f, t0 - 7 * DAY, shows);
       if (since === t0 && earlier !== null && earlier < t0) push(t0, "fire", f.id, { why: "every" });
     }
-    push(nextStartMs(f, since), "clock", f.id);
+    push(nextStartMs(f, since, shows), "clock", f.id);
     const m = f.manual_trigger;
     if (m && !(f.manual_stop > m) && (m >= t0 || flowAfter(f) !== "stop")) push(Math.max(m, t0), "manual", f.id);
   });
@@ -222,11 +272,13 @@ export function plannedRuns(flows, seconds, from, to) {
       if (e.gen !== s.gen) continue;
       const { approx } = s.run;
       emit(e.id, "end", e.at, approx);
+      if (e.over) continue;
       if (flowAfter(flow) === "loop") start(flow, e.at, "loop", approx);
       if (flowAfter(flow) === "wait") push(e.at + Math.max(0.1, flow.repeatEvery ?? 5) * 60000, "wait", e.id, { gen: s.gen, approx });
     } else if (e.type === "manual") start(flow, e.at, "manual", false);
     else {
-      if (e.type === "clock") push(nextStartMs(flow, e.at), "clock", e.id);
+      if (e.type === "clock") push(nextStartMs(flow, e.at, windows[e.id]), "clock", e.id);
+      if (!inWindows(windows[e.id], e.at)) continue;
       if (e.type === "wait" && e.gen !== s.gen) continue;
       if (busy && flow.retrigger !== "restart") continue;
       start(flow, e.at, e.type === "wait" ? "repeat" : e.why || "clock", !!e.approx);
@@ -249,10 +301,18 @@ const daysText = (days) => {
   return WEEK.filter((d) => days.includes(d.id)).map((d) => d.label).join(", ");
 };
 
-/** { title, detail, problem } of a trigger; `problem` says why it can never start the flow. */
-export function describeTrigger(t, { sources = {}, flows = {} } = {}) {
+/** { title, detail, problem } of the programmes that a flow follows. */
+export function describeDuring({ sourceId, shows = [] }, { sources = {} } = {}) {
+  if (!shows.length) return { title: "Only during a programme", detail: "", problem: "Choose a programme" };
+  const problem = sources[sourceId] ? undefined : "The Clara schedule is gone. Choose the programmes again";
+  return { title: shows.length === 1 ? `During ${chosenName(shows[0])}` : `During ${shows.length} programmes`, detail: shows.length === 1 ? "Leaves when it ends" : shows.map(chosenName).join(" · "), problem };
+}
+
+/** { title, detail, problem } of a trigger; `problem` says why it can never start the flow. `during`: that of its flow. */
+export function describeTrigger(t, { sources = {}, flows = {}, during } = {}) {
   const wait = t.delay > 0 ? `${fmtLength(t.delay)} later` : "";
   const join = (...x) => x.filter(Boolean).join(" · ");
+  if (t.type === "always" && during) return { title: "When the programme starts", detail: "Or right away when it is already on" };
   if (t.type === "always") return { title: "Always on", detail: "Starts as soon as the scene opens" };
   if (t.type === "every") {
     const n = t.minutes || 15;
@@ -294,7 +354,7 @@ export const waitsFor = (flow, ctx) => flowTriggers(flow)
 
 export function describeAfter(flow) {
   const after = flowAfter(flow);
-  if (after === "loop") return { title: "Start again", detail: "Keeps looping until you stop it" };
+  if (after === "loop") return { title: "Start again", detail: flow.during ? "Until the programme ends" : "Keeps looping until you stop it" };
   if (after === "wait") return { title: `Wait ${fmtLength((flow.repeatEvery ?? 5) * 60)}`, detail: "Then play again" };
   return { title: "Leave the screen", detail: flowTriggers(flow).length ? "Until the next trigger" : "Until you start it again" };
 }
