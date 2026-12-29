@@ -134,6 +134,8 @@
       else if (typeof d === 'number') { var n = parseFloat(v); out[k] = isFinite(n) ? n : d; if (LIMITS[k]) out[k] = clamp(out[k], LIMITS[k][0], LIMITS[k][1]); }
       else out[k] = typeof v === typeof d ? v : d;
     });
+    // After the song always comes what is on, unless somebody chose to keep the song when nobody presents.
+    if (out.content === 'both' && given.noPresenter === undefined) out.noPresenter = 'show';
     out.ringCount = Math.round(out.ringCount); out.gRows = Math.round(out.gRows); out.nRingCount = Math.round(out.nRingCount);
     return out;
   }

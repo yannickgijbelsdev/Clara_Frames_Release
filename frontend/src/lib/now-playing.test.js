@@ -64,8 +64,8 @@ test("the presenter comes on when the song has had its time, and leaves with the
   expect(phase(both, { songFor: 99, onAir: null })).toBe("song");
   expect(phase(both, { songFor: 99, now: 7300 })).toBe("song"); // the show is over
   const nobody = { ...onAir, presenter: "" };
-  expect(phase(both, { songFor: 99, onAir: nobody })).toBe("song");
-  expect(phase({ ...both, noPresenter: "show" }, { songFor: 99, onAir: nobody })).toBe("presenter");
+  expect(phase(both, { songFor: 99, onAir: nobody })).toBe("presenter");
+  expect(phase({ ...both, noPresenter: "song" }, { songFor: 99, onAir: nobody })).toBe("song");
   expect(phase({ content: "presenter" })).toBe("presenter");
   expect(phase({ content: "presenter" }, { onAir: nobody })).toBe("none");
 });
@@ -226,7 +226,8 @@ test("a preview has what is on now, and never the next show by itself", () => {
   expect(engine.isStation(station)).toBe(true);
   expect(engine.isStation({ ...station, presenter: "A" })).toBe(false);
   expect(engine.phaseOf(engine.settings({ content: "presenter", noPresenter: "show" }), { onAir: station, now: 1 })).toBe("presenter");
-  expect(engine.phaseOf(engine.settings({ content: "both" }), { onAir: station, now: 1, hasSong: true, songFor: 999 })).toBe("song");
+  const after = (style, songFor) => engine.phaseOf(engine.settings({ content: "both", ...style }), { onAir: station, now: 1, hasSong: true, songFor });
+  expect([after({}, 5), after({}, 999), after({ noPresenter: "song" }, 999)]).toEqual(["song", "presenter", "song"]);
   // Only when somebody asks for it
   const now = Date.now(), at = (h) => new Date(now + h * 36e5).toISOString();
   const coming = comingShows(JSON.stringify({ shows: [["Over", "A", -3], ["Nobody", "", 1], ["Later", "C", 5], ["First", "B", 2]].map(([show, presenter, h]) => ({ show, presenter, start_at: at(h), end_at: at(h + 1) })) }));

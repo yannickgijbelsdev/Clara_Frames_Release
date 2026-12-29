@@ -192,3 +192,9 @@ def test_hours_without_a_programme_are_the_station():
     assert "feelgood" not in night["programme"]
     assert at(29, "01:35", grk.replace("grk", "fm"))["show"] == ""  # another station
     assert server.on_air_values(grk, {"_text": "down"}, datetime.now(timezone.utc))["show"] == ""  # Clara gives nothing: not known
+
+def test_a_show_without_a_presenter_has_the_logo():
+    raw = clara(("2026-12-29", "00:01", "06:00", "Nacht", []), ("2026-12-29", "06:00", "09:00", "Vroeg", ["Mike"]))
+    out = server.on_air_values(BASE, raw, datetime.fromisoformat("2026-12-29T02:40:00+01:00"))
+    assert out["show"] == "Nacht" and out["photo"].endswith("/engine/grk-logo.png") and "presenter-image" in out["next_photo"]
+    assert json.loads(out["programme"])["shows"][0]["photos"] == []

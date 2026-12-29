@@ -1518,9 +1518,19 @@ def on_air_url(base: str, now: datetime) -> str:
 STATION_NAME = "the feelgood station"
 STATION_GAP = timedelta(minutes=5)  # Clara often ends a show at 23:59 and starts the next at 00:01
 
+def _is_grk(base: str) -> bool:
+    return "/schedule/grk/" in f"{base}/"
+
+def _station_logo() -> str:
+    return f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/engine/grk-logo.png"
+
+def _on_screen(base: str, show: dict, start: datetime, end: datetime) -> Dict[str, str]:
+    """A show that is on or comes next. Without presenters it has the logo of the station."""
+    told = _told_of(base, show, start, end)
+    return {**told, "photo": _station_logo()} if _is_grk(base) and not told["presenter"] and "photo" not in told else told
+
 def _station_row(start: datetime, end: datetime) -> Dict[str, str]:
-    logo = f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/engine/grk-logo.png"
-    return {"show": STATION_NAME, "photo": logo, "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"),
+    return {"show": STATION_NAME, "photo": _station_logo(), "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"),
             "start_at": start.isoformat(), "end_at": end.isoformat()}
 
 def _show_times(show: dict) -> Optional[tuple]:
@@ -1556,7 +1566,7 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
 
     def station_at(at: datetime) -> Optional[Dict[str, str]]:
         """The station itself, when nothing is programmed at this moment."""
-        if not known or "/schedule/grk/" not in f"{base}/" or on_at(at):
+        if not known or not _is_grk(base) or on_at(at):
             return None
         first, last = (datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=CLARA_ZONE) for d in (min(known), max(known)))
         start = max((s["end"] for s in joined if s["end"] <= at), default=first)
@@ -1566,14 +1576,14 @@ def on_air_values(base: str, raw: Any, now: datetime) -> Dict[str, str]:
     today = now.astimezone(CLARA_ZONE).date()
     out["programme"] = json.dumps({"today": str(today), "shows": [_programme_row(base, s, today) for s in joined if s["end"] > now or s["start"].date() >= today]})
     if live:
-        out.update(_told_of(base, live["show"], live["start"], live["end"]))
+        out.update(_on_screen(base, live["show"], live["start"], live["end"]))
     else:
         out.update(station_at(now) or {})
     # Who comes after: whoever is on at the first change. After a special that can be the longer show again.
     for at in sorted({t for s in joined for t in (s["start"], s["end"]) if t > now}):
         then = on_at(at)
         if then and then is not live:
-            out.update({f"next_{k}": v for k, v in _told_of(base, then["show"], at, then["end"]).items()})
+            out.update({f"next_{k}": v for k, v in _on_screen(base, then["show"], at, then["end"]).items()})
             break
         gap = None if then else station_at(at)
         if gap:
