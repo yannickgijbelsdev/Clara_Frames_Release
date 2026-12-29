@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { injectFontFaces } from "@/lib/fonts";
 import { useBranded } from "@/lib/branding";
-import { PRESETS, ensureShowSource, firstSongSource, onAirFor, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
+import { PRESETS, ensureShowSource, firstSongSource, onAirFor, previewShow, sampleSong, snowIn, useEngine, withoutSong } from "@/lib/nowPlaying";
 
 const iconButton = "h-9 w-9 flex items-center justify-center rounded-full text-zinc-400 transition-colors";
 const stage = { background: "#0f172a" };
@@ -42,7 +42,7 @@ export default function NowPlaying() {
   const songFor = (design) => {
     const song = engine?.songOf(design, values);
     const show = withoutSong(design) && values ? previewShow(design, song?.onAir) : song?.onAir;
-    return { ...(song?.title || song?.artist ? song : sampleSong(0)), onAir: show };
+    return { ...(song?.title || song?.artist ? song : sampleSong(0)), onAir: show, snow: snowIn(values) };
   };
 
   const create = async (preset) => {
@@ -105,7 +105,7 @@ export default function NowPlaying() {
             {presets.map((p) => (
               <button key={p.id} type="button" data-testid={`preset-${p.id}`} onClick={() => create(p)}
                 className="flex flex-col justify-start items-stretch text-left rounded-2xl border border-zinc-200 p-2 hover:border-brand-400 hover:bg-brand-50/40 transition-colors">
-                <div className="relative aspect-video rounded-xl overflow-hidden" style={stage}><NowPlayingView design={p} song={{ ...sampleSong(0), onAir: withoutSong(p) ? previewShow(p, onAirFor(p, values, engine)) : null }} /></div>
+                <div className="relative aspect-video rounded-xl overflow-hidden" style={stage}><NowPlayingView design={p} song={{ ...sampleSong(0), snow: snowIn(values), onAir: withoutSong(p) ? previewShow(p, onAirFor(p, values, engine)) : null }} /></div>
                 <div className="px-1.5 pt-2 pb-1">
                   <div className="text-sm font-semibold text-zinc-900">{p.name}</div>
                   <div className="text-xs text-zinc-500">{p.hint}</div>

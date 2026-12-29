@@ -7,7 +7,7 @@ import NowPlayingView from "@/components/NowPlayingView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import ShowPicker, { OneShow, useGuide } from "@/components/ShowPicker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { PHOTO_SHAPES, keepDesign, photoLook, previewShow, useEngine } from "@/lib/nowPlaying";
+import { PHOTO_SHAPES, keepDesign, photoLook, previewShow, snowIn, useEngine } from "@/lib/nowPlaying";
 
 /** Which shows are on an overlay that has the programme, or which one it is about. */
 export default function ShowsDialog({ design, onClose }) {
@@ -36,7 +36,7 @@ export default function ShowsDialog({ design, onClose }) {
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{one ? "Show" : "Shows"} on “{design.name}”</DialogTitle></DialogHeader>
         <div className="space-y-4">
-          <div className="relative overflow-hidden rounded-xl bg-zinc-700" style={{ aspectRatio: `${design.width} / ${design.height}`, maxHeight: 260, margin: "0 auto", maxWidth: "100%" }}>{shown && <NowPlayingView design={styled} song={{ onAir: shown }} />}</div>
+          <div className="relative overflow-hidden rounded-xl bg-zinc-700" style={{ aspectRatio: `${design.width} / ${design.height}`, maxHeight: 260, margin: "0 auto", maxWidth: "100%" }}>{shown && <NowPlayingView design={styled} song={{ onAir: shown, snow: snowIn(values) }} />}</div>
           {one && <Pick label="Photo" value={shape} onChange={setShape} testId="show-photo" options={PHOTO_SHAPES} />}
           {one ? <OneShow now={false} guide={guide} value={chosen} onChange={setChosen} /> : <ShowPicker guide={guide} chosen={chosen} onChange={setChosen} />}
           <div className="flex items-center justify-end gap-2">

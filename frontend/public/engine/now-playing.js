@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '12';
+  var VERSION = '13';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -421,6 +421,7 @@
    * `view` {x, y, w, h}, in pixels of the design: draw only that part, for a design that runs over several screens.
    */
   function mount(host, design, view) {
+    var snowing = null, snowLeft = 0, snowAt = 0;  // null: not told yet whether it may snow in this project
     var W, H, V, s, flakes, paths = null, shapes = {}, CX = 0, CY = 0;
     var song = null, cover = null, oldCover = null, blurs = {}, asked = 0, first = true, settled = false, songAt = -1e9;
     var onAir = null, wanted = '', people = null, peopleKey = '', peopleAsked = 0, retryAt = 0, barAt = -1e9;
@@ -1040,6 +1041,7 @@
 
     function update(v) {
       v = v || {};
+      snowing = v.snow !== false;
       var clean = function (x) { return x == null ? '' : String(x).trim(); };
       setPlaces(v.onAir);
       var next = { title: clean(v.title), artist: clean(v.artist), artwork: clean(v.artwork) };
@@ -1324,11 +1326,12 @@
         ctx.globalAlpha = 1;
       }
 
-      if (flakes.length) {
+      snowLeft = clamp(snowLeft + (snowing ? 1 : -1) * Math.min(0.1, Math.max(0, t - snowAt)), 0, 1); snowAt = t;  // it comes and goes in a second
+      if (flakes.length && snowLeft) {
         origin(k, 0, 0, k, 0, 0); ctx.fillStyle = '#fff';
         flakes.forEach(function (f) {
           var q = ((t + f.offset) / f.fall) % 1;
-          ctx.globalAlpha = f.opacity; ctx.beginPath();
+          ctx.globalAlpha = f.opacity * snowLeft; ctx.beginPath();
           ctx.arc(f.left * W + f.sway * Math.sin(q * Math.PI * 2), q * (H + 24) - 12, f.size / 2, 0, Math.PI * 2); ctx.fill();
         });
       }
@@ -1422,6 +1425,7 @@
   function songOf(design, values) {
     var out = {}, fields = (design && design.fields) || {}, v = values || {};
     ['title', 'artist', 'artwork'].forEach(function (k) { out[k] = v[(design && design.source_id) + ':' + (fields[k] || k)]; });
+    if (v['clara:snow'] === 'off') out.snow = false;  // the button for the whole project
     var content = design && design.show_source_id && design.style && design.style.content;
     if (isOneShow(design && design.style)) { out.onAir = content ? showOf(settings(design.style), v[design.show_source_id + ':programme'] || '', Date.now() / 1000) : null; return out; }
     var told = function (of) {

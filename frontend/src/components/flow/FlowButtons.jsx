@@ -4,6 +4,7 @@ import api, { apiErr } from "@/lib/api";
 import PancarteView from "@/components/PancarteView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import { Pill, Section } from "@/components/shell/Overview";
+import SnowButton from "@/components/SnowButton";
 import { useMode } from "@/lib/modes";
 import { designIn } from "@/lib/nowNext";
 
@@ -28,7 +29,7 @@ export default function FlowButtons({ flows, scenes, panById, sourceValues, onCh
   };
 
   return (
-    <Section title="Buttons" hint="Press to show, press again to take it off.">
+    <Section title="Buttons" hint="Press to show, press again to take it off." actions={<SnowButton workspaceId={list[0].workspace_id} values={sourceValues} />}>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {list.map((f) => {
           const on = f.live?.state === "live", overlay = panById[f.pancarte_ids?.[on ? f.live.pos : 0]], design = designIn(overlay);

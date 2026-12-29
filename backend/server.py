@@ -1844,6 +1844,8 @@ async def resolve_all_source_values(workspace_id: str, user: dict = Depends(allo
             if k.startswith("_"):
                 continue
             out[f"{s['id']}:{k}"] = v
+    if await db.workspaces.find_one({"id": workspace_id, "user_id": user["id"]}, {"id": 1}):
+        out[SNOW_KEY] = await _snow(user["id"], workspace_id)
     return out
 
 
@@ -2570,7 +2572,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=12"></script>
+<script src="/engine/now-playing.js?v=13"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -3649,6 +3651,21 @@ async def public_overlay_version(token: str):
     v, trig, stops, paused = await _scene_control(scene)
     return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
+SNOW_KEY = "clara:snow"  # between the values of the sources, so a page that is open follows it by itself
+
+async def _snow(owner: str, workspace_id: Optional[str]) -> str:
+    """Whether it may snow on the designs of a project: "on" or "off"."""
+    ws = await everything.workspaces.find_one({"id": workspace_id, "user_id": owner}, {"snow_off": 1}) if workspace_id else None
+    return "off" if (ws or {}).get("snow_off") else "on"
+
+@api_router.post("/snow")
+async def set_snow(body: HoldInput, user: dict = Depends(allow("air"))):
+    """The snow of all designs in this project at once. How much snow a design has stays as it is."""
+    r = await db.workspaces.update_one({"id": body.workspace_id, "user_id": user["id"]}, {"$set": {"snow_off": not body.on}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"snow": "on" if body.on else "off"}
+
 async def _scene_values(scene: dict) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     cache: Dict[str, Dict[str, Any]] = {}
@@ -3667,6 +3684,8 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         if el.get("type") in ("api_field", "image"):
             await add_key(p.get("sourceId"), p.get("fieldKey"))
         design = await design_of(el, owner)
+        if design and SNOW_KEY not in out:
+            out[SNOW_KEY] = await _snow(owner, design.get("workspace_id"))
         for key in design_keys(design) if design else ():
             await add_key(*key)
         tm = el.get("timing") or {}
@@ -4700,7 +4719,7 @@ async def _screen_state(wall: dict, screen: dict, known: str) -> dict:
     if any(i["kind"] == "programme" for i in on):
         keys.append((wall.get("show_source_id"), "programme"))
 
-    values, sources = {}, {}
+    values, sources = {SNOW_KEY: await _snow(owner, songs[0].get("workspace_id"))} if songs else {}, {}
     for sid, field in keys:
         if not sid:
             continue
@@ -4763,7 +4782,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=12"></script>
+<script src="/engine/now-playing.js?v=13"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

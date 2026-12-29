@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
 // The same number as VERSION in public/engine/now-playing.js and in the overlay page in server.py.
-export const ENGINE_VERSION = "12";
+export const ENGINE_VERSION = "13";
 
 let engine = null;
 /** The code that draws a design. The vMix page loads the same file. */
@@ -209,6 +209,8 @@ export const withoutSong = (design) => ["presenter", "next", "schedule"].include
 
 /** The programme of a source in the values of all sources. */
 export const guideIn = (values, sourceId) => values?.[`${sourceId}:programme`] || "";
+/** False when somebody turned the snow off for the whole project. */
+export const snowIn = (values) => values?.["clara:snow"] !== "off";
 /** What is on now, for a template that has no source yet. */
 export function onAirFor(preset, values, engine) {
   const key = Object.keys(values || {}).find((k) => k.endsWith(":programme") && values[k]);

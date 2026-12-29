@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { brandDesign, useBranded, useBranding } from "@/lib/branding";
-import { PRESETS, SONG_SOURCES, comingShows, ensureShowSource, guideIn, photoLook, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
+import { PRESETS, SONG_SOURCES, comingShows, ensureShowSource, guideIn, photoLook, presenterStart, previewShow, sampleSong, snowIn, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { introStart } from "@/lib/nowPlayingEdit";
 import { moveWithTemplate } from "@/lib/nowNext";
@@ -282,7 +282,7 @@ export default function NowPlayingEditor() {
   const coming = one || s.content === "song" || s.content === "schedule" ? [] : comingShows(guide).filter((x, i, all) => all.findIndex((y) => y.show === x.show && y.presenter === x.presenter) === i);
   const example = coming.find((x) => x.show + x.presenter === trying);
   const station = !presenterLive && engine.isStation(onAir.onAir), onNow = presenterLive || !!onAir.onAir?.show;
-  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, example) };
+  const song = { ...(sample === null && hasLive ? onAir : sampleSong(sample || 0)), snow: snowIn(values), onAir: s.content === "song" || !values ? null : previewShow(design, onAir.onAir, example) };
   const choose = async (content) => {
     let show_source_id = design.show_source_id || "";
     if (content !== "song" && !sources.some((x) => x.id === show_source_id)) {
@@ -467,6 +467,7 @@ export default function NowPlayingEditor() {
               {range("glow", "Glow", "", 0.01)}
               <Toggle label="Shadow behind the cover" checked={s.shadow} onChange={(v) => set({ shadow: v })} />
               {range("snow", "Snow", "", 5)}
+              {!snowIn(values) && <p className="text-xs text-amber-700">The snow is off for the whole project now. Turn it on again on the <Link to="/overlays" className="font-medium underline">Overlays</Link> page.</p>}
               <Toggle label="Accent colour from the cover" checked={s.accentCover} onChange={(v) => set({ accentCover: v })} />
               <Color label={s.accentCover ? "Accent without a cover" : "Accent colour"} value={s.accent} onChange={(v) => set({ accent: v })} />
               <Pick label="Background" value={s.background} onChange={(v) => set({ background: v })} testId="np-background" options={[["none", "Transparent"], ["color", "Colour"], ["cover", "Blurred cover"]]} />

@@ -2,13 +2,13 @@ import { Pick } from "@/components/fields";
 import NowPlayingView from "@/components/NowPlayingView";
 import ShowPicker, { useGuide } from "@/components/ShowPicker";
 import { placeFor, withShows } from "@/lib/nowNext";
-import { PHOTO_SHAPES, onAirFor, previewShow, useEngine } from "@/lib/nowPlaying";
+import { PHOTO_SHAPES, onAirFor, previewShow, snowIn, useEngine } from "@/lib/nowPlaying";
 
 // Once, or every preview would start again at each key press.
 const songs = {};
-const songFor = (p, onAir) => {
-  const key = p.style.content + JSON.stringify(onAir || "");
-  return (songs[key] = songs[key] || { onAir: previewShow(p, onAir) });
+const songFor = (p, onAir, snow) => {
+  const key = p.style.content + JSON.stringify(onAir || "") + snow;
+  return (songs[key] = songs[key] || { onAir: previewShow(p, onAir), snow });
 };
 const ONLY = "none";
 
@@ -28,7 +28,7 @@ export default function TemplateSetup({ workspace, presets, preset, onPreset, sh
             <button key={p.id} type="button" aria-pressed={preset.id === p.id} title={p.hint} onClick={() => onPreset(p)} data-testid={`template-${p.id}`}
               className={`rounded-2xl border p-1.5 text-left ${preset.id === p.id ? "border-brand-500 bg-brand-50" : "border-zinc-200 hover:bg-zinc-50"}`}>
               <span className="relative block aspect-video overflow-hidden rounded-xl bg-zinc-700">
-                <span className="absolute" style={{ left: `${box.x / 19.2}%`, top: `${box.y / 10.8}%`, width: `${box.w / 19.2}%`, height: `${box.h / 10.8}%` }}><NowPlayingView design={styled(p)} song={songFor(p, onAirFor(styled(p), values, engine))} /></span>
+                <span className="absolute" style={{ left: `${box.x / 19.2}%`, top: `${box.y / 10.8}%`, width: `${box.w / 19.2}%`, height: `${box.h / 10.8}%` }}><NowPlayingView design={styled(p)} song={songFor(p, onAirFor(styled(p), values, engine), snowIn(values))} /></span>
               </span>
               <span className="block px-1 pb-0.5 pt-1.5 text-[13px] font-medium text-zinc-900">{p.name}</span>
             </button>

@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { toast } from "sonner";
 import { CalendarDays, Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
 import TemplateSetup from "@/components/flow/TemplateSetup";
+import SnowButton from "@/components/SnowButton";
 import ShowsDialog from "@/components/ShowsDialog";
 import { PageTabs } from "@/components/shell/PageHeader";
 import { newCanvas, useBranded, useBranding } from "@/lib/branding";
@@ -136,6 +137,7 @@ export default function Pancartes() {
   return (
     <AppLayout title="Overlays" subtitle={`${items.length} overlay design(s) · each with its own vMix link, reusable across flows & scenes`}
       actions={<div className="flex items-center gap-2">
+        <SnowButton workspaceId={current} values={sourceValues} />
         <SecondaryButton icon={Music} data-testid="np-template-btn" onClick={() => nav("/now-playing")}>Now playing designs</SecondaryButton>
         <PrimaryButton icon={Plus} data-testid="new-pancarte-btn" onClick={() => setOpen(true)}>New overlay</PrimaryButton>
       </div>}>

@@ -42,7 +42,7 @@ def test_a_tv_is_connected_with_its_code(api, victim, attacker, song):
 
     d = ask(tv, key)
     assert d["config"]["screen_id"] == "s1" and d["config"]["wall"]["items"][0]["kind"] == "cover"
-    assert d["values"] == {f"{song}:title": "Song", f"{song}:artist": "Band", f"{song}:artwork": "https://x.test/c.jpg"}
+    assert d["values"] == {f"{song}:title": "Song", f"{song}:artist": "Band", f"{song}:artwork": "https://x.test/c.jpg", "clara:snow": "on"}
     assert "only right" not in str(d) and "user_id" not in str(d)
     assert "config" not in ask(tv, key, d["v"])
     [row] = victim.get(f"/api/screens/{wall['id']}/tvs").json()
@@ -134,7 +134,7 @@ def test_a_free_layout_shows_only_what_belongs_to_its_owner(api, victim, attacke
     assert a["_design"]["style"] == {"bgColor": "#123456"} and b["text"] == "{title}"
     assert own["values"][f"{song}:title"] == "Song"
     other = seen(attacker, source_id=song, show_source_id=song)
-    assert "_design" not in other["config"]["wall"]["items"][0]["parts"][0] and not any(other["values"].values())
+    assert "_design" not in other["config"]["wall"]["items"][0]["parts"][0] and not any(v for k, v in other["values"].items() if k != "clara:snow")
     bad = [part("a", "black"), part("a", "free"), part("a", "text", color="red;x"), part("a", "box", x=1e9)]
     assert all(victim.post("/api/screens", json={"name": "x", "items": [item("free", parts=[p])]}).status_code == 422 for p in bad)
 

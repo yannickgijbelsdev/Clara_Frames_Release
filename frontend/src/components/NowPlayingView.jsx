@@ -28,9 +28,9 @@ export default function NowPlayingView({ design, song, hold: held = null, viewRe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine]);
   useEffect(() => { view.current?.setDesign(design); }, [design, engine]);
-  const { title, artist, artwork, onAir } = song || {};
+  const { title, artist, artwork, onAir, snow } = song || {};
   const live = onAir ? JSON.stringify(onAir) : "";
-  useEffect(() => { view.current?.update({ title, artist, artwork, onAir: live ? JSON.parse(live) : null }); }, [title, artist, artwork, live, engine]);
+  useEffect(() => { view.current?.update({ title, artist, artwork, onAir: live ? JSON.parse(live) : null, snow }); }, [title, artist, artwork, live, snow, engine]);
   useEffect(() => { view.current?.hold(held); }, [held, engine]);
 
   const k = Math.min(room.w / design.width, room.h / design.height) || 0;

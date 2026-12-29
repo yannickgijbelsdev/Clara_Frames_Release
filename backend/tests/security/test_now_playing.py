@@ -35,7 +35,7 @@ def test_design_on_its_own(api, victim, song):
     assert "</script><script>alert(1)" not in html and "user_id" not in scene_in(html)
     scene = scene_in(html)
     assert (scene["width"], scene["height"], scene["elements"][0]["_design"]["style"]["shape"]) == (800, 200, "vinyl")
-    assert anyone.get(f"{base}/values.json").json() == {f"{song}:title": "Song", f"{song}:artist": "Band", f"{song}:artwork": "https://x.test/c.jpg"}
+    assert anyone.get(f"{base}/values.json").json() == {f"{song}:title": "Song", f"{song}:artist": "Band", f"{song}:artwork": "https://x.test/c.jpg", "clara:snow": "on"}
     before = anyone.get(f"{base}/version").json()["v"]
     assert victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song}).status_code == 200
     assert anyone.get(f"{base}/version").json()["v"] > before
@@ -150,10 +150,10 @@ def test_presenter_on_the_page(api, victim, attacker, song, monkeypatch):
     assert f"{src['id']}:next_show" in anyone.get(f"{base}/values.json").json()
     assert "np_next_show" in anyone.get(f"/api/public/scene/{s['public_token']}/data.json").json()[0]
     victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "schedule"}})
-    assert set(anyone.get(f"{base}/values.json").json()) == {f"{src['id']}:programme"}
+    assert set(anyone.get(f"{base}/values.json").json()) == {f"{src['id']}:programme", "clara:snow"}
     # Only the song: nothing about the presenter goes out
     victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song, "show_source_id": src["id"], "style": {"content": "song"}})
-    assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork"}
+    assert set(anyone.get(f"{base}/values.json").json()) == {f"{song}:title", f"{song}:artist", f"{song}:artwork", "clara:snow"}
     theirs = make(attacker, show_source_id=src["id"], style={"content": "both"})
     assert "Ann" not in anyone.get(f"/api/public/now-playing/{theirs['public_token']}/values.json").text
 
@@ -227,3 +227,19 @@ def test_the_first_overlays_of_a_show_get_the_circle_once(victim):
     victim.put(f"/api/now-playing/{a}", json={"name": "n", "style": style})
     run(server.round_show_photos())
     assert got(a) == style
+
+
+def test_the_snow_button_reaches_every_open_page(api, victim, attacker):
+    ws = victim.post("/api/workspaces", json={"name": "Snow"}).json()["id"]
+    d = victim.post("/api/now-playing", json={"name": "n", "workspace_id": ws, "style": {"snow": 55}}).json()
+    pan = victim.post("/api/pancartes", json={"name": "p", "workspace_id": ws, "elements": [{"id": "a", "type": "now_playing", "x": 0, "y": 0, "w": 9, "h": 9, "props": {"designId": d["id"]}}]}).json()
+    seen = lambda: [api.session().get(f"/api/public/{kind}/{token}/values.json").json()["clara:snow"] for kind, token in (("now-playing", d["public_token"]), ("overlay", pan["public_token"]))] \
+        + [victim.get(f"/api/sources/values?workspace_id={ws}").json()["clara:snow"]]
+    assert seen() == ["on"] * 3
+    assert attacker.post("/api/snow", json={"workspace_id": ws, "on": False}).status_code == 404
+    assert api.session().post("/api/snow", json={"workspace_id": ws, "on": False}).status_code in (401, 403)
+    assert victim.post("/api/snow", json={"workspace_id": ws, "on": False}).json() == {"snow": "off"}
+    assert seen() == ["off"] * 3
+    assert victim.get(f"/api/now-playing/{d['id']}").json()["style"]["snow"] == 55
+    victim.post("/api/snow", json={"workspace_id": ws, "on": True})
+    assert seen() == ["on"] * 3
