@@ -58,6 +58,18 @@
   .row em { margin-left: auto; font-style: normal; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .row::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
   .row.wait::before { background: var(--amber); }
+  .small { border: 0; background: none; font: inherit; font-weight: 600; color: var(--text); padding: 6px 10px; border-radius: 10px; cursor: pointer; }
+  .small:hover:enabled { background: var(--well); }
+  .small:focus-visible, .choice:focus-visible { outline: 3px solid var(--glow); outline-offset: 1px; }
+  dialog { width: min(360px, calc(100vw - 40px)); padding: 18px; border: 0; border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px rgba(15, 23, 42, .35); }
+  dialog::backdrop { background: rgba(15, 23, 42, .45); }
+  .choice { display: flex; width: 100%; margin-top: 8px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--well); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .choice:hover:enabled { background: color-mix(in srgb, var(--glow) 18%, var(--well)); }
+  .choice:disabled { cursor: default; }
+  .choice em { margin-left: auto; font-style: normal; font-weight: 500; color: var(--soft); }
+  .choice.has em { color: var(--green); }
+  #said { min-height: 20px; margin-top: 10px; }
+  .end { margin-top: 6px; text-align: right; }
   footer { margin-top: auto; color: var(--soft); font-size: 12px; text-align: center; }
   [hidden] { display: none !important; }
 </style>
@@ -83,7 +95,18 @@
     <div class="rows" id="rows"></div>
   </section>
 
-  <footer id="foot">Keep this window open or minimised. Closing it stops the Studio.</footer>
+  <footer id="foot">Keep this window open or minimised. Closing it stops the Studio.<br>
+    <button class="small" id="shortcut" hidden>Make a shortcut</button></footer>
+
+  <dialog id="places" aria-labelledby="places-title">
+    <h2 id="places-title">Make a shortcut</h2>
+    <p>Where do you want to start Clara Frames Studio from?</p>
+    <button class="choice" data-place="desktop">Desktop<em></em></button>
+    <button class="choice" data-place="start">Start menu<em></em></button>
+    <button class="choice" data-place="elsewhere">Another folder<em>Choose</em></button>
+    <p id="said" role="status"></p>
+    <div class="end"><button class="small" id="close">Close</button></div>
+  </dialog>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -108,6 +131,12 @@ function show(s) {
   put($("title"), title);
   put($("text"), text(s));
   if (s.link === "stopped") { $("pill").hidden = true; $("rows").replaceChildren(); $("picture").hidden = true; return; }
+  $("shortcut").hidden = !s.shortcuts;
+  for (const place of s.shortcuts ? ["desktop", "start"] : []) {
+    const button = document.querySelector(`[data-place=${place}]`);
+    button.classList.toggle("has", s.shortcuts[place]);
+    put(button.querySelector("em"), s.shortcuts[place] ? "Already there" : "Add");
+  }
   put($("project"), s.project || "Clara Frames");
   put($("version"), `Version ${s.version}`);
   $("open").href = `${s.url}/studio`;
@@ -141,6 +170,21 @@ async function look() {
 }
 $("picture").onload = () => { $("picture").hidden = false; };
 $("picture").onerror = () => { $("picture").hidden = true; };
+
+$("shortcut").onclick = () => { put($("said"), ""); $("places").showModal(); };
+$("close").onclick = () => $("places").close();
+document.querySelectorAll(".choice").forEach((button) => {
+  button.onclick = async () => {
+    const all = document.querySelectorAll(".choice");
+    all.forEach((b) => { b.disabled = true; });
+    put($("said"), "");
+    try {
+      const answer = await (await fetch(`/shortcut/${button.dataset.place}`, { method: "POST", headers: { "X-Studio": "1" } })).json();
+      put($("said"), answer.error || (answer.made ? "The shortcut is there." : ""));
+    } catch { put($("said"), "That did not work. Try again."); }
+    all.forEach((b) => { b.disabled = false; });
+  };
+});
 look();
 </script>
 </body>

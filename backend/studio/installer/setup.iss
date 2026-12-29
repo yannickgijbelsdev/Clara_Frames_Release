@@ -32,10 +32,22 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl"
 
 [CustomMessages]
+en.Shortcuts=Make a shortcut:
+nl.Shortcuts=Maak een snelkoppeling:
+en.OnDesktop=On the desktop
+nl.OnDesktop=Op het bureaublad
+en.InStartMenu=In the Start menu
+nl.InStartMenu=In het startmenu
 en.Running=Clara Frames Studio is still running. Close its window first, then press Retry. A running broadcast stops when you close it.
 nl.Running=Clara Frames Studio staat nog open. Sluit eerst dat venster en druk dan op Opnieuw. Een lopende uitzending stopt als je het sluit.
 
+[Tasks]
+Name: "desktop"; Description: "{cm:OnDesktop}"; GroupDescription: "{cm:Shortcuts}"
+Name: "startmenu"; Description: "{cm:InStartMenu}"; GroupDescription: "{cm:Shortcuts}"
+
 [InstallDelete]
+Type: files; Name: "{userdesktop}\{#Name}.lnk"; Tasks: not desktop
+Type: files; Name: "{userprograms}\{#Name}.lnk"; Tasks: not startmenu
 ; The files of the previous version, and those of the installation with scripts from before 0.14.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\clara_studio"
@@ -50,8 +62,10 @@ Type: dirifempty; Name: "{localappdata}\{#Name}"
 Source: "app\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#Name}"; Filename: "{app}\{#Name}.exe"; AppUserModelID: "Koodh.ClaraFramesStudio"
-Name: "{userdesktop}\{#Name}"; Filename: "{app}\{#Name}.exe"; AppUserModelID: "Koodh.ClaraFramesStudio"
+; The program copies the first one when somebody asks for a shortcut in its window.
+Name: "{app}\{#Name}"; Filename: "{app}\{#Name}.exe"; WorkingDir: "{app}"; AppUserModelID: "Koodh.ClaraFramesStudio"
+Name: "{userprograms}\{#Name}"; Filename: "{app}\{#Name}.exe"; AppUserModelID: "Koodh.ClaraFramesStudio"; Tasks: startmenu
+Name: "{userdesktop}\{#Name}"; Filename: "{app}\{#Name}.exe"; AppUserModelID: "Koodh.ClaraFramesStudio"; Tasks: desktop
 
 [Run]
 Filename: "{app}\{#Name}.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
@@ -60,6 +74,10 @@ Filename: "{app}\{#Name}.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags:
 ; What Python writes itself. The settings and recordings of the user are somewhere else and stay.
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\clara_studio"
+; Shortcuts that were made in the window of the program.
+Type: files; Name: "{userdesktop}\{#Name}.lnk"
+Type: files; Name: "{userprograms}\{#Name}.lnk"
+Type: files; Name: "{app}\shortcuts.txt"
 
 [Code]
 function Closed: Boolean;
@@ -81,4 +99,15 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := Closed;
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Made: TArrayOfString;
+  I: Integer;
+begin
+  if (Step = usUninstall) and LoadStringsFromFile(ExpandConstant('{app}\shortcuts.txt'), Made) then
+    for I := 0 to GetArrayLength(Made) - 1 do
+      if ExtractFileName(Made[I]) = '{#Name}.lnk' then
+        DeleteFile(Made[I]);
 end;

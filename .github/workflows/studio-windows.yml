@@ -31,6 +31,10 @@ jobs:
           foreach ($folder in "Programs", "Desktop") {
             if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath($folder)) "Clara Frames Studio.lnk"))) { throw "No shortcut in $folder" }
           }
+          # A new version without a shortcut on the desktop. The program puts it back in the test.
+          $p = Start-Process installer\out\Clara-Frames-Studio-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /TASKS=startmenu" -Wait -PassThru
+          if ($p.ExitCode) { throw "The second installation stopped with $($p.ExitCode)" }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "Clara Frames Studio.lnk")) { throw "The shortcut on the desktop is still there" }
       - name: Test
         run: |
           choco install ffmpeg -y --no-progress | Out-Null
@@ -48,6 +52,9 @@ jobs:
           Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
           for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
           if (Test-Path $app) { Get-ChildItem $app -Recurse | Select-Object -First 20 FullName; throw "Files stay behind" }
+          foreach ($folder in [Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"), "$env:PUBLIC\Clara tëst") {
+            if (Test-Path (Join-Path $folder "Clara Frames Studio.lnk")) { throw "A shortcut stays behind in $folder" }
+          }
       - name: Keep the installer and the picture of the window
         if: always()
         uses: actions/upload-artifact@v4

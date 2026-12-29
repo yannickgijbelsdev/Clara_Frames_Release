@@ -10,6 +10,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from . import __version__
 from .config import PORT, allowed_origins
 from .engine import Engine, Problem
+from .window import shortcuts
 
 log = logging.getLogger("studio")
 
@@ -32,6 +33,7 @@ class Server:
         self.changed = asyncio.Event()
         self.loop = None
         self.on_show = None     # brings the window to the front
+        self.on_folder = None   # lets the user choose a folder
 
     def app(self) -> web.Application:
         app = web.Application()
@@ -40,6 +42,7 @@ class Server:
         app.router.add_get("/status", self.status)
         app.router.add_get("/picture.jpg", self.picture)
         app.router.add_post("/show", self.show)
+        app.router.add_post("/shortcut/{place}", self.shortcut)
         app.router.add_get("/ws", self.ws)
         app.on_startup.append(self._startup)
         app.on_shutdown.append(self._shutdown)
@@ -80,13 +83,34 @@ class Server:
             raise web.HTTPNotFound()
         return web.Response(body=self.engine.picture, content_type="image/jpeg", headers=PRIVATE)
 
-    async def show(self, request):
+    def _check_change(self, request):
         self._check(request)
         if "X-Studio" not in request.headers:   # a browser does not let another website send this
             raise web.HTTPForbidden()
+
+    async def show(self, request):
+        self._check_change(request)
         if self.on_show:
             await asyncio.to_thread(self.on_show)
         return web.Response()
+
+    async def shortcut(self, request):
+        """Makes a shortcut to the program. Elsewhere: in a folder that the user chooses in a window of Windows."""
+        self._check_change(request)
+        place = request.match_info["place"]
+        try:
+            if place in shortcuts.FOLDERS:
+                await asyncio.to_thread(shortcuts.make_in, place)
+            elif place == "elsewhere" and self.on_folder:
+                where = await asyncio.to_thread(self.on_folder)
+                if not where:
+                    return web.json_response({"made": False}, headers=PRIVATE)
+                await asyncio.to_thread(shortcuts.make_elsewhere, where)
+            else:
+                raise web.HTTPNotFound()
+        except Problem as e:
+            return web.json_response({"made": False, "error": str(e)}, headers=PRIVATE)
+        return web.json_response({"made": True}, headers=PRIVATE)
 
     def busy(self) -> bool:
         return self.engine.on_air or bool(self.engine.clips.now)
@@ -105,7 +129,7 @@ class Server:
             "version": __version__, "project": engine.conf["project"] if link else "", "page_open": bool(self.clients),
             "url": link["url"] if link else "https://frames.koodh.com",
             "link": "none" if not link else "waiting" if reached is None else "connected" if reached else "lost",
-            "outputs": outputs}, headers=PRIVATE)
+            "shortcuts": await asyncio.to_thread(shortcuts.state), "outputs": outputs}, headers=PRIVATE)
 
     async def ws(self, request):
         if not self._allowed_host(request) or request.headers.get("Origin") not in allowed_origins():

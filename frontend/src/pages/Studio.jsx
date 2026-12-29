@@ -19,7 +19,7 @@ import LiveCamera from "@/components/LiveCamera";
 import OperatorPanels from "@/components/OperatorPanels";
 import { useAuth } from "@/context/AuthContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
-import { useLevel, useProcessing, useLivePicture, useStudio } from "@/lib/studio";
+import { isNewer, useLevel, useProcessing, useLivePicture, useStudio } from "@/lib/studio";
 import { duration, OUTPUT_STATE, run, SERVERS } from "@/lib/broadcast";
 import { toast } from "sonner";
 import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
@@ -706,7 +706,7 @@ export default function Studio({ operator = false }) {
       <h2 className="mb-3 mt-9 text-[15px] font-semibold text-zinc-900">On this computer</h2>
       {!online ? (status === "connecting" ? null : <div className="space-y-5">{operator && <LiveCamera />}<Install /></div>) : (
         <div className="space-y-7">
-          {newest && version && newest !== version && (
+          {newest && version && isNewer(newest, version) && (
             <div className="clara-card flex flex-wrap items-center gap-3 px-5 py-3 text-sm text-zinc-600">
               <span className="mr-auto">There is a new version of Clara Frames Studio ({newest}). Install it when you are not broadcasting.</span>
               <a href={download} download><SecondaryButton>Download</SecondaryButton></a>

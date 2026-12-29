@@ -96,6 +96,11 @@ def _window(service: Service, server):
         window.show()
     server.on_show = to_front
 
+    def choose_folder():
+        chosen = window.create_file_dialog(webview.FileDialog.FOLDER)
+        return Path(chosen[0]) if chosen else None
+    server.on_folder = choose_folder
+
     def follow():
         service.ready.wait()
         if service.error:

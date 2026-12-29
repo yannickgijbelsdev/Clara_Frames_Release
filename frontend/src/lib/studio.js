@@ -124,3 +124,10 @@ export function useLivePicture(name) {
   }, [name]);
   return [ref, has];
 }
+
+/** Is version `a` ("0.15.0") newer than `b`? */
+export function isNewer(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  const i = x.findIndex((n, k) => n !== (y[k] || 0));
+  return i >= 0 && x[i] > (y[i] || 0);
+}

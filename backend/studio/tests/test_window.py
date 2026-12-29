@@ -13,6 +13,8 @@ import pytest
 from PIL import ImageGrab
 
 from clara_studio.config import PORT
+from clara_studio.problem import Problem
+from clara_studio.window import shortcuts
 from test_server import run
 
 SECRET_KEY = "cfstudio_secret"
@@ -68,6 +70,47 @@ def test_the_status_tells_the_truth_and_no_secrets(tmp_path):
     run(tmp_path, scenario)
 
 
+def test_shortcuts(tmp_path, monkeypatch):
+    app, desktop, other = (tmp_path / n for n in ("app", "desktop", "Clara tëst"))
+    for f in (app, desktop, other):
+        f.mkdir()
+    (app / shortcuts.NAME).write_bytes(b"link")
+    monkeypatch.setattr(shortcuts, "APP", app)
+    monkeypatch.setattr(shortcuts, "folder", lambda place: desktop)
+    chosen = [other, other, None, tmp_path / "gone"]
+
+    async def scenario(session, url):
+        base = url.removesuffix("/ws")
+        run.server.on_folder = lambda: chosen.pop(0)
+
+        async def ask(place, **headers):
+            async with session.post(f"{base}/shortcut/{place}", headers=headers) as r:
+                return await r.json() if r.status == 200 else r.status
+        ok = {"X-Studio": "1"}
+        assert await ask("desktop") == 403 and await ask("desktop", Host="evil.example", **ok) == 403
+        assert not list(desktop.iterdir())
+        assert await ask("desktop", **ok) == {"made": True}
+        assert (desktop / shortcuts.NAME).read_bytes() == b"link"
+        assert await ask("elsewhere", **ok) == await ask("elsewhere", **ok) == {"made": True}
+        assert await ask("elsewhere", **ok) == {"made": False}      # cancelled
+        assert "another" in (await ask("elsewhere", **ok))["error"]
+        assert await ask("nowhere", **ok) == 404
+        assert (app / shortcuts.MADE).read_text("utf-8-sig").splitlines() == [str(other / shortcuts.NAME)]
+    run(tmp_path, scenario)
+
+
+@pytest.mark.skipif("CLARA_STUDIO_APP" not in os.environ, reason="needs the installed program")
+def test_a_shortcut_elsewhere_on_windows(monkeypatch):
+    """The workflow looks if uninstalling removes it."""
+    monkeypatch.setattr(shortcuts, "APP", Path(os.environ["CLARA_STUDIO_APP"]))
+    where = Path(os.environ["PUBLIC"]) / "Clara tëst"
+    where.mkdir(exist_ok=True)
+    shortcuts.make_elsewhere(where)
+    assert (where / shortcuts.NAME).exists()
+    with pytest.raises(Problem):
+        shortcuts.make_elsewhere(where / "gone")
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the window is for Windows")
 def test_the_window_on_windows(tmp_path):
     """Starts the program like the shortcut does, takes a picture of it and closes it."""
@@ -118,6 +161,11 @@ def test_the_window_on_windows(tmp_path):
         assert start().wait(20) == 0    # only shows the first one
         time.sleep(5)
         assert status() and user32.FindWindowW(None, "Clara Frames Studio") == window.value
+        # The shortcut on the desktop is not there now: see the workflow.
+        assert status()["shortcuts"] == {"desktop": False, "start": True}
+        request = urllib.request.Request(f"http://127.0.0.1:{PORT}/shortcut/desktop", b"", headers={"X-Studio": "1"})
+        assert json.load(urllib.request.urlopen(request, timeout=10)) == {"made": True}
+        assert status()["shortcuts"] == {"desktop": True, "start": True}
         user32.PostMessageW(window, 0x10, 0, 0)
         wait(lambda: not status() and not user32.FindWindowW(None, "Clara Frames Studio"), 30)
         print(f"The page was there after {looks[-1][0]} seconds")
