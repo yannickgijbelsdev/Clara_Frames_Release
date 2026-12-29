@@ -22,12 +22,14 @@ from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
 from .problem import Problem
 from .processing import BLOCK, LATENCY, RATE, Processor
 from .runner import CLOCK, Runner, peaks
+from .sharing import Sharing, place
 from .sources import AUDIO_CAPS, Source
 from .vmix import HOST, Vmix
 
 log = logging.getLogger("studio")
 
 MAX_INPUTS, MAX_OVERLAYS = 10, 4
+MOST_DELAY = 3000   # milliseconds that the sound of an input can wait
 MIX_LATENCY = 80 * Gst.MSECOND
 KINDS = ("camera", "audio", "ndi", "sdi", "url", "test")
 OUTPUTS = ("rtmp", "srt", "clara", "record", "ndi", "sdi")
@@ -72,7 +74,7 @@ class Program(Runner):
             f"audiotestsrc is-live=true wave=silence ! {AUDIO_CAPS} ! queue ! amix. "]
         for i in range(MAX_INPUTS):
             parts.append(f"appsrc name=v{i} is-live=true format=time max-buffers=4 leaky-type=downstream ! mix. "
-                         f"appsrc name=a{i} is-live=true format=time max-buffers=200 leaky-type=downstream ! amix. ")
+                         f"appsrc name=a{i} is-live=true format=time max-bytes=0 max-time={(MOST_DELAY + 1000) * Gst.MSECOND} leaky-type=downstream ! amix. ")
         for i in range(MAX_OVERLAYS):
             parts.append(f"appsrc name=o{i} is-live=true format=time max-buffers=4 leaky-type=downstream ! mix. ")
         pipeline = Gst.parse_launch("".join(parts))
@@ -189,6 +191,7 @@ class Engine:
         self.reporter = Reporter(self)
         self.vmix = Vmix(self)
         self.clips = Clips(self)
+        self.sharing = Sharing(self)
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -207,6 +210,7 @@ class Engine:
         self.reporter.start()
         self.vmix.start()
         self.clips.start()
+        self.sharing.start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
@@ -248,6 +252,7 @@ class Engine:
                 self.encoder.start()
 
     def stop(self):
+        self.sharing.stop()
         self.clips.stop()
         with self.lock:
             self._mixing.set()
@@ -275,6 +280,8 @@ class Engine:
         slot.owner = spec["id"]
         source = Source(self, spec, slot)
         self.sources[spec["id"]] = source
+        if not source.remote:
+            self.sharing.release(spec)
         source.start()
 
     def _close(self, source_id):
@@ -297,12 +304,15 @@ class Engine:
         return spec
 
     # -- inputs
-    def add_input(self, kind, name, device=None, device_id=None, **_):
+    def add_input(self, kind, name, device=None, device_id=None, computer=None, **_):
         if kind not in KINDS:
             raise Problem("Unknown kind of input")
         spec = {"id": uuid.uuid4().hex, "kind": kind, "name": text(name) or "Input", "volume": 1.0, "muted": False,
                 "follow": kind != "audio", "delay_ms": 0}
-        if kind in ("camera", "audio"):
+        if computer:
+            found = self.sharing.remote(computer, device_id)
+            spec.update(kind=found["kind"], computer=computer, device_id=device_id, follow=found["kind"] != "audio")
+        elif kind in ("camera", "audio"):
             if not isinstance(device_id, str):
                 raise Problem("Choose a device")
             spec["device_id"] = device_id
@@ -316,8 +326,8 @@ class Engine:
                 raise Problem("The address must start with rtsp://, srt://, rtmp:// or https://")
             spec["device"] = url
         with self.lock:
-            same = [s for s in self.conf["inputs"] if s["kind"] == kind and kind not in ("test", "url")
-                    and (s.get("device_id"), s.get("device")) == (spec.get("device_id"), spec.get("device"))]
+            same = [s for s in self.conf["inputs"] if (s.get("computer"), place_of(s)) == (spec.get("computer"), place_of(spec))
+                    and (computer or kind not in ("test", "url"))]
             if same:
                 raise Problem(f"This is already in the studio as {same[0]['name']}")
             self._open(spec, self.program.slots)
@@ -333,7 +343,7 @@ class Engine:
             if "volume" in changes:
                 spec["volume"] = clamp(changes["volume"], 0, 2)
             if "delay_ms" in changes:
-                spec["delay_ms"] = int(clamp(changes["delay_ms"], 0, 1000))
+                spec["delay_ms"] = int(clamp(changes["delay_ms"], 0, MOST_DELAY))
             for flag in ("muted", "follow"):
                 if flag in changes:
                     spec[flag] = bool(changes[flag])
@@ -598,7 +608,7 @@ class Engine:
             passed, last = now - last, now
             step = passed / self._fade if self._fade else 1
             sound_step = passed / max(self._fade, 0.03)  # a few hundredths, so a cut does not click
-            if awake != (self.on_air or self.conf["clips"]["on"]):
+            if awake != (self.on_air or self.conf["clips"]["on"] or bool(self.sharing.shares)):
                 awake = not awake
                 keep_awake(awake)
             covered = self._gains.get(self.live, [0, 0])[0] >= 1
@@ -713,7 +723,7 @@ class Engine:
             if id in self.outputs:
                 return
             if spec["kind"] == "sdi" and any(
-                    s["kind"] == "sdi" and s["device"] == spec["device"] for s in self.conf["inputs"]):
+                    s["kind"] == "sdi" and not s.get("computer") and s["device"] == spec["device"] for s in self.conf["inputs"]):
                 raise Problem("This SDI connection is already used as an input")
             output = (ClaraOutput(self, spec, self._clara_key(spec["site"])) if spec["kind"] == "clara"
                       else Output(self, spec))
@@ -721,6 +731,7 @@ class Engine:
                 self.encoder = Encoder(self)
                 self.encoder.start()
             self.outputs[id] = output
+            self.sharing.release(spec)
             output.start()
             self.outputs_running = tuple(self.outputs.values())
             self.on_change()
@@ -797,6 +808,18 @@ class Engine:
             self.conf["project"] = text(name, 100)
             self._save()
 
+    def set_share(self, on):
+        """May other computers of this account use the cameras and microphones of this one?"""
+        with self.lock:
+            self.conf["share"] = bool(on)
+            self._save()
+
+    def rename_computer(self, name):
+        """Another computer with a Studio has the same name."""
+        with self.lock:
+            self.conf["computer"] = name
+            self._save()
+
     def forget_frames(self, key):
         with self.lock:
             if self.conf["frames"] and self.conf["frames"]["key"] == key:
@@ -849,6 +872,8 @@ class Engine:
             "vmix": self.vmix.state(),
             "paused_until": self._manual_time + conf["talk"]["after_cut"] if self.hands_on else None,
             "frames": conf["frames"] and conf["frames"]["account"], "project": conf["project"],
+            "computer": self.reporter.computer, "studios": self.sharing.others,
+            "share": self.sharing.on, "sending": self.sharing.sending,
             "devices": self.device_list, "can": self.capabilities,
         }
 
@@ -858,6 +883,10 @@ class Engine:
         out["processing"] = self.program.sound.stats if self.program and self.conf["processing"].get("on") else {}
         out.update({i: [db] for i, db in self.vmix_levels.items()})
         return out
+
+
+def place_of(spec: dict) -> str:
+    return spec["device_id"] if spec.get("computer") else place(spec)
 
 
 def auto_cut_rules(rules: dict, sounds: set, cameras: set, links=None, wide=None, min_shot=None, threshold=None, fade=None, **_) -> dict:

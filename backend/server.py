@@ -50,6 +50,7 @@ from pymongo.errors import DuplicateKeyError
 
 import cloud
 import noxdock
+import feeds
 import scope
 import shows
 from studio.clara_studio import processing as sound_processing
@@ -4132,6 +4133,8 @@ STUDIO_KEY_PREFIX = "cfst_"
 MAX_STUDIO_KEYS = 20
 STUDIO_SILENT = 15  # seconds without news before a studio counts as off
 
+Computer = Annotated[str, Query(max_length=200)]
+
 class StudioItem(BaseModel):
     id: str = Field(max_length=200)
     name: str = Field(default="", max_length=300)
@@ -4143,8 +4146,16 @@ class StudioCan(BaseModel):
     outputs: List[StudioItem] = Field([], max_length=100)
     vmix: Optional[List[StudioItem]] = Field(None, max_length=1000)  # None: not connected with vMix
 
+class StudioSource(BaseModel):
+    """A camera, SDI input, NDI source, stream or microphone that another Studio of the account may use."""
+    id: str = Field(min_length=1, max_length=500)
+    name: str = Field(default="", max_length=300)
+    kind: Literal["camera", "sdi", "ndi", "url", "test", "audio"]
+
 class StudioLive(BaseModel):
     computer: str = Field(default="", max_length=200)
+    studio: str = Field(default="", max_length=64)  # tells two computers with the same name apart
+    sources: Optional[List[StudioSource]] = Field(None, max_length=200)  # None: a Studio that can't share them
     camera: Optional[str] = Field(default=None, max_length=200)  # None: black
     next: Optional[str] = Field(default=None, max_length=200)
     on_air: bool = False
@@ -4182,11 +4193,53 @@ async def _is_watched(user: dict, computer: str) -> bool:
 @api_router.post("/studio/live")
 async def studio_live(body: StudioLive, user: dict = Depends(get_studio_user)):
     """The answer tells if someone looks, so the Studio only sends pictures when it has a use."""
+    mine = {"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}
+    if body.studio and await db.studio_live.find_one({**mine, "computer": body.computer, "studio": {"$nin": [None, "", body.studio]}}, {"_id": 1}):
+        return {"watched": False, "name_taken": True}
     await db.studio_live.update_one({"user_id": user["id"], "computer": body.computer}, {"$set": {
+        "studio": body.studio, "sources": body.sources and [s.model_dump() for s in body.sources],
         "camera": body.camera, "next": body.next, "on_air": body.on_air, "talking": body.talking, "hands_on": body.hands_on, "shows": body.can is not None, "seen_at": datetime.now(timezone.utc)}}, upsert=True)
     if body.can:
         await _remember_studio(user["id"], body.computer, body.can.model_dump())
-    return {"watched": await _is_watched(user, body.computer)}
+    answer = {"watched": await _is_watched(user, body.computer)}
+    if body.sources is not None:
+        others = await db.studio_live.find({**mine, "computer": {"$ne": body.computer}, "sources": {"$ne": None}},
+                                           {"_id": 0, "computer": 1, "sources": 1}).sort("computer", 1).to_list(20)
+        answer.update(studios=others, wanted=feeds.FEEDS.wanted(*_feed_place(user, body.computer)))
+    return answer
+
+def _feed_place(user: dict, computer: str) -> tuple:
+    return user["id"], scope.here().customer, computer
+
+FeedSource = Annotated[str, Query(max_length=500)]
+
+@api_router.post("/studio/feed")
+async def send_studio_feed(request: Request, computer: Computer, source: FeedSource, start: bool = False,
+                           error: str = Query("", max_length=300), user: dict = Depends(get_studio_user)):
+    """A piece of a camera or microphone on this computer, for the Studio on another computer (feeds.py)."""
+    data = await request.body()
+    if len(data) > feeds.MAX_PIECE:
+        raise HTTPException(status_code=413, detail="This piece is too large")
+    return {"wanted": feeds.FEEDS.add((*_feed_place(user, computer), source), data, start, error)}
+
+@api_router.get("/studio/feed")
+async def get_studio_feed(computer: Computer, source: FeedSource, after: int = 0, user: dict = Depends(get_studio_user)):
+    """The next pieces of a camera or microphone on another computer of this account. Asking makes that computer send it."""
+    on = await db.studio_live.find_one({"user_id": user["id"], "computer": computer, "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}}, {"sources.id": 1})
+    if not on:
+        raise HTTPException(status_code=404, detail=f"Clara Frames Studio is not running on {computer}, or it has no internet")
+    if source not in [s["id"] for s in on.get("sources") or []]:
+        raise HTTPException(status_code=404, detail=f"This is no longer connected to {computer}")
+    try:
+        pieces, error = await feeds.FEEDS.ask((*_feed_place(user, computer), source), after)
+    except feeds.TooMany:
+        raise HTTPException(status_code=429, detail="Too many sources of other computers at the same time")
+    if error:
+        raise HTTPException(status_code=409, detail=error)
+    if not pieces:
+        return Response(status_code=204)
+    return Response(b"".join(p.data for p in pieces), media_type="application/octet-stream",
+                    headers={"X-Piece": str(pieces[-1].number), "X-First": str(pieces[0].number)})
 
 async def _remember_studio(owner: str, computer: str, can: dict):
     """Kept when the Studio is off, so a show can be drawn at home."""
@@ -4200,10 +4253,9 @@ async def _remember_studio(owner: str, computer: str, can: dict):
 @api_router.get("/studio/live")
 async def get_studio_live(user: dict = Depends(allow("messages"))):
     return await db.studio_live.find({"user_id": user["id"], "seen_at": {"$gt": _seconds_ago(STUDIO_SILENT)}},
-                                     {"_id": 0, "user_id": 0, "customer_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0, "shows": 0}).sort("computer", 1).to_list(20)
+                                     {"_id": 0, "user_id": 0, "customer_id": 0, "seen_at": 0, "watched_at": 0, "talking": 0, "hands_on": 0, "shows": 0, "studio": 0, "sources": 0}).sort("computer", 1).to_list(20)
 
 MAX_LIVE_PICTURE = 200 * 1024
-Computer = Annotated[str, Query(max_length=200)]
 
 @api_router.post("/studio/picture")
 async def studio_picture(request: Request, computer: Computer = "", user: dict = Depends(get_studio_user)):

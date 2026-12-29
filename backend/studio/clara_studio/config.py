@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 PORT = 47800
@@ -27,6 +28,8 @@ DEFAULTS = {"format": "1080p25", "bitrate": 6000, "inputs": [], "overlays": [], 
             "clips": {"on": False, "cameras": None, "sounds": None, "people": 1, "window": 30, "quiet": 20, "keep_days": 14},
             "clara": [],  # connected sites of Clara: id, name, key
             "frames": None,  # the account in Clara Frames that hears what is live: url, key, account
+            "share": True,      # other computers of the same account may use the cameras and microphones of this one
+            "studio": "", "computer": "",   # tells this Studio apart, and its name when another computer has the same one
             "project": "",  # the name of the project that the Studio page has open
             "transition_ms": 500, "record_dir": ""}
 
@@ -69,6 +72,7 @@ class Store:
         conf["record_dir"] = conf["record_dir"] or default_record_dir()
         if conf["format"] not in FORMATS:
             conf["format"] = DEFAULTS["format"]
+        conf["studio"] = conf["studio"] or uuid.uuid4().hex
         return conf
 
     def save(self, conf: dict):

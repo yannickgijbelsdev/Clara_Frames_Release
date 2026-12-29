@@ -6,6 +6,7 @@ import time
 from PIL import Image
 
 from .browser import ScreencastBrowser, plain_colours
+from .feed import Receiver, pipeline_text
 from .gst import Gst, has, quote, set_props
 from .runner import Runner, peaks
 
@@ -24,7 +25,10 @@ def video_tail(fmt, thumbs=True, alpha=False, steady=True) -> str:
     thumb = (f"t. ! queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! video/x-raw,framerate=[0/1,8/1] ! "
              f"videoconvertscale add-borders=true ! {THUMB} ! jpegenc quality=70 ! "
              "appsink name=thumb sync=false max-buffers=1 drop=true emit-signals=true " if thumbs else "")
-    return (f"videoconvertscale n-threads=2 add-borders={'false' if alpha else 'true'} ! {rate}"
+    # GStreamer 1.28 makes a picture half see-through when it goes straight from I420 to A420. Many cameras and all
+    # streams give I420, and were half as bright. By way of NV12 it goes well.
+    solid = "" if alpha else f"video/x-raw,format=NV12,width={width},height={height},pixel-aspect-ratio=1/1,colorimetry=bt709 ! videoconvert ! "
+    return (f"videoconvertscale n-threads=2 add-borders={'false' if alpha else 'true'} ! {solid}{rate}"
             f"video/x-raw,format=A420,width={width},height={height},{speed}pixel-aspect-ratio=1/1,colorimetry=bt709 ! "
             "identity single-segment=true ! tee name=t "
             "t. ! queue max-size-buffers=3 ! appsink name=video sync=true max-buffers=3 drop=true emit-signals=true "
@@ -36,7 +40,8 @@ AUDIO_TAIL = (f"audioconvert ! audioresample ! {AUDIO_CAPS} ! level interval=100
 
 
 class Source(Runner):
-    """`slot` is where the pictures and sound go: an object with video and audio appsrc elements."""
+    """`slot` is where the pictures and sound go: an object with video and audio appsrc elements. None: only to `taps`,
+    functions that get every picture and sound too (see sharing.py)."""
     def __init__(self, engine, spec: dict, slot):
         super().__init__(f"input {spec['name']}")
         self.engine, self.spec, self.slot = engine, spec, slot
@@ -48,30 +53,42 @@ class Source(Runner):
         self._last_frame = 0
         self._browser = None
         self._page = None
+        self.taps = ()
+        self.remote = bool(spec.get("computer"))    # comes from the Studio on another computer
+        self._receiver = None
+        if self.remote:     # the other side stops sending when nobody asks for longer
+            self.MAX_BACKOFF = 5
 
     # -- pipelines per kind
     def build(self):
         kind, fmt, device = self.kind, self.engine.fmt, self.spec.get("device")
         self._last_frame = time.monotonic()
+        tail = video_tail(fmt, thumbs=self.slot is not None)
+        if self.remote:
+            pipeline = Gst.parse_launch(pipeline_text(kind, tail, AUDIO_TAIL))
+            self._connect(pipeline)
+            self._receiver = Receiver(self.engine, self.spec, pipeline)
+            self._receiver.start()
+            return pipeline
         if kind == "test":
-            text = (f"videotestsrc is-live=true pattern={self.spec.get('pattern', 'smpte')} ! {video_tail(fmt)} "
+            text = (f"videotestsrc is-live=true pattern={self.spec.get('pattern', 'smpte')} ! {tail} "
                     f"audiotestsrc is-live=true volume=0.1 ! {AUDIO_TAIL}")
         elif kind == "sdi":
             if not has("decklinkvideosrc"):
                 raise RuntimeError("SDI needs the Blackmagic Desktop Video driver")
             text = (f"decklinkvideosrc name=src device-number={int(device)} mode=auto connection=sdi drop-no-signal-frames=true ! "
-                    f"queue ! deinterlace fields=all ! {video_tail(fmt)} "
+                    f"queue ! deinterlace fields=all ! {tail} "
                     f"decklinkaudiosrc device-number={int(device)} connection=embedded channels=2 ! queue ! {AUDIO_TAIL}")
         elif kind == "ndi":
             if not has("ndisrc"):
                 raise RuntimeError("NDI is not available on this computer")
-            text = (f"ndisrc name=src ! ndisrcdemux name=d d.video ! queue ! deinterlace fields=all ! {video_tail(fmt)} "
+            text = (f"ndisrc name=src ! ndisrcdemux name=d d.video ! queue ! deinterlace fields=all ! {tail} "
                     f"d.audio ! queue ! {AUDIO_TAIL}")
         elif kind == "url":
-            text = (f"uridecodebin name=src uri={quote(device)} d. ! queue ! deinterlace fields=all ! {video_tail(fmt)} "
+            text = (f"uridecodebin name=src uri={quote(device)} d. ! queue ! deinterlace fields=all ! {tail} "
                     f"d. ! queue ! {AUDIO_TAIL}").replace("d. !", "src. !")
         elif kind == "camera":
-            text = f"decodebin name=in ! queue ! {video_tail(fmt)}"
+            text = f"decodebin name=in ! queue ! {tail}"
         elif kind == "audio":
             text = f"queue name=in ! {AUDIO_TAIL}"
         elif kind == "overlay":
@@ -121,9 +138,10 @@ class Source(Runner):
 
     # -- pictures and sound to the mixer
     def _connect(self, pipeline):
-        for name, appsrc in (("video", self.slot.video), ("audio", self.slot.audio)):
+        slot = self.slot
+        for name, appsrc in (("video", slot and slot.video), ("audio", slot and slot.audio)):
             sink = pipeline.get_by_name(name)
-            if sink is not None and appsrc is not None:
+            if sink is not None:
                 sink.connect("new-sample", self._forward, appsrc, name == "video")
         raw = pipeline.get_by_name("raw")
         if raw is not None:
@@ -143,7 +161,12 @@ class Source(Runner):
         # it is here, which is `latency` after it was made.
         base = self.pipeline.get_base_time() if self.pipeline else None
         if base is not None:
-            offset = base - self.engine.base_time + sink.get_latency()
+            made = base + sink.get_latency()
+            for tap in self.taps:
+                tap(is_video, sample, made)
+            if appsrc is None:
+                return Gst.FlowReturn.OK
+            offset = made - self.engine.base_time
             if not is_video:
                 offset += self.spec.get("delay_ms", 0) * Gst.MSECOND
             pad = appsrc.get_static_pad("src")
@@ -176,6 +199,8 @@ class Source(Runner):
             self.level = []
         if self._browser:
             self._browser.check()
+        if self._receiver:
+            self._receiver.check()
         if self.kind == "audio":
             return
         silent = now - self._last_frame
@@ -189,6 +214,9 @@ class Source(Runner):
         if self._browser:
             self._browser.stop()
             self._browser = None
+        if self._receiver:
+            self._receiver.stop()
+            self._receiver = None
         super()._teardown()
 
     def status(self) -> dict:
