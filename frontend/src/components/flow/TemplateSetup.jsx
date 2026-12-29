@@ -2,7 +2,7 @@ import { Pick } from "@/components/fields";
 import NowPlayingView from "@/components/NowPlayingView";
 import ShowPicker, { useGuide } from "@/components/ShowPicker";
 import { placeFor, withShows } from "@/lib/nowNext";
-import { onAirFor, previewShow, useEngine } from "@/lib/nowPlaying";
+import { PHOTO_SHAPES, onAirFor, previewShow, useEngine } from "@/lib/nowPlaying";
 
 // Once, or every preview would start again at each key press.
 const songs = {};
@@ -13,7 +13,7 @@ const songFor = (p, onAir) => {
 const ONLY = "none";
 
 /** Choose a template, which shows are on it, and in which scene it comes. `optional`: it can also do without a scene. */
-export default function TemplateSetup({ workspace, presets, preset, onPreset, shows, onShows, scenes, scene, onScene, optional = false, each = false }) {
+export default function TemplateSetup({ workspace, presets, preset, onPreset, shows, onShows, scenes, scene, onScene, optional = false, each = false, photo, onPhoto }) {
   const programme = preset.style.content === "schedule";
   const { guide, values } = useGuide(workspace);
   const engine = useEngine();
@@ -35,6 +35,7 @@ export default function TemplateSetup({ workspace, presets, preset, onPreset, sh
           );
         })}
       </div>
+      {each && <Pick label="Photo" value={photo} onChange={onPhoto} testId="template-photo" options={PHOTO_SHAPES} />}
       {each && <ShowPicker each guide={guide} chosen={shows} onChange={onShows} />}
       {programme && <ShowPicker choose={preset.style.gSpan === "mixed"} guide={guide} chosen={shows} onChange={onShows} />}
       {scenes.length ? <Pick label={optional ? "Button to show it in scene" : "In scene"} value={scene || (optional ? ONLY : undefined)} onChange={(v) => onScene(v === ONLY ? "" : v)} testId="template-scene" options={[...scenes.map((s) => [s.id, s.name]), ...(optional ? [[ONLY, "No button, only make the overlay"]] : [])]} />

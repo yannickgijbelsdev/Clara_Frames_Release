@@ -205,3 +205,25 @@ def test_a_design_of_one_show_gets_the_programme():
     keys = server.design_keys({"source_id": "a", "show_source_id": "b", "style": {"content": "presenter", "ofShow": "X"}})
     assert ("b", "programme") in keys and ("b", "presenter") not in keys
     assert ("b", "presenter") in server.design_keys({"source_id": "a", "show_source_id": "b", "style": {"content": "presenter", "ofShow": ""}})
+
+
+def test_the_first_overlays_of_a_show_get_the_circle_once(victim):
+    import asyncio, server
+    ws = victim.post("/api/workspaces", json={"name": "Circle"}).json()["id"]
+    style = {"content": "presenter", "ofShow": "X", "photoShape": "free", "photoSize": 78, "photoX": 72.5, "photoY": 50, "nLabel": {"show": True, "text": "Binnenkort op GRK"}}
+    make = lambda **s: victim.post("/api/now-playing", json={"name": "n", "workspace_id": ws, "style": {**style, **s}}).json()["id"]
+    a, moved, new, now = make(), make(photoX=40), make(), make(ofShow="")
+    loop = asyncio.new_event_loop()
+    run = loop.run_until_complete
+    for nid in (a, moved, now):
+        run(server.db.now_playing.update_one({"id": nid}, {"$set": {"created_at": "2026-12-29T02:25:00+00:00"}}))
+    run(server.db.now_playing.update_one({"id": new}, {"$set": {"created_at": "2026-12-30T10:00:00+00:00"}}))
+    run(server.round_show_photos())
+    got = lambda nid: victim.get(f"/api/now-playing/{nid}").json()["style"]
+    assert (got(a)["photoShape"], got(a)["photoSize"], got(a)["nLabel"]["show"]) == ("rings", 64, False)
+    assert (got(moved)["photoShape"], got(moved)["nLabel"]["show"]) == ("free", False)
+    assert got(new)["photoShape"] == "free" and got(now)["photoShape"] == "free"
+    # What is changed afterwards stays after a restart.
+    victim.put(f"/api/now-playing/{a}", json={"name": "n", "style": style})
+    run(server.round_show_photos())
+    assert got(a) == style

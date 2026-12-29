@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '10';
+  var VERSION = '11';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -527,7 +527,8 @@
       extras.tick();
     }
     // The times of a show that is yet to come always show, or nobody knows when it is.
-    function lineOn(k) { return s[k].show || (k === 'pTime' && !!(onAir && onAir.later)); }
+    // The line above a chosen show that is not on yet has a switch of its own.
+    function lineOn(k) { if (k === 'pLabel' && isOneShow(s) && onAir && onAir.later) return s.nLabel.show; return s[k].show || (k === 'pTime' && !!(onAir && onAir.later)); }
 
     function styleText() {
       [songText, showText].forEach(function (g) {

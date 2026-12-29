@@ -17,7 +17,7 @@ import ShowsDialog from "@/components/ShowsDialog";
 import { PageTabs } from "@/components/shell/PageHeader";
 import { newCanvas, useBranded, useBranding } from "@/lib/branding";
 import { createForShows, createFromTemplate, designIn, withShows } from "@/lib/nowNext";
-import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS } from "@/lib/nowPlaying";
+import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS, withPhoto } from "@/lib/nowPlaying";
 import { BACKEND } from "@/lib/api";
 import LiveViewDialog from "@/components/LiveViewDialog";
 
@@ -40,8 +40,9 @@ function NewOverlay({ workspace, onClose, onMade }) {
   const [scenes, setScenes] = useState([]);
   const [picked, setPicked] = useState(null); // null: nobody chose yet
   const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState("rings");
   const one = kind === "one";
-  const presets = { one: useBranded(SHOW_PRESETS), guide: useBranded(GUIDE_PRESETS), next: useBranded(NEXT_PRESETS) }[kind];
+  const presets = { one: useBranded(SHOW_PRESETS).map((p) => withPhoto(p, photo)), guide: useBranded(GUIDE_PRESETS), next: useBranded(NEXT_PRESETS) }[kind];
   const preset = presets && (presets.find((p) => p.id === chosen[kind]) || presets[0]);
   const scene = picked === null && scenes.length === 1 ? scenes[0].id : picked || "";
   useEffect(() => { api.get(`/scenes?workspace_id=${workspace}`).then(({ data }) => setScenes(data)).catch(() => {}); }, [workspace]);
@@ -91,7 +92,7 @@ function NewOverlay({ workspace, onClose, onMade }) {
           {!one && <div className="space-y-1.5"><Label htmlFor="overlay-name">Overlay name</Label>
             <Input id="overlay-name" data-testid="pancarte-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Presenter card" /></div>}
           {preset && <TemplateSetup key={kind} workspace={workspace} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [kind]: p.id }))}
-            each={one} shows={one ? each : shows} onShows={one ? setEach : setShows} scenes={scenes} scene={scene} onScene={setPicked} optional />}
+            each={one} photo={photo} onPhoto={setPhoto} shows={one ? each : shows} onShows={one ? setEach : setShows} scenes={scenes} scene={scene} onScene={setPicked} optional />}
           <div className="flex justify-end gap-2 pt-1">
             <SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton>
             <PrimaryButton type="submit" data-testid="create-pancarte-confirm" disabled={busy || !ready}>{busy && left > 1 ? `Still ${left} to make` : one && each.length > 1 ? `Create ${each.length} overlays` : "Create"}</PrimaryButton>

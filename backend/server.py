@@ -2570,7 +2570,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=10"></script>
+<script src="/engine/now-playing.js?v=11"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -4763,7 +4763,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=10"></script>
+<script src="/engine/now-playing.js?v=11"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>
@@ -5870,6 +5870,24 @@ async def seed_admin():
     if await db.users.count_documents({**admins, "email": {"$ne": "admin@example.com"}}):
         await db.users.update_one({"email": "admin@example.com"}, {"$set": {"disabled": True, "role": "user"}})
 
+# The first overlays of one show: what the photo was, and its place in the circle. (photoShape, size, x, y)
+FIRST_SHOW_PHOTOS = {("free", 78, 72.5, 50): (64, 74, 52), ("free", 96, 12, 52): (72, 12, 54), ("circle", 46, 50, 31): (46, 50, 31)}
+
+async def round_show_photos():
+    """Once, for the overlays of one show made on 29 December 2026: the photo in the GRK circle and no "Binnenkort".
+    What somebody already changed stays."""
+    first = {"style.content": "presenter", "style.ofShow": {"$gt": ""}, "created_at": {"$lt": "2026-12-29T04:00:00"}, "rounded": {"$exists": False}}
+    async for d in db.now_playing.find(first, {"_id": 0, "id": 1, "style": 1}):
+        style, change = d["style"], {"rounded": True, "updated_at": datetime.now(timezone.utc).isoformat()}
+        place = FIRST_SHOW_PHOTOS.get(tuple(style.get(k) for k in ("photoShape", "photoSize", "photoX", "photoY")))
+        if place:
+            size, x, y = place
+            change.update({"style.photoShape": "rings", "style.photoSize": size, "style.photoX": x, "style.photoY": y,
+                           "style.ringCount": 10, "style.ringLine": 0.22, "style.pulse": 4})
+        if str((style.get("nLabel") or {}).get("text", "")).startswith("Binnenkort"):
+            change["style.nLabel.show"] = False
+        await db.now_playing.update_one({"id": d["id"]}, {"$set": change})
+
 async def startup():
     if len(JWT_SECRET) < 32:
         logger.warning("JWT_SECRET is short: use at least 32 random characters")
@@ -5898,6 +5916,7 @@ async def startup():
         await db[name].create_index([("user_id", 1), ("customer_id", 1), (field, 1)], unique=True)
         if f"user_id_1_{field}_1" in await db[name].index_information():
             await db[name].drop_index(f"user_id_1_{field}_1")
+    await round_show_photos()
     await db.customers.create_index("user_id")
     await db.shows.create_index("user_id")
     await db.cloud_streams.create_index("user_id")

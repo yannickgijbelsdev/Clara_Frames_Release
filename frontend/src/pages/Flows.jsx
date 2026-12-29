@@ -24,7 +24,7 @@ import { Label } from "@/components/ui/label";
 import { describeAfter, flowSeconds, flowSteps, flowTriggers, nextStartMs } from "@/lib/flow";
 import { useBranded } from "@/lib/branding";
 import { createForShows, createFromTemplate, withShows } from "@/lib/nowNext";
-import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS } from "@/lib/nowPlaying";
+import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS, withPhoto } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 import { exampleShow, newBlock } from "@/lib/show";
 import { useFlowData, useNow } from "@/lib/useFlowData";
@@ -59,8 +59,9 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
   const [what, setWhat] = useState("show");
   const [example, setExample] = useState(true);
   const [chosen, setChosen] = useState({});
+  const [photo, setPhoto] = useState("rings");
   const one = what === "one";
-  const presets = { one: useBranded(SHOW_PRESETS), next: useBranded(NEXT_PRESETS), guide: useBranded(GUIDE_PRESETS) }[what];
+  const presets = { one: useBranded(SHOW_PRESETS).map((p) => withPhoto(p, photo)), next: useBranded(NEXT_PRESETS), guide: useBranded(GUIDE_PRESETS) }[what];
   const template = TEMPLATES[what], preset = presets && (presets.find((p) => p.id === chosen[what]) || presets[0]);
   const [chosenShows, setChosenShows] = useState([]);
   const [picked, setPicked] = useState("");
@@ -112,7 +113,7 @@ function NewFlow({ open, onClose, workspaceId, scenes, onCreated }) {
           </div>
           {!one && <div className="space-y-1.5"><Label htmlFor="flow-name">Name</Label>
             <Input id="flow-name" data-testid="flow-name-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={what === "show" ? "For example Morning show" : "For example New song"} autoFocus /></div>}
-          {template ? <TemplateSetup key={what} workspace={workspaceId} each={one} shows={one ? each : chosenShows} onShows={one ? setEach : setChosenShows} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
+          {template ? <TemplateSetup key={what} workspace={workspaceId} each={one} photo={photo} onPhoto={setPhoto} shows={one ? each : chosenShows} onShows={one ? setEach : setChosenShows} presets={presets} preset={preset} onPreset={(p) => setChosen((c) => ({ ...c, [what]: p.id }))} scenes={scenes} scene={scene} onScene={setPicked} /> : what === "show" ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[[true, "Start with an example", "An opening with camera, name, player and screens to change"], [false, "Start empty", "Only the Start block"]].map(([v, label, hint]) => (
                 <button key={label} type="button" aria-pressed={example === v} onClick={() => setExample(v)} data-testid={v ? "new-show-example" : "new-show-empty"}

@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FONTS } from "@/lib/elementDefs";
 import { fontValue, injectFontFaces } from "@/lib/fonts";
 import { brandDesign, useBranded, useBranding } from "@/lib/branding";
-import { PRESETS, SONG_SOURCES, comingShows, ensureShowSource, guideIn, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
+import { PRESETS, SONG_SOURCES, comingShows, ensureShowSource, guideIn, photoLook, presenterStart, previewShow, sampleSong, useEngine, withoutSong } from "@/lib/nowPlaying";
 import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { introStart } from "@/lib/nowPlayingEdit";
 import { moveWithTemplate } from "@/lib/nowNext";
@@ -147,7 +147,7 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
   const shows = sources.filter((x) => x.type === "builtin_onair"), one = s.content === "presenter" && !!s.ofShow;
   return (
     <div className="space-y-4">
-      {s.content === "presenter" && <OneShow guide={guide} value={s.ofShow} onChange={(v) => set({ ofShow: v, ...(v && !s.ofShow && s.nLabel.text === "Straks" && { nLabel: { ...s.nLabel, text: "Binnenkort" } }) })} />}
+      {s.content === "presenter" && <OneShow guide={guide} value={s.ofShow} onChange={(v) => set({ ofShow: v, ...(v && !s.ofShow && s.nLabel.text === "Straks" && { nLabel: { ...s.nLabel, show: false, text: "Binnenkort" } }) })} />}
       {s.content === "both" && range("songSec", "The song stays", " s", 1, 180)}
       {s.content !== "next" && !one && <Pick label="When the show has no presenter" value={s.noPresenter} onChange={(v) => set({ noPresenter: v })} testId="np-noPresenter"
         options={[["song", s.content === "both" ? "Keep the song on screen" : "Hide everything"], ["show", "Show the name of the show, or the feelgood station"]]} />}
@@ -156,7 +156,7 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
       <Heading>Photo</Heading>
       <Toggle label="Show the photo" checked={s.showPhoto} onChange={(v) => set({ showPhoto: v })} testId="np-showPhoto" />
       {s.showPhoto && <>
-        <Pick label="Shape" value={s.photoShape} onChange={(v) => set({ photoShape: v })} testId="np-photoShape" options={[["rings", "In the GRK ring"], ["circle", "Circle"], ["square", "Square"], ["free", "Cut out, without a shape"]]} />
+        <Pick label="Shape" value={s.photoShape} onChange={(v) => set({ photoShape: v, ...(v === "rings" && s.content !== "both" && s.ringCount === 1 && photoLook(v)) })} testId="np-photoShape" options={[["rings", "In the GRK ring"], ["circle", "Circle"], ["square", "Square"], ["free", "Cut out, without a shape"]]} />
         {range("photoSize", "Size", "%", 1)}
         {range("photoZoom", "Size of the person", "×", 0.05)}
         {s.photoShape !== "free" && <>
@@ -200,7 +200,8 @@ function PresenterFields({ s, set, setLine, range, fontOptions, design, sources,
       </div>
       {[["pName", "Presenter"], ["pShow", "Show"], ["pTime", one ? "Day and times, while the show is not on yet" : "Start and end"], ["pLabel", "Line above"]].map(([k, name]) => <LineFields key={k} k={k} name={name} fixed={one && k === "pTime"} withText={k === "pLabel"} s={s} setLine={setLine} fontOptions={fontOptions} />)}
       {one && <>
-        <Row label="Line above while the show is not on yet"><Input value={s.nLabel.text} maxLength={60} onChange={(e) => set({ nLabel: { ...s.nLabel, text: e.target.value } })} data-testid="np-soon" /></Row>
+        <Toggle label="Line above while the show is not on yet" checked={s.nLabel.show} onChange={(v) => set({ nLabel: { ...s.nLabel, show: v } })} testId="np-soon-show" />
+        {s.nLabel.show && <Row label="Text of that line"><Input value={s.nLabel.text} maxLength={60} onChange={(e) => set({ nLabel: { ...s.nLabel, text: e.target.value } })} data-testid="np-soon" /></Row>}
         <div className="grid grid-cols-2 gap-2">
           <Row label="Word for today"><Input value={s.gToday} maxLength={40} onChange={(e) => set({ gToday: e.target.value })} /></Row>
           <Row label="Word for tomorrow"><Input value={s.nextDay} maxLength={40} onChange={(e) => set({ nextDay: e.target.value })} /></Row>
