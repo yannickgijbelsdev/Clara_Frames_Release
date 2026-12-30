@@ -17,7 +17,7 @@ from .config import Problem, home
 
 log = logging.getLogger("playout")
 
-KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency")
+KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency", "news")
 FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "lufs",
           "added", "played", "state", "error")
 CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
@@ -84,7 +84,7 @@ class Library:
         return found[0]
 
     def search(self, text="", kind="", category="", offset=0, limit=100) -> dict:
-        where, args = ["1"], []
+        where, args = ["1" if kind == "news" else "kind<>'news'"], []       # finished bulletins come and go by themselves
         for word in str(text).split()[:8]:
             where.append("(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')")
             args += ["%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"] * 2
@@ -97,6 +97,9 @@ class Library:
                          *args, min(500, int(limit)), int(offset))
         return {"rows": rows, "total": self._all(f"SELECT COUNT(*) n FROM media WHERE {where}", *args)[0]["n"],
                 "categories": [r["category"] for r in self._all("SELECT DISTINCT category FROM media WHERE kind=? AND category<>'' ORDER BY 1", kind or "song")]}
+
+    def of_kind(self, kind: str) -> list:
+        return self._all("SELECT id,added FROM media WHERE kind=?", kind)
 
     def busy(self) -> int:
         return self._all("SELECT COUNT(*) n FROM media WHERE state='new'")[0]["n"]
@@ -135,6 +138,10 @@ class Library:
         row = self.get(media)
         self._do("DELETE FROM media WHERE id=?", media)
         self._sounds.pop(media, None)
+        try:
+            self._pcm(media).unlink(missing_ok=True)
+        except OSError:     # Windows, while it is read: it goes when room is needed
+            pass
         if Path(row["path"]).parent == self.files:      # only our own copy, never a file of the user
             Path(row["path"]).unlink(missing_ok=True)
         self._changed()
@@ -162,6 +169,17 @@ class Library:
             self._waiting.add((media, urgency))
             self._count += 1
             self._todo.put((urgency, self._count, media))
+
+    def decoded(self, media: str, wait: float = 60) -> Path:
+        """The file with its plain sound, also when it has to be made again."""
+        pcm, end = self._pcm(media), time.monotonic() + wait
+        while not (pcm.exists() and self.get(media)["seconds"]):
+            if self.get(media)["state"] == "error" or time.monotonic() > end:
+                raise RuntimeError("This sound cannot be read")
+            self.prepare(media, 1)
+            time.sleep(0.05)
+        pcm.touch()
+        return pcm
 
     def keep_only(self, wanted: set):
         with self._lock:

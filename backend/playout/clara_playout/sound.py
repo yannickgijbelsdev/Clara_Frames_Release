@@ -14,6 +14,7 @@ VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts"
 AUDIO = {".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff", ".mp2"}
 LOUDNESS = -16.0    # LUFS that every file is brought to
 STEP = 480          # samples per point when looking for the start and the end
+SHORT = 150         # steps, 1.5 seconds: the shortest item of the news
 PEAKS = 50          # points per second of the drawing
 
 
@@ -96,6 +97,26 @@ def _loudness(sound) -> float:
     return float(-0.691 + 10 * np.log10(blocks[heard & (level > gate)].mean()))
 
 
+def pieces(sound, silence: float, lufs: float) -> list:
+    """The parts of a recording with a silence of so many seconds between them, as (from, until) in samples.
+    A breath, a click or a short pause does not count."""
+    count = len(sound) // STEP
+    parts = sound[:count * STEP].reshape(count, -1).astype(np.float32) / 32768
+    level = 10 * np.log10((parts ** 2).mean(axis=1) + 1e-10)
+    # A room is never completely silent: just above its own noise, but always well below the voice.
+    quiet = level < min(lufs - 14, max(lufs - 28, float(np.percentile(level, 3)) + 6))
+    edges = np.flatnonzero(np.diff(np.concatenate(([True], quiet, [True])).astype(np.int8)))
+    runs = [[a, b] for a, b in edges.reshape(-1, 2) if b - a >= 6]
+    found = []
+    for a, b in runs:
+        # Something very short is not an item of its own: it belongs to what comes next to it.
+        if found and (a - found[-1][1] < silence * RATE / STEP or found[-1][1] - found[-1][0] < SHORT or (b - a < SHORT and b == runs[-1][1])):
+            found[-1][1] = b
+        else:
+            found.append([a, b])
+    return [(max(0, a - 5) * STEP, min(count, b + 12) * STEP) for a, b in found]
+
+
 def analyse(sound, kind: str) -> dict:
     """Where it starts and ends, where the next item may start, and how much louder or softer it has to be."""
     count = len(sound) // STEP
@@ -111,7 +132,7 @@ def analyse(sound, kind: str) -> dict:
     last = np.flatnonzero(level > lufs - 34)
     cue_in = max(0.0, first[0] * STEP / RATE - 0.01) if len(first) else 0.0
     cue_out = min(total, (last[-1] + 1) * STEP / RATE + 0.05) if len(last) else total
-    if kind == "video":     # the picture counts too
+    if kind in ("video", "news"):     # the picture counts too, and a bulletin was already cut to size
         cue_in, cue_out, next_ = 0.0, total, total
     else:
         smooth = np.convolve(level, np.ones(20) / 20, "same")

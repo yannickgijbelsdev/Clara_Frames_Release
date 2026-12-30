@@ -154,10 +154,11 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
         prev = next((r for r in reversed(rows) if not r.skipped), None)
         note = ""
         block = bool(prev and item.get("ad") and prev.item.get("ad") == item["ad"])     # commercials of one block are never split
-        after_ads = bool(hard is not None and started is None and item.get("show") and prev and prev.item.get("ad") and prev.known
-                         and prev.at <= hard < prev.end and mode != "manual")
-        if after_ads:       # a show does not cut off the commercials: it starts right after them
-            note, hard = "after ads", None
+        before = "ads" if prev and prev.item.get("ad") else "news" if prev and prev.item.get("news") and item.get("show") else ""
+        after = bool(hard is not None and started is None and (item.get("show") or item.get("news")) and before and prev.known
+                     and (prev.at <= hard or prev.note.startswith("after")) and hard < prev.end and mode != "manual")
+        if after:       # a show or the news does not cut off the commercials, nor a show the news: it starts right after them
+            note, hard = f"after {before}", None
         if hard is not None and started is None and (hard < now - samples(MISSED) or hard <= last_hard):
             note, hard = "missed", None
         if started is not None:
@@ -172,7 +173,7 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
             start, known = free, False
         elif item.get("paused"):
             start, known = max(free, now), False
-        elif known and (block or after_ads or (prev.item["linked"] and mode == "auto")) and prev.item["kind"] not in ("emergency", "live"):
+        elif known and (block or after or (prev.item["linked"] and mode == "auto")) and prev.item["kind"] not in ("emergency", "live"):
             start = _join(prev, item)
             joins.append(start)
         else:

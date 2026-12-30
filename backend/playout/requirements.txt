@@ -6,4 +6,5 @@ gstreamer-plugins-gpl-restricted==1.28.10; sys_platform != "linux"
 gstreamer-plugins-restricted==1.28.10; sys_platform != "linux"
 gstreamer-python==1.28.10; sys_platform != "linux"
 numpy==2.5.5
+paramiko==5.1.0
 pywebview==6.2.1; sys_platform == "win32"

@@ -219,7 +219,7 @@ class Scheduler:
             media = self.library.pick(slot["kind"], slot["category"], now - rules["artist_minutes"] * 60, now - rules["song_hours"] * 3600,
                                       [m for at, m, _ in heard if at > now - (rules["song_hours"] * 3600 if slot["kind"] == "song" else 600)],
                                       [a for at, _, a in heard if at > now - rules["artist_minutes"] * 60] if slot["kind"] == "song" else (),
-                                      never=self.engine.conf["ads"]["sounds"].values())      # pub in and out only belong to commercials
+                                      never=self.engine.never())      # pub in and out, and the sounds of the news
             if not media:
                 misses += 1
                 continue

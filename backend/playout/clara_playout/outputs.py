@@ -22,6 +22,7 @@ AHEAD = round(0.2 * RATE)       # sound that is always ready, so a busy computer
 BEHIND = round(0.1 * RATE)      # so much too late: the computer stood still
 LATE = round(processing.LATENCY * RATE)
 CAPS = f"audio/x-raw,format=F32LE,rate={RATE},channels=2,layout=interleaved"
+SMOOTH = BLOCK / RATE / 0.4     # the meter of the stereo width takes 0.4 seconds to follow
 QUIET = 10 ** (-55 / 20)
 MP3 = ("lamemp3enc", "avenc_libmp3lame", "mfmp3enc")
 AAC = ("fdkaacenc", "avenc_aac", "voaacenc", "mfaacenc")
@@ -79,6 +80,8 @@ class Output:
         self.drops = 0
         self.processor = processing.Processor(spec.get("processing") or {})
         self.on_backup = False
+        self._both = self._side = 0.0
+        self.wide = 0
         self._stop = threading.Event()
         self._thread = None
         self._title = None
@@ -203,15 +206,18 @@ class Output:
                     data.duration = BLOCK * Gst.SECOND // RATE
                     source.emit("push-buffer", data)
                     self.wall += BLOCK
+                running = time.monotonic() - began
+                if not sender and running > 0.8 and self._stuck(source, sink, running):
+                    raise RuntimeError("The sound card stood still")
                 msg = bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
                 if msg:
                     self._raise(pipeline, msg)
                 if sender:
                     sender.check()
                     self._send_title(icecast)
-                if self.state != "running" and time.monotonic() - began > 0.5:
+                if self.state != "running" and running > (0.5 if sender else 1.5):
                     if sender and not sender.sent:
-                        if time.monotonic() - began > 10:
+                        if running > 10:
                             raise RuntimeError("No sound reaches the server")
                     else:
                         self.state, self.error, self.since = "running", "", time.time()
@@ -221,6 +227,17 @@ class Output:
             pipeline.set_state(Gst.State.NULL)
             if sender:
                 sender.close()
+
+    @staticmethod
+    def _stuck(source, sink, running) -> bool:
+        """A card that did not start at once can confuse the sink: it then waits for ever, or plays at a wrong speed."""
+        if source.get_property("current-level-bytes") > (AHEAD + 4 * BLOCK + RATE // 4) * 8:
+            return True
+        clock = sink.provide_clock() if running > 3 else None
+        if not clock:
+            return False
+        _, _, rate, base = clock.get_calibration()
+        return abs(rate / max(1, base) - 1) > 0.02
 
     @staticmethod
     def _raise(pipeline, msg=None):
@@ -248,7 +265,15 @@ class Output:
             out = out + render(carts, at, BLOCK, self.engine.library.sound)
         self.silent = self.silent + BLOCK if np.abs(out).max() < QUIET else 0
         out = self.processor.process(out)
+        self._measure(out)
         return out
+
+    def _measure(self, out):
+        """How wide the sound really is: 0 is mono, 100 is as much difference between left and right as they have in common."""
+        both, side = ((out[0] + out[1]) ** 2).mean(), ((out[0] - out[1]) ** 2).mean()
+        self._both += (both - self._both) * SMOOTH
+        self._side += (side - self._side) * SMOOTH
+        self.wide = round(min(200.0, 100 * float(np.sqrt(self._side / self._both)) if self._both > 1e-9 else 200.0 if self._side > 1e-9 else 0.0))
 
     def _send_title(self, icecast):
         title = self.engine.title

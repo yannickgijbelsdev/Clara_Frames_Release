@@ -48,7 +48,7 @@ class Engine:
         self.headphones = None
         self.fed = saved.get("fed", 0)      # until when shows of the scheduler are in the playlist
         self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
-        self.scheduler = self.planner = None
+        self.scheduler = self.planner = self.news = None
         self._letter = "D"          # the player that got the last item
         self._action = None
         self._dirty = self._unsaved = True
@@ -65,10 +65,11 @@ class Engine:
     # -- life
     def start(self):
         from .ads import Ads
+        from .news import News
         from .scheduler import Scheduler
         self.clock.start()
         self.library.start()
-        self.scheduler, self.planner = Scheduler(self), Ads(self)
+        self.scheduler, self.planner, self.news = Scheduler(self), Ads(self), News(self)
         if any(i.get("started") for i in self.items):
             self.event("crash", "Clara Studio started again", "It went on where the programme should be")
         self._warm()
@@ -81,6 +82,7 @@ class Engine:
         for spec in self.conf["outputs"]:
             self._open(spec)
         self._headphones()
+        self.news.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -292,10 +294,15 @@ class Engine:
             self._filled = time.monotonic()
             self._fill = {}
             for name, kind in (("music", "filler"), ("jingle", "jingle")):
-                rows = [r for r in self.library.search(kind=kind, limit=30)["rows"] if r["state"] == "ok" and r["id"] not in self.conf["ads"]["sounds"].values()]
+                rows = [r for r in self.library.search(kind=kind, limit=30)["rows"] if r["state"] == "ok" and r["id"] not in self.never()]
                 rows.sort(key=lambda r: (r["played"] or 0, r["id"]))
                 self._fill[name] = [(r["id"], r["cue_in"], r["cue_out"] - r["cue_in"], r["gain"]) for r in rows]
         return getattr(self, "_fill", {})
+
+    def never(self) -> set:
+        """Sounds that only belong to commercials or the news."""
+        news = self.conf["news"]
+        return {*self.conf["ads"]["sounds"].values(), *news["sounds"].values(), *(b for p in news["parts"] for b in p["beds"])}
 
     def _warm(self):
         """Everything that can be needed soon is in memory: the next items, the carts, a filler and the emergency music."""
@@ -835,6 +842,7 @@ class Engine:
             config.save(self.conf)
             self.items = [i for i in self.items if i.get("media") != media]
             self.planner.forget(media)
+            self.news.forget(media)
             config.save(self.conf)
             self.library.remove(media)
             self._changed()
@@ -851,6 +859,8 @@ class Engine:
             return getattr(self.scheduler, name)
         if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block") and self.__dict__.get("planner"):
             return getattr(self.planner, name)
+        if name in ("save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news") and self.__dict__.get("news"):
+            return getattr(self.news, name)
         raise AttributeError(name)
 
     # -- what the page shows
@@ -862,7 +872,7 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "ad": i.get("ad"), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
@@ -874,7 +884,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):
@@ -901,4 +911,4 @@ class Engine:
 
     def meters(self) -> dict:
         """Ten times a second: the sound processing of the outputs."""
-        return {id: {k: o.processor.stats.get(k) for k in ("in", "out", "level", "bands", "band_limits", "limit", "lufs")} for id, o in list(self.outputs.items()) if o.state == "running"}
+        return {id: {k: o.processor.stats.get(k) for k in ("in", "out", "level", "bands", "band_limits", "limit", "lufs")} | {"wide": o.wide} for id, o in list(self.outputs.items()) if o.state == "running"}

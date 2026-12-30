@@ -122,7 +122,7 @@ function Streams() {
               <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>
               <span className={`ok ${o.state === "running" ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
               <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn><Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
-              {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
+              {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} width={o.processing.width} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
             </section>
           );
         })}

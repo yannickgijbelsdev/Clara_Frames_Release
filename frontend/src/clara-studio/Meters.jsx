@@ -22,13 +22,14 @@ const Band = ({ m, i }) => <div className="pairb"><div><Change value={(m.bands?.
 const loudness = (m) => (m.lufs > -70 ? m.lufs.toFixed(1) : "–");
 
 /** One quiet line under an output. */
-export function SmallMeters({ id }) {
+export function SmallMeters({ id, width }) {
   const m = useMeters(id) || {};
   return (
     <div className="mini" data-testid="small-meters">
       <span className="mi"><span className="tall"><Sound db={m.in} /></span><span className="dim">In</span></span>
       {BANDS.map(([name], i) => <span key={name} className="mi"><span className="tall"><Band m={m} i={i} /></span><span className="dim">{name}</span></span>)}
       <span className="mi"><span className="tall"><Sound db={m.out} /></span><span className="dim">Out</span></span>
+      <span className="lu n"><b>{width ? `${width}%` : "Mono"}</b> {width > 0 && <span className="dim">stereo width</span>}</span>
       <span className="lu n"><b>{loudness(m)}</b> <span className="dim">LUFS</span></span>
     </div>
   );

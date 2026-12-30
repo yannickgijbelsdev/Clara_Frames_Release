@@ -185,3 +185,15 @@ def test_a_join_between_blocks_is_exact():
     run(head, P.Plan(plan.voices, joins=()), S(80), 0.1, 0)
     out = run(head, plan, S(80.1), 25, 5 * RATE)
     assert np.flatnonzero(out)[0] == start - 5 * RATE - S(80.1)
+
+
+def test_the_news_waits_for_the_commercials_and_the_show_for_the_news():
+    ads = [item("a", seconds=40, ad="x"), item("b", seconds=30, ad="x")]
+    ads[0]["started"] = S(0)
+    bulletin = item("news", seconds=60, news="n", hard=T0 + 60)
+    show = item("show", seconds=100, show="s", hard=T0 + 60)
+    rows = P.make([*ads, bulletin, show], S(1), "auto").rows
+    assert (rows["news"]["note"], rows["show"]["note"]) == ("after ads", "after news")
+    assert rows["news"]["at"] == rows["b"]["end"] - 3 and rows["show"]["at"] == rows["news"]["end"] - 3
+    rows = P.make([on("song"), bulletin, show], S(1), "auto").rows
+    assert rows["news"]["at"] == T0 + 60 and rows["show"]["note"] == "after news"
