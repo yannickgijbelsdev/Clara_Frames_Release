@@ -150,9 +150,13 @@ class Engine:
         from .outputs import Output
         self.routing.build()
         from .video import VideoOutput
-        output = self.outputs[spec["id"]] = (VideoOutput if spec["kind"] == "video" else Output)(self, spec)
-        if spec.get("on", True):
-            output.start()
+        with self.lock:     # a page can already ask for one while the engine still opens them
+            output = self.outputs.get(spec["id"])
+            if output and output.state != "stopped":
+                return output
+            output = self.outputs[spec["id"]] = (VideoOutput if spec["kind"] == "video" else Output)(self, spec)
+            if spec.get("on", True):
+                output.start()
         return output
 
     @property
@@ -192,12 +196,14 @@ class Engine:
 
     def _headphones(self):
         from .outputs import Headphones
-        if self.headphones:
-            self.headphones.stop()
-            self.headphones = None
-        if self.conf["headphones"]:
-            self.headphones = Headphones(self, "" if self.conf["headphones"] == "default" else self.conf["headphones"])
-            self.headphones.start()
+        with self.lock:
+            old, self.headphones = self.headphones, None
+        if old:
+            old.stop()
+        with self.lock:
+            if self.conf["headphones"] and not self.headphones:
+                self.headphones = Headphones(self, "" if self.conf["headphones"] == "default" else self.conf["headphones"])
+                self.headphones.start()
 
     # -- the loops
     def _loop(self):
