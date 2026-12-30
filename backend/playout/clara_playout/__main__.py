@@ -1,0 +1,63 @@
+import asyncio
+import logging
+import logging.handlers
+import sys
+
+from .config import PORT, home
+
+
+def _log(name):
+    folder = home()
+    folder.mkdir(parents=True, exist_ok=True)
+    handlers = [logging.handlers.RotatingFileHandler(folder / name, maxBytes=2_000_000, backupCount=3, encoding="utf-8")]
+    if sys.stderr:  # not in the window of Windows
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, handlers=handlers, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+
+
+async def _serve():
+    from aiohttp import web
+
+    from .engine import Engine
+    from .server import Server
+
+    engine = Engine()
+    server = Server(engine)
+    runner = web.AppRunner(server.app())
+    await runner.setup()
+    # The door first: a second engine must never play as well.
+    await web.TCPSite(runner, "127.0.0.1", PORT).start()
+    await asyncio.to_thread(engine.start)
+    try:
+        await server.quit.wait()
+    finally:
+        await runner.cleanup()
+        await asyncio.to_thread(engine.stop)
+
+
+def main():
+    if sys.argv[1:] == ["serve"]:
+        _log("engine.log")
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.winmm.timeBeginPeriod(1)      # Windows wakes up threads every 16 ms, unless somebody asks
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while Clara Studio is open
+        return asyncio.run(_serve())
+    _log("window.log")
+    if sys.platform == "win32":
+        from . import window
+        return window.run()
+    from .supervisor import Supervisor
+    supervisor = Supervisor()
+    supervisor.start()
+    print(f"Clara Studio is running: http://127.0.0.1:{PORT}", flush=True)
+    try:
+        while True:
+            supervisor.thread.join(3600)
+    except KeyboardInterrupt:
+        supervisor.stop()
+
+
+if __name__ == "__main__":
+    main()

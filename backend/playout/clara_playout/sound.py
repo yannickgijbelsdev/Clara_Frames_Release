@@ -1,0 +1,128 @@
+"""Reads files: decodes them to plain sound in advance, and finds how loud they are and where they start and end."""
+import logging
+import time
+from pathlib import Path
+
+import numpy as np
+from clara_studio import processing
+
+from .clock import RATE
+
+log = logging.getLogger("playout")
+
+VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".wmv"}
+AUDIO = {".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff", ".mp2"}
+LOUDNESS = -16.0    # LUFS that every file is brought to
+STEP = 480          # samples per point when looking for the start and the end
+PEAKS = 50          # points per second of the drawing
+
+
+def decode(path: Path, target: Path, stop=lambda: False) -> dict:
+    """The sound of a file as 16 bit stereo. Gives its tags. Raises RuntimeError with a readable reason."""
+    from clara_studio.gst import Gst, quote
+    part = target.with_suffix(".part")
+    pipeline = Gst.parse_launch(
+        f'filesrc location={quote(path)} ! decodebin name=d expose-all-streams=false caps="audio/x-raw(ANY)" '
+        f"d. ! queue ! audioconvert ! audioresample quality=8 ! audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved ! "
+        f"filesink location={quote(part)} sync=false")
+    tags, bus = {}, pipeline.get_bus()
+    try:
+        pipeline.set_state(Gst.State.PLAYING)
+        size, moved = -1, time.monotonic()
+        while True:
+            if stop():
+                raise RuntimeError("Stopped")
+            msg = bus.timed_pop_filtered(500 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS | Gst.MessageType.TAG)
+            now = part.stat().st_size if part.exists() else 0
+            if now != size:
+                size, moved = now, time.monotonic()
+            elif time.monotonic() - moved > 30:
+                raise RuntimeError("This file does not give any sound")
+            if not msg:
+                continue
+            if msg.type == Gst.MessageType.ERROR:
+                log.info("%s: %s", path.name, msg.parse_error())
+                raise RuntimeError("This file has no sound" if "not-linked" in str(msg.parse_error()[1]) else "This file is damaged or of an unknown kind")
+            if msg.type == Gst.MessageType.TAG:
+                found = msg.parse_tag()
+                for name in ("title", "artist"):
+                    ok, text = found.get_string(name)
+                    if ok and text.strip():
+                        tags.setdefault(name, text.strip()[:200])
+            else:
+                break
+    finally:
+        pipeline.set_state(Gst.State.NULL)
+        if part.exists() and part.stat().st_size < RATE // 100 * 4:
+            part.unlink()
+    if not part.exists():
+        raise RuntimeError("This file has no sound")
+    part.replace(target)
+    return tags
+
+
+def load(path: Path, whole=True):
+    data = np.memmap(path, dtype="<i2", mode="r")
+    data = data[:len(data) // 2 * 2].reshape(-1, 2)
+    return np.array(data) if whole else data
+
+
+def _loudness(sound) -> float:
+    """Integrated loudness in LUFS (ITU-R BS.1770)."""
+    taps = np.fft.irfft(processing._WEIGHT_FFT, processing._FFT)[:processing._FFT - processing.BLOCK]
+    size = 1 << 19
+    step = size - len(taps) + 1
+    filter_ = np.fft.rfft(taps, size)
+    hop = RATE // 10
+    powers, rest = [], np.zeros((2, 0))
+    for at in range(0, len(sound), step):
+        first = max(0, at - len(taps) + 1)
+        part = sound[first:at + step].T / 32768.0
+        done = np.fft.irfft(np.fft.rfft(part, size) * filter_, size)[:, at - first:part.shape[1]]
+        rest = np.concatenate((rest, done), axis=1)
+        whole = rest.shape[1] // hop
+        powers.append((rest[:, :whole * hop].reshape(2, whole, hop) ** 2).mean(axis=2).sum(axis=0))
+        rest = rest[:, whole * hop:]
+    powers = np.concatenate(powers) if powers else np.zeros(0)
+    if len(powers) < 4:
+        power = float((sound / 32768.0).__pow__(2).mean() * 2) if len(sound) else 0
+        return -0.691 + 10 * np.log10(max(power, 1e-9))
+    blocks = np.convolve(powers, np.ones(4) / 4, "valid")
+    level = -0.691 + 10 * np.log10(np.maximum(blocks, 1e-12))
+    heard = level > -70
+    if not heard.any():
+        return -90.0
+    gate = -0.691 + 10 * np.log10(blocks[heard].mean()) - 10
+    return float(-0.691 + 10 * np.log10(blocks[heard & (level > gate)].mean()))
+
+
+def analyse(sound, kind: str) -> dict:
+    """Where it starts and ends, where the next item may start, and how much louder or softer it has to be."""
+    count = len(sound) // STEP
+    if not count:
+        raise RuntimeError("This file is too short")
+    total = len(sound) / RATE
+    lufs = _loudness(sound)
+    if lufs < -65:
+        raise RuntimeError("This file is silent")
+    parts = sound[:count * STEP].reshape(count, -1).astype(np.float32)
+    level = 10 * np.log10(np.maximum((parts / 32768) ** 2, 0).mean(axis=1) + 1e-10)
+    first = np.flatnonzero(level > lufs - 30)
+    last = np.flatnonzero(level > lufs - 34)
+    cue_in = max(0.0, first[0] * STEP / RATE - 0.01) if len(first) else 0.0
+    cue_out = min(total, (last[-1] + 1) * STEP / RATE + 0.05) if len(last) else total
+    if kind == "video":     # the picture counts too
+        cue_in, cue_out, next_ = 0.0, total, total
+    else:
+        smooth = np.convolve(level, np.ones(20) / 20, "same")
+        full = np.flatnonzero(smooth > lufs - (9 if kind == "song" else 14))
+        next_ = (full[-1] + 1) * STEP / RATE if len(full) else cue_out
+        longest = {"song": 12.0, "voice": 0.3}.get(kind, 1.5)
+        next_ = min(cue_out, max(next_, cue_out - longest, cue_in + (cue_out - cue_in) / 2))
+    peak = max(1, int(np.abs(sound.astype(np.int32)).max())) / 32768
+    # Not so much louder that the limiter has to work hard.
+    gain = max(-20.0, min(LOUDNESS - lufs, 12.0, 20 * float(np.log10(1 / peak)) + 3))
+    size = RATE // PEAKS
+    drawn = np.abs(sound[:len(sound) // size * size].astype(np.int32)).reshape(-1, size * 2).max(axis=1)
+    return {"seconds": round(total, 3), "cue_in": round(cue_in, 3), "cue_out": round(cue_out, 3), "next": round(next_, 3),
+            "lufs": round(lufs, 1), "gain": round(gain, 1), "wave": (drawn >> 7).clip(0, 255).astype(np.uint8).tobytes()}

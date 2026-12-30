@@ -1,0 +1,274 @@
+"""The database: every song, jingle, voice track, commercial and video, and what was on air."""
+import json
+import logging
+import queue
+import random
+import re
+import shutil
+import sqlite3
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+
+from . import sound
+from .config import Problem, home
+
+log = logging.getLogger("playout")
+
+KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency")
+FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "lufs",
+          "added", "played", "state", "error")
+CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
+          "intro": float, "gain": float}
+KEEP = 40 * 2**30       # bytes of decoded sound at most
+IN_MEMORY = 20 * 60     # seconds. Longer files are read from the disk while they play
+
+
+class Library:
+    def __init__(self, folder: Path = None):
+        self.folder = folder or home()
+        self.files, self.cache = self.folder / "media", self.folder / "sound"
+        for f in (self.files, self.cache):
+            f.mkdir(parents=True, exist_ok=True)
+        for f in self.cache.glob("*.part"):
+            f.unlink(missing_ok=True)
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(self.folder / "library.db", check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.executescript("""
+            PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+            CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
+              year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
+              gain REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB);
+            CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
+            CREATE INDEX IF NOT EXISTS log_at ON log (at);
+            CREATE TABLE IF NOT EXISTS shows (id TEXT PRIMARY KEY, data TEXT);
+            CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
+        """)
+        self._sounds = OrderedDict()    # media id -> samples, the ones that play soon
+        self._todo = queue.PriorityQueue()
+        self._waiting = set()
+        self._count = 0
+        self._stop = threading.Event()
+        self.on_change = lambda: None
+        self.version = 0
+
+    def start(self):
+        for row in self._all("SELECT id FROM media WHERE state='new'"):
+            self.prepare(row["id"], 5)
+        threading.Thread(target=self._work, name="library", daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+
+    # -- the database
+    def _all(self, sql, *args):
+        with self._lock:
+            return [dict(r) for r in self._db.execute(sql, args)]
+
+    def _do(self, sql, *args):
+        with self._lock, self._db:
+            self._db.execute(sql, args)
+
+    def _changed(self):
+        self.version += 1
+        self.on_change()
+
+    def get(self, media: str) -> dict:
+        found = self._all(f"SELECT {','.join(FIELDS)} FROM media WHERE id=?", media)
+        if not found:
+            raise Problem("This file is no longer in the database")
+        return found[0]
+
+    def search(self, text="", kind="", category="", offset=0, limit=100) -> dict:
+        where, args = ["1"], []
+        for word in str(text).split()[:8]:
+            where.append("(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')")
+            args += ["%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"] * 2
+        for name, value in (("kind", kind), ("category", category)):
+            if value:
+                where.append(f"{name}=?")
+                args.append(value)
+        where = " AND ".join(where)
+        rows = self._all(f"SELECT {','.join(FIELDS)} FROM media WHERE {where} ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?",
+                         *args, min(500, int(limit)), int(offset))
+        return {"rows": rows, "total": self._all(f"SELECT COUNT(*) n FROM media WHERE {where}", *args)[0]["n"],
+                "categories": [r["category"] for r in self._all("SELECT DISTINCT category FROM media WHERE kind=? AND category<>'' ORDER BY 1", kind or "song")]}
+
+    def busy(self) -> int:
+        return self._all("SELECT COUNT(*) n FROM media WHERE state='new'")[0]["n"]
+
+    def add(self, path: Path, name: str, kind="song", category="", title="", artist="") -> str:
+        kind = kind if kind in KINDS else "song"
+        if path.suffix.lower() not in sound.AUDIO | sound.VIDEO:
+            raise Problem(f"{name}: this is not a sound or video file")
+        if kind == "song" and path.suffix.lower() in sound.VIDEO:
+            kind = "video"
+        media = uuid.uuid4().hex[:12]
+        stem = Path(name).stem.replace("_", " ").strip()
+        if not title:   # the name of the file, until the tags are read
+            left, dash, right = stem.partition(" - ")
+            artist, title = (artist or re.sub(r"^\d+\s+", "", left), right) if dash else (artist, stem)
+        self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state) VALUES (?,?,?,?,?,?,?,'new')",
+                 media, str(path), title[:200], artist[:200], kind, str(category)[:60], time.time())
+        self.prepare(media, 5)
+        self._changed()
+        return media
+
+    def update(self, media: str, **changes):
+        old = self.get(media)
+        new = {k: CHANGE[k](v) for k, v in changes.items() if k in CHANGE and v is not None}
+        if new.get("kind", "song") not in KINDS:
+            raise Problem("Unknown kind")
+        both = {**old, **new}
+        if old["seconds"] and not 0 <= both["cue_in"] < both["next"] <= both["cue_out"] <= old["seconds"] + 0.01:
+            raise Problem("The points have to be in this order: start, next, end")
+        if new:
+            self._do(f"UPDATE media SET {','.join(k + '=?' for k in new)} WHERE id=?", *new.values(), media)
+            self._changed()
+        return self.get(media)
+
+    def remove(self, media: str):
+        row = self.get(media)
+        self._do("DELETE FROM media WHERE id=?", media)
+        self._sounds.pop(media, None)
+        if Path(row["path"]).parent == self.files:      # only our own copy, never a file of the user
+            Path(row["path"]).unlink(missing_ok=True)
+        self._changed()
+
+    def wave(self, media: str) -> bytes:
+        found = self._all("SELECT wave FROM media WHERE id=?", media)
+        return (found and found[0]["wave"]) or b""
+
+    # -- sound that is ready to play
+    def _pcm(self, media) -> Path:
+        return self.cache / f"{media}.pcm"
+
+    def ready(self, media: str) -> bool:
+        return media in self._sounds
+
+    def sound(self, media: str):
+        """The samples, or None when they are not in memory yet. Never waits: an output calls this."""
+        return self._sounds.get(media)
+
+    def prepare(self, media: str, urgency: int = 1):
+        """Decode it and keep it in memory. The lowest number goes first."""
+        with self._lock:
+            if media in self._sounds or (media, urgency) in self._waiting:
+                return
+            self._waiting.add((media, urgency))
+            self._count += 1
+            self._todo.put((urgency, self._count, media))
+
+    def keep_only(self, wanted: set):
+        with self._lock:
+            for media in [m for m in self._sounds if m not in wanted]:
+                del self._sounds[media]
+
+    def _work(self):
+        while not self._stop.is_set():
+            try:
+                urgency, _, media = self._todo.get(timeout=1)
+            except queue.Empty:
+                continue
+            with self._lock:
+                self._waiting.discard((media, urgency))
+            try:
+                self._ready(media, urgency)
+            except Problem:
+                pass
+            except Exception as e:  # noqa: BLE001 - one bad file never stops the others
+                if self._stop.is_set():
+                    return
+                log.warning("%s: %s", media, e)
+                self._do("UPDATE media SET state='error', error=? WHERE id=?", str(e) or type(e).__name__, media)
+                self._changed()
+
+    def _ready(self, media, urgency):
+        row = self.get(media)
+        pcm = self._pcm(media)
+        if not pcm.exists():
+            path = Path(row["path"])
+            if not path.exists():
+                raise RuntimeError("The file is gone")
+            self._room(path.stat().st_size * 12)
+            tags = sound.decode(path, pcm, self._stop.is_set)
+            if row["state"] == "new" and tags.get("title"):
+                self._do("UPDATE media SET title=?, artist=? WHERE id=?", tags["title"], tags.get("artist", row["artist"]), media)
+        if not row["seconds"]:
+            data = sound.load(pcm, False)
+            found = sound.analyse(data, row["kind"])
+            self._do("UPDATE media SET " + ",".join(f"{k}=?" for k in found) + ", state='ok', error='' WHERE id=?", *found.values(), media)
+            self._changed()
+        elif row["state"] != "ok":
+            self._do("UPDATE media SET state='ok', error='' WHERE id=?", media)
+            self._changed()
+        if urgency < 5:
+            pcm.touch()
+            self._sounds[media] = sound.load(pcm, pcm.stat().st_size < IN_MEMORY * 48000 * 4)
+
+    def _room(self, needed):
+        """The sound that was not used for the longest time makes room."""
+        files = sorted((f.stat().st_mtime, f.stat().st_size, f) for f in self.cache.glob("*.pcm"))
+        total = sum(size for _, size, _ in files)
+        free = shutil.disk_usage(self.cache).free
+        for _, size, f in files:
+            if total + needed < KEEP and free > needed + 2**30:
+                return
+            if f.stem not in self._sounds:
+                try:
+                    f.unlink()
+                    total, free = total - size, free + size
+                except OSError:
+                    pass
+        if free < needed:
+            raise RuntimeError("The disk is full")
+
+    # -- choices
+    def pick(self, kind: str, category: str = "", artist_since: float = 0, song_since: float = 0, avoid=(), avoid_artists=(), longest=None):
+        """The one that was not heard for the longest time, with some luck, and that follows the rules. The rules give way when nothing is left."""
+        rows = self._all("SELECT id,title,artist,seconds,played FROM media WHERE kind=? AND state='ok' AND (?='' OR category=?)", kind, category, category)
+        rows = [r for r in rows if longest is None or r["seconds"] <= longest]
+        if not rows:
+            return None
+        recent = {r["artist"].lower() for r in self._all("SELECT DISTINCT artist FROM log WHERE at>? AND artist<>''", artist_since)}
+        recent |= {a.lower() for a in avoid_artists if a}
+        played = {r["media"] for r in self._all("SELECT DISTINCT media FROM log WHERE at>?", song_since)} | set(avoid)
+        for ok in (lambda r: r["id"] not in played and r["artist"].lower() not in recent, lambda r: r["id"] not in played, lambda r: True):
+            left = [r for r in rows if ok(r)]
+            if left:
+                left.sort(key=lambda r: r["played"] or 0)
+                return random.choice(left[:max(1, len(left) // 3)])["id"]
+
+    def was_played(self, item: dict, at: float, seconds: float, note: str = ""):
+        self._do("INSERT INTO log VALUES (?,?,?,?,?,?,?)", at, item.get("media"), item["title"], item["artist"], item["kind"], seconds, note)
+        self._do("UPDATE media SET played=? WHERE id=?", at, item.get("media"))
+
+    def history(self, limit=50):
+        return self._all("SELECT * FROM log ORDER BY at DESC LIMIT ?", min(500, int(limit)))
+
+    # -- shows and planned hours, for the scheduler
+    def shows(self) -> list:
+        return [json.loads(r["data"]) for r in self._all("SELECT data FROM shows")]
+
+    def save_show(self, show: dict):
+        self._do("INSERT OR REPLACE INTO shows VALUES (?,?)", show["id"], json.dumps(show))
+        self._changed()
+
+    def remove_show(self, show: str):
+        self._do("DELETE FROM shows WHERE id=?", show)
+        self._changed()
+
+    def planned(self, first: float, last: float) -> list:
+        return [{"key": r["key"], "start": r["start"], **json.loads(r["data"])}
+                for r in self._all("SELECT * FROM hours WHERE start>=? AND start<? ORDER BY start", first, last)]
+
+    def save_planned(self, key: str, start: float, data: dict):
+        self._do("INSERT OR REPLACE INTO hours VALUES (?,?,?)", key, start, json.dumps(data))
+        self._changed()
+
+    def remove_planned(self, key: str):
+        self._do("DELETE FROM hours WHERE key=?", key)
+        self._changed()
