@@ -55,19 +55,22 @@ def serve(root, key):
     door.listen()
     door.key = key
 
+    def talk(s):
+        t = paramiko.Transport(s)
+        t.add_server_key(door.key)
+        t.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
+        try:
+            t.start_server(server=Login())
+        except (paramiko.SSHException, EOFError):
+            pass
+
     def loop():
         while True:
             try:
                 s, _ = door.accept()
             except OSError:
                 return
-            t = paramiko.Transport(s)
-            t.add_server_key(door.key)
-            t.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
-            try:
-                t.start_server(server=Login())
-            except (paramiko.SSHException, EOFError):
-                pass
+            threading.Thread(target=talk, args=(s,), daemon=True).start()       # one that hangs does not hold up the next, as on a real server
     threading.Thread(target=loop, daemon=True).start()
     return door
 
