@@ -862,8 +862,20 @@ class Engine:
             if running:
                 running.stop()
             self._open(old or new)
+        if new["kind"] == "video" and spec.get("still") is not None:
+            self._sweep_stills()
         self.on_change()
         return new["id"]
+
+    def _sweep_stills(self):
+        """Pictures that no output shows any more."""
+        used = {f"{o['id']}-{o['still']}.jpg" for o in self.conf["outputs"] if o.get("still")}
+        for path in (config.home() / "stills").glob("*.jpg"):
+            if path.name not in used:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass        # the next time
 
     @staticmethod
     def _check_video(new):
@@ -882,9 +894,7 @@ class Engine:
     def _keep_still(new, picture: str):
         """What is seen when there is only sound: a jpeg from the page as text, or nothing for black."""
         from .video import still_of
-        path = still_of(new["id"])
         if not picture:
-            path.unlink(missing_ok=True)
             new["still"] = 0
             return
         try:
@@ -893,9 +903,10 @@ class Engine:
             data = b""
         if data[:3] != b"\xff\xd8\xff" or len(data) > 2**21:
             raise Problem("This picture cannot be used")
+        new["still"] = time.time_ns()       # another file, because Windows keeps the old one for whoever still shows it
+        path = still_of(new)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        new["still"] = new.get("still", 0) + 1      # another number, so the output takes the new one
 
     def screens(self) -> list:
         from .screens import screens
@@ -903,8 +914,8 @@ class Engine:
 
     def still(self, id: str) -> str:
         from .video import still_of
-        path = still_of(self._output(id).spec["id"])
-        return base64.b64encode(path.read_bytes()).decode() if path.exists() else ""
+        path = still_of(self._output(id).spec)
+        return base64.b64encode(path.read_bytes()).decode() if path and path.exists() else ""
 
     def picture(self, media: str = None, id: str = None) -> str:
         """The small picture of this moment: of one output, or of a file that is on air."""
@@ -931,8 +942,7 @@ class Engine:
             self.conf["outputs"] = [o for o in self.conf["outputs"] if o["id"] != id]
             self.routing.build()
             config.save(self.conf)
-        from .video import still_of
-        still_of(id).unlink(missing_ok=True)
+        self._sweep_stills()
         self.on_change()
 
     def switch_output(self, id: str, on: bool):

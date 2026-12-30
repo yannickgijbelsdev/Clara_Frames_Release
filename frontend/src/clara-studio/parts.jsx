@@ -9,6 +9,8 @@ export const left = (s) => length(Math.ceil(s - 0.02));
 export const clock = (t) => { const d = new Date(t * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
 export const dayTime = (s) => `${p2(s / 3600)}:${p2((s / 60) % 60)}`;
 export const KINDS = [["song", "Music"], ["jingle", "Jingles"], ["voice", "Voice tracks"], ["commercial", "Commercials"], ["video", "Video"], ["filler", "Fillers"], ["emergency", "Emergency"]];
+/** Without video as long as it is off in the settings. */
+export const kindsOf = (state) => KINDS.filter(([k]) => k !== "video" || state.video);
 /** What a player can be set to play. */
 export const USES = [["music", "Music"], ["jingles", "Jingles"], ["commercials", "Commercials"], ["news", "News"]];
 export const LETTERS = ["A", "B", "C", "D"];

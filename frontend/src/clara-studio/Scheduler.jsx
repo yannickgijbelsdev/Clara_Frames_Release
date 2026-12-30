@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight, GripVertical, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { act, now, say, useAnswer, useStudio } from "./connection";
-import { Badge, Btn, Choice, Dialog, Field, Head, KINDS, Picker, clock, dayTime, kindName, length } from "./parts";
+import { Badge, Btn, Choice, Dialog, Field, Head, Picker, clock, dayTime, kindName, kindsOf, length } from "./parts";
 import AddDialog from "./AddDialog";
 import { nextTime } from "./StartDialog";
 import { DAYS, long, parse, shift, text, weekday } from "./dates";
@@ -32,7 +32,9 @@ function ShowDialog({ show, day, onClose, onDone }) {
 
 /** What a show is filled with: an endless circle of kinds of music. */
 function TemplateDialog({ title, onClose }) {
-  const { templates } = useStudio();
+  const state = useStudio();
+  const { templates } = state;
+  const kinds = kindsOf(state).filter(([k]) => k !== "filler" && k !== "emergency");
   const [slots, setSlots] = useState(templates[title] || templates[""]);
   const [drag, setDrag] = useState(null);
   const set = (n, change) => setSlots(slots.map((s, i) => (i === n ? { ...s, ...change } : s)));
@@ -44,7 +46,7 @@ function TemplateDialog({ title, onClose }) {
       <div className="slots">{slots.map((s, n) => (
         <div key={n} className="slot" onDragOver={(e) => e.preventDefault()} onDrop={() => drag !== null && drop(n)}>
           <span className="grip" draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", ""); setDrag(n); }}><GripVertical size={16} /></span>
-          <Picker label={`Kind ${n + 1}`} value={s.kind} options={KINDS.slice(0, 5)} onChange={(kind) => set(n, { kind, category: "" })} /><Category slot={s} onChange={(category) => set(n, { category })} />
+          <Picker label={`Kind ${n + 1}`} value={s.kind} options={kinds} onChange={(kind) => set(n, { kind, category: "" })} /><Category slot={s} onChange={(category) => set(n, { category })} />
           <Btn round aria-label="Remove" disabled={slots.length < 2} onClick={() => setSlots(slots.filter((_, i) => i !== n))}><Trash2 size={16} /></Btn></div>))}</div>
       <Btn onClick={() => setSlots([...slots, { kind: "song", category: "" }])}><Plus size={16} />Add</Btn>
       <div className="row g10 end">{title && templates[title] && <Btn onClick={() => save(null)}>Same as other shows</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary onClick={() => save(slots)}>Save</Btn></div>

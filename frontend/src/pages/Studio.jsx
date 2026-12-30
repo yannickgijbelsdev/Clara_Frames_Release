@@ -24,9 +24,9 @@ import { duration, OUTPUT_STATE, run, SERVERS } from "@/lib/broadcast";
 import { toast } from "sonner";
 import { Pencil, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
 
-const KINDS = { camera: "Camera", audio: "Sound", ndi: "NDI", sdi: "SDI", url: "Stream", test: "Test picture" };
+const KINDS = { camera: "Camera", audio: "Sound", ndi: "NDI", sdi: "SDI", url: "Stream", test: "Test picture", clara: "Clara Studio" };
 const OUTPUTS = { rtmp: "RTMP stream", srt: "SRT stream", clara: "Clara", record: "Recording", ndi: "NDI", sdi: "SDI" };
-const GROUPS = [[["camera"], "Cameras and capture cards"], [["sdi"], "SDI"], [["ndi"], "NDI"], [["audio"], "Microphones and sound cards"],
+const GROUPS = [[["camera"], "Cameras and capture cards"], [["sdi"], "SDI"], [["ndi"], "NDI"], [["audio"], "Microphones and sound cards"], [["clara"], "Clara Studio"],
   [["url", "test"], "Streams and test pictures in that Studio"]];
 const INPUT_STATE = {
   starting: ["neutral", "Starting"], running: ["green", "Ready"], no_signal: ["amber", "No signal"],
@@ -177,6 +177,7 @@ function AddInput({ open, onClose, state, send }) {
               {group("SDI (Blackmagic DeckLink or UltraStudio)", here("sdi"), state.can.sdi ? "No SDI card found. It needs the Blackmagic Desktop Video driver." : "SDI is not available on this computer.")}
               {group("NDI on your network", here("ndi"), state.can.ndi_in ? "No NDI sources found. This computer needs the NDI Runtime or NDI Tools, and the same network as the source." : "NDI is not available on this computer.")}
               {group("Microphones and sound cards", here("audio"), "No sound inputs found.")}
+              {here("clara").length > 0 && group("Clara Studio, with its picture and sound", here("clara"))}
               <form onSubmit={(e) => { e.preventDefault(); add({ kind: "url", name: "Stream", device: url }); }}>
                 <Label htmlFor="studio-url" className="mb-1.5 block text-[12px] font-medium text-zinc-500">Network stream (RTSP, SRT, RTMP or HLS)</Label>
                 <div className="flex gap-2">

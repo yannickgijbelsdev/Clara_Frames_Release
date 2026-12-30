@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Check, LoaderCircle, Volume2 } from "lucide-react";
 import { act, useAnswer, useStudio, useVersion } from "./connection";
-import { Btn, Choice, Head, LETTERS, Picker, playersOf, Tabs, USES } from "./parts";
+import { Btn, Choice, Head, LETTERS, Picker, playersOf, Switch, Tabs, USES } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
 import Locations from "./Locations";
 import Console from "./Console";
+import { SourceIcon, aboutSource } from "./Sources";
 import { Maker } from "./Maker";
 import { Accounts } from "./Login";
 
@@ -42,17 +43,32 @@ function Players() {
   );
 }
 
+function Video() {
+  const { video, sources, outputs } = useStudio();
+  const busy = outputs.some((o) => o.kind === "video" && o.on);
+  const change = (on) => (on || !busy || window.confirm("Screens and video streams stop at once. The radio plays on. Go on?")) && act("set_video", { on });
+  return (
+    <section className="pane players" aria-label="Video">
+      <div className="H"><h1>Video</h1><span className="r" /><Switch label="Video" on={video} onChange={change} /></div>
+      <p className="hint">{video ? "Add a video output on the page Outputs. The sources of Clara Frames Studio are in the database on the page On air." : "Video is off. Turn it on to play films, show cameras and send pictures to a screen, a stream or Clara Frames Studio."}</p>
+      {video && <><div className="H sub"><h1>Clara Frames Studio</h1><span className="r" /><span className="dim">{sources.there ? "Open on this computer" : "Not open on this computer"}</span></div>
+        <div className="rows vs">{sources.rows.map((s) => <div key={`${s.computer}|${s.id}`} className="R"><SourceIcon kind={s.kind} /><b className="el">{s.name}</b><span className="dim el">{aboutSource(s)}</span></div>)}
+          {!sources.there && <p className="hint">Open Clara Frames Studio to use its cameras, NDI, SDI, streams and overlays. The radio never depends on it.</p>}</div></>}
+    </section>
+  );
+}
+
 export default function Settings({ tab = null, cloud }) {
   const [page, setPage] = useState(tab || "cards");
-  const { outputs, headphones, watchdog, me, console: desk } = useStudio();
+  const { outputs, headphones, watchdog, me, video, console: desk } = useStudio();
   const [cards, again] = useAnswer("devices", {}, []);
   const radio = outputs.filter((o) => o.kind === "soundcard");
   const change = (o) => (device) => (o.state === "stopped" || window.confirm(`${o.name} is silent for a moment while it changes. Go on?`)) && act("save_output", { id: o.id, device });
   return (
     <div className="page">
       <Head title="Settings" sub={`Version ${useVersion()}`}>{page === "cards" && <Btn onClick={again}>Look for sound cards again</Btn>}</Head>
-      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"], ...(desk ? [["console", "Mixing console"]] : []), ["locations", "Locations"], ...(me?.admin ? [["accounts", "Accounts"]] : [])]} onChange={setPage} />
-      {page === "players" ? <Players /> : page === "locations" ? <Locations cloud={cloud} /> : page === "console" && desk ? <Console /> : page === "accounts" && me?.admin ? <Accounts cloud={cloud} /> :
+      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"], ...(video === undefined ? [] : [["video", "Video"]]), ...(desk ? [["console", "Mixing console"]] : []), ["locations", "Locations"], ...(me?.admin ? [["accounts", "Accounts"]] : [])]} onChange={setPage} />
+      {page === "players" ? <Players /> : page === "video" ? <Video /> : page === "locations" ? <Locations cloud={cloud} /> : page === "console" && desk ? <Console /> : page === "accounts" && me?.admin ? <Accounts cloud={cloud} /> :
       <div className="duo set2">
         <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
           {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}

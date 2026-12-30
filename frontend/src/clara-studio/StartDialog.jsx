@@ -25,10 +25,10 @@ export default function StartDialog({ item, before, onClose }) {
   const begins = kind === "ends" ? at - item.seconds : at;
   const far = at && begins - now() > 12 * 3600;
   return (
-    <Dialog title={item.title} sub={[item.artist || kindName[item.kind], length(item.seconds)].join(", ")} onClose={onClose}>
+    <Dialog title={item.title} sub={item.source ? "Live" : [item.artist || kindName[item.kind], length(item.seconds)].join(", ")} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (kind === "after" || at) save(); }}>
         <h2>Start</h2>
-        <Choice value={kind} onChange={setKind} options={[["after", before ? "After the one before" : "By hand"], ["hard", "Hard start"], ["ends", "Ends at"]]} />
+        <Choice value={kind} onChange={setKind} options={[["after", before ? "After the one before" : "By hand"], ["hard", "Hard start"], ...(item.source ? [] : [["ends", "Ends at"]])]} />
         {kind !== "after" && <>
           <input className="big n" aria-label={kind === "ends" ? "Ends at" : "Starts at"} value={text} maxLength={8} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} />
           <h2>If the one before is still playing</h2>

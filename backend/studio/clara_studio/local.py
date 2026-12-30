@@ -166,16 +166,19 @@ class Local:
     def __init__(self, engine):
         self.engine = engine
         self.guests = {}        # id -> Guest
-        self._stopped = threading.Event()
+        self._stopped, self._thread = threading.Event(), None
 
     # -- life
     def start(self):
-        threading.Thread(target=self._listen, name="other programs", daemon=True).start()
+        self._thread = threading.Thread(target=self._listen, name="other programs", daemon=True)
+        self._thread.start()
 
     def stop(self):
         self._stopped.set()
         for guest in list(self.guests.values()):
             guest.line.close()
+        if self._thread:
+            self._thread.join(2)
 
     def _listen(self):
         while not self._stopped.is_set():

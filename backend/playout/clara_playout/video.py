@@ -52,8 +52,9 @@ def live(source: dict) -> dict:
     return {"film": f"live:{key_of(source)}", "live": want(source, audio=False), "delay": LIVE_AFTER}
 
 
-def still_of(id: str) -> Path:
-    return config.home() / "stills" / f"{id}.jpg"
+def still_of(spec: dict):
+    """The picture for when there is only sound, or None."""
+    return config.home() / "stills" / f"{spec['id']}-{spec['still']}.jpg" if spec.get("still") else None
 
 
 class _Child:
@@ -209,8 +210,8 @@ class VideoOutput(Output):
 
     # -- one connection
     def _conf(self) -> dict:
-        spec, still = self.spec, still_of(self.spec["id"])
-        conf = {"goes": spec["goes"], "name": spec["name"], "still": str(still) if spec.get("still") and still.exists() else ""}
+        spec, still = self.spec, still_of(self.spec)
+        conf = {"goes": spec["goes"], "name": spec["name"], "still": str(still) if still and still.exists() else ""}
         conf["idle"] = spec.get("idle") and live(spec["idle"])
         if spec["goes"] == "frames":
             both = sum(o["kind"] == "video" and o.get("goes") == "frames" for o in self.engine.conf["outputs"]) > 1

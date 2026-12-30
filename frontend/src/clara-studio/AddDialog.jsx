@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Search } from "lucide-react";
 import { useAnswer, useStudio } from "./connection";
-import { Btn, Dialog, KINDS, Picker, Tabs, length } from "./parts";
+import { Btn, Dialog, Picker, kindsOf, Tabs, length } from "./parts";
 
 /** In `loose`: files without a category. */
 export const LOOSE = "\0";
-export function Finder({ kind, setKind, text, setText, category, setCategory, found, calm, only }) {
+export function Finder({ kind, setKind, text, setText, category, setCategory, found, calm, only, sources }) {
+  const kinds = kindsOf(useStudio()).filter(([k]) => k !== "emergency");
   const names = found?.categories || [];
   return <div className="finder"><div className="srch"><Search size={17} /><input autoFocus={!calm} placeholder="Search title or artist" aria-label="Search title or artist" value={text} onChange={(e) => setText(e.target.value)} /></div>
-    {!only && <Tabs value={kind} onChange={setKind} options={KINDS.slice(0, 6)} />}
+    {!only && <Tabs value={kind} onChange={setKind} options={sources ? [...kinds, ["sources", "Sources"]] : kinds} />}
     {names.length > 0 && <Picker label="Category" className="cat" value={category} options={[["", "Every category"], ...names.map((c) => [c.name, c.name])]} onChange={setCategory} />}</div>;
 }
 

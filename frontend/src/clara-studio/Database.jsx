@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FolderPlus, Headphones, Pencil, Plus, Search, TriangleAlert } from "lucide-react";
 import { act, say, upload, useAnswer, useStudio } from "./connection";
-import { Btn, Dialog, Field, Head, KINDS, Picker, Tabs, Wave, length } from "./parts";
+import { Btn, Dialog, Field, Head, KINDS, Picker, kindsOf, Tabs, Wave, length } from "./parts";
 import { LOOSE, useSearch } from "./AddDialog";
 import Trim from "./Trim";
 import { FolderPicker } from "./Folders";
@@ -67,7 +67,8 @@ function CategoryDialog({ kind, old, onDone, onClose }) {
 }
 
 export default function Database() {
-  const { library } = useStudio();
+  const state = useStudio();
+  const { library } = state;
   const search = useSearch("song", 500);
   const { kind, setKind, text, setText, category, setCategory, found } = search;
   const own = category && category !== LOOSE ? category : "";
@@ -116,7 +117,7 @@ export default function Database() {
         <Btn onClick={() => setFolder(true)}><FolderPlus size={17} />Add folder</Btn>
         <input ref={input} type="file" multiple hidden accept="audio/*,video/*,.flac,.opus,.wma,.mkv" data-testid="files" onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       </Head>
-      <Tabs value={kind} onChange={setKind} options={KINDS} />
+      <Tabs value={kind} onChange={setKind} options={kindsOf(state)} />
       {picked.length > 0 ? <div className="cats row g10"><b>{picked.length} chosen</b>
         <Picker label="Put in a category" value="-" options={[["-", "Put in a category"], ...(found?.categories || []).map((c) => [c.name, c.name]), ["", "No category"]]} onChange={(name) => name !== "-" && put(picked, name)} />
         {found?.rows.length > picked.length && <Btn onClick={() => setPicked(found.rows.map((m) => m.id))}>Choose all {found.rows.length}</Btn>}<Btn onClick={() => setPicked([])}>Cancel</Btn></div>
