@@ -9,7 +9,7 @@ export const left = (s) => length(Math.ceil(s - 0.02));
 export const clock = (t) => { const d = new Date(t * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
 export const dayTime = (s) => `${p2(s / 3600)}:${p2((s / 60) % 60)}`;
 export const KINDS = [["song", "Music"], ["jingle", "Jingles"], ["voice", "Voice tracks"], ["commercial", "Commercials"], ["video", "Video"], ["filler", "Fillers"], ["emergency", "Emergency"]];
-export const kindName = { song: "Song", jingle: "Jingle", voice: "Voice track", commercial: "Commercial", video: "Video", filler: "Filler", emergency: "Emergency music", live: "Live" };
+export const kindName = { song: "Song", jingle: "Jingle", voice: "Voice track", commercial: "Commercial", video: "Video", filler: "Filler", emergency: "Emergency music", live: "Live", news: "News" };
 
 export const Btn = ({ primary, round, className = "", ...props }) => <button type="button" className={`${round ? "ib" : "btn"} ${primary ? "pri" : ""} ${className}`} {...props} />;
 export const Switch = ({ on, onChange, label, disabled }) => <button type="button" role="switch" aria-checked={!!on} aria-label={label} title={label} disabled={disabled} className={`sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} />;

@@ -1,0 +1,44 @@
+import { useState } from "react";
+import { Check, LoaderCircle, Volume2 } from "lucide-react";
+import { act, useAnswer, useStudio } from "./connection";
+import { Btn, Head } from "./parts";
+import { CardPicker, MAKES } from "./Cards";
+
+const HELP = {
+  axia: "Install the Axia IP-Audio Driver on this computer. Its channels then show up here, through Windows Audio and ASIO.",
+  windows: "Windows shows no sound card.",
+  dhd: "Install the driver of DHD, or Dante Virtual Soundcard, on this computer.",
+  lawo: "Install Lawo R3LAY VSC on this computer. It offers Windows Audio and ASIO.",
+};
+
+function Card({ name, about, value, onChange, none, windows, test }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => { setBusy(true); await act("test_card", { device: value === "default" ? "" : value }); setBusy(false); };
+  return <div className="R sc"><div className="el"><b className="el">{name}</b><div className="dim el">{about}</div></div><CardPicker label={name} value={value} none={none} windows={windows} onChange={onChange} />
+    {test ? <Btn disabled={busy || (none && !value)} onClick={run}>{busy ? <LoaderCircle size={17} className="spin" /> : <Volume2 size={17} />}Test</Btn> : <span className="dim ra">On air</span>}</div>;
+}
+
+export default function Settings() {
+  const { outputs, headphones, watchdog } = useStudio();
+  const [cards, again] = useAnswer("devices", {}, []);
+  const radio = outputs.filter((o) => o.kind === "soundcard");
+  const change = (o) => (device) => (o.state === "stopped" || window.confirm(`${o.name} is silent for a moment while it changes. Go on?`)) && act("save_output", { id: o.id, device });
+  return (
+    <div className="page">
+      <Head title="Settings"><Btn onClick={again}>Look for sound cards again</Btn></Head>
+      <div className="duo set2">
+        <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
+          {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}
+          {!radio.length && <p className="hint">Add a sound card on the page Outputs first.</p>}
+          <Card name="Headphones" about="Listening before it is on air" value={headphones} none="Off" windows="default" onChange={(device) => act("set_headphones", { device })} test />
+          <Card name="Backup" about="Plays when the sound card on air disappears" value={watchdog.backup} onChange={(backup) => act("set_watchdog", { backup })} test />
+        </div></section>
+        <section className="pane" aria-label="Drivers"><div className="H"><h1>Drivers on this computer</h1></div><div className="rows">
+          {MAKES.filter(([id]) => HELP[id] || cards?.some((c) => (c.make || c.driver) === id)).map(([id, name]) => {
+            const own = (cards || []).filter((c) => (c.make || c.driver) === id);
+            return <div key={id} className="R dv"><b>{name}</b><span className="dim">{own.length ? own.map((c) => `${c.name}${c.driver === "asio" ? " (ASIO)" : ""}`).join(", ") : cards ? HELP[id] : ""}</span><span className="ra">{own.length ? <Check size={18} aria-label="Found" /> : <span className="dim">{cards ? "Not found" : ""}</span>}</span></div>;
+          })}</div></section>
+      </div>
+    </div>
+  );
+}

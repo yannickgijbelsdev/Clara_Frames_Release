@@ -29,19 +29,19 @@ function Sounds({ onClose }) {
   );
 }
 
-function TimeDialog({ time, onClose }) {
-  const [form, setForm] = useState(time ? { at: `${two(time.first)}:${two(time.minute)}`, last: time.last, days: time.days, exact: time.exact, every: time.last > time.first } : { at: "07:58", last: 18, days: EVERY, exact: true, every: true });
+export function TimeDialog({ time, onClose, kind = "ad" }) {
+  const [form, setForm] = useState(time ? { at: `${two(time.first)}:${two(time.minute)}`, last: time.last, days: time.days, exact: time.exact, every: time.last > time.first } : { at: kind === "news" ? "07:00" : "07:58", last: 18, days: EVERY, exact: true, every: true });
   const m = /^(\d{1,2})[:.](\d{2})$/.exec(form.at.trim());
-  const save = async (e) => { e.preventDefault(); const done = await act("save_ad_time", { id: time?.id, first: Number(m[1]), minute: Number(m[2]), last: form.every ? Number(form.last) : null, days: form.days, exact: form.exact }); if (done) onClose(); };
-  const remove = async () => { if (window.confirm("Remove this time?") && (await act("remove_ad_time", { id: time.id })) !== undefined) onClose(); };
+  const save = async (e) => { e.preventDefault(); const done = await act(`save_${kind}_time`, { id: time?.id, first: Number(m[1]), minute: Number(m[2]), last: form.every ? Number(form.last) : null, days: form.days, ...(kind === "ad" ? { exact: form.exact } : {}) }); if (done) onClose(); };
+  const remove = async () => { if (window.confirm("Remove this time?") && (await act(`remove_${kind}_time`, { id: time.id })) !== undefined) onClose(); };
   return (
-    <Dialog title={time ? "Block of commercials" : "New block"} onClose={onClose}><form onSubmit={save}>
+    <Dialog title={kind === "news" ? "Time of the news" : time ? "Block of commercials" : "New block"} onClose={onClose}><form onSubmit={save}>
       <Choice value={form.every} options={[[false, "One time"], [true, "Every hour"]]} onChange={(every) => setForm({ ...form, every })} />
       <div className="grid2"><Field label={form.every ? "First" : "At"}><input className="n" autoFocus maxLength={5} value={form.at} onChange={(e) => setForm({ ...form, at: e.target.value })} /></Field>
         {form.every && <Field label="Last"><Picker value={form.last} options={HOURS.filter(([h]) => !m || h >= Number(m[1])).map(([h]) => [h, `${two(h)}:${m ? m[2] : "00"}`])} onChange={(last) => setForm({ ...form, last: Number(last) })} /></Field>}</div>
       <Days value={form.days} onChange={(days) => setForm({ ...form, days })} />
-      <h2>Start</h2><Choice value={form.exact} options={[[true, "Exactly at this time"], [false, "Between two songs"]]} onChange={(exact) => setForm({ ...form, exact })} />
-      <p className="dim note">{form.exact ? "The song before it fades out in time." : "As near to this time as possible, no song is cut off."}</p>
+      {kind === "ad" && <><h2>Start</h2><Choice value={form.exact} options={[[true, "Exactly at this time"], [false, "Between two songs"]]} onChange={(exact) => setForm({ ...form, exact })} />
+      <p className="dim note">{form.exact ? "The song before it fades out in time." : "As near to this time as possible, no song is cut off."}</p></>}
       <div className="row g10 end">{time && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={!m || !form.days.length}>Save</Btn></div>
     </form></Dialog>
   );

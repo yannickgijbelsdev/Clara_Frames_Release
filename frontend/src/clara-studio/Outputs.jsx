@@ -3,6 +3,8 @@ import { Check, Headphones, LoaderCircle, Mic, Plus, Settings2, ShieldAlert, Shi
 import { BANDS, LOUDNESS, PRESETS, preset } from "@/lib/processing";
 import { act, say, useAnswer, useNow, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from "./parts";
+import { CardPicker, cardName } from "./Cards";
+import Routing from "./Routing";
 import { LargeMeters, SmallMeters } from "./Meters";
 
 const signed = (v) => `${v > 0 ? "+" : ""}${v} dB`;
@@ -54,7 +56,6 @@ function Processing({ output, onClose }) {
 
 function OutputDialog({ output, onClose }) {
   const [form, setForm] = useState(output ? { ...output, password: "", lead: String(output.lead) } : { name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0" });
-  const [cards] = useAnswer("devices", {}, []);
   const [busy, setBusy] = useState(false);
   const set = (name) => (e) => setForm({ ...form, [name]: e?.target ? e.target.value : e });
   const card = form.kind === "soundcard";
@@ -73,7 +74,7 @@ function OutputDialog({ output, onClose }) {
     <Dialog title={output ? output.name : "Add an output"} onClose={onClose}><form onSubmit={save} autoComplete="off">
       {!output && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"]]} onChange={set("kind")} />}
       <Field label="Name"><input value={form.name} maxLength={60} placeholder={card ? "Radio" : "Webstream"} onChange={set("name")} /></Field>
-      {card ? <Field label="Sound card"><Picker value={form.device} options={[["", "The one of Windows"], ...(cards || []).map((c) => [c.id, c.name])]} onChange={set("device")} /></Field> : <>
+      {card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : <>
         <Field label="Address of the Icecast server"><input value={form.url} placeholder="https://stream.example.com:8000/radio" spellCheck={false} onChange={set("url")} /></Field>
         <div className="grid2"><Field label="User"><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
           <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div></>}
@@ -85,7 +86,6 @@ function OutputDialog({ output, onClose }) {
 }
 
 function MeasureDialog({ output, onClose }) {
-  const [list] = useAnswer("microphones", {}, []);
   const [device, setDevice] = useState("");
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState(null);
@@ -93,7 +93,7 @@ function MeasureDialog({ output, onClose }) {
   return (
     <Dialog title="Measure delay" sub={output.name} onClose={onClose}>
       <p className="note2">Play {output.name} on a radio or phone, the way people hear it. Hold it next to the microphone of this computer while a song is on air.</p>
-      <Field label="Microphone"><Picker value={device} options={[["", "The one of Windows"], ...(list || []).map((m) => [m.id, m.name])]} onChange={setDevice} /></Field>
+      <Field label="Microphone"><CardPicker source value={device} onChange={setDevice} /></Field>
       {found && <p className="note"><b>{found.lead.toFixed(2)} seconds.</b> <span className="dim">{output.name} now starts that much earlier.</span></p>}
       <div className="row g10 end"><Btn onClick={onClose}>{found ? "Done" : "Cancel"}</Btn><Btn primary disabled={busy} onClick={start}>{busy ? <><LoaderCircle size={17} className="spin" />Listening for 15 seconds</> : <><Mic size={17} />{found ? "Again" : "Measure"}</>}</Btn></div>
     </Dialog>
@@ -117,16 +117,16 @@ function Streams() {
           return (
             <section key={o.id} className="outb" aria-label={o.name}><div className="out">
               <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? Listeners hear nothing.`)) && act("switch_output", { id: o.id, on })} />
-              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "soundcard" ? cards?.find((c) => c.id === o.device)?.name || "Sound card" : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
-              <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.catching_up ? "catching up" : "earlier"}</span></div>
+              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
+              <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>
               <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>
               <span className={`ok ${o.state === "running" ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
               <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn><Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
-              {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} width={o.processing.width} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
+              {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
             </section>
           );
         })}
-        <div className="phones"><Headphones size={18} /><span>Headphones, for listening before it is on air</span><Picker label="Headphones" value={headphones} options={[["", "The one of Windows"], ...(cards || []).map((c) => [c.id, c.name])]} onChange={(device) => act("set_headphones", { device })} /></div>
+        <div className="phones"><Headphones size={18} /><span>Headphones, for listening before it is on air</span><CardPicker label="Headphones" value={headphones} none="Off" windows="default" onChange={(device) => act("set_headphones", { device })} /></div>
       </div>
       {dialog?.[0] === "processing" && chosen && <Processing output={chosen} onClose={close} />}
       {dialog?.[0] === "edit" && chosen && <OutputDialog output={chosen} onClose={close} />}
@@ -140,7 +140,6 @@ const lasting = (s) => { const d = Math.floor(s / 86400); const h = Math.floor(s
 function Watchdog() {
   const state = useStudio();
   const time = useNow(1000);
-  const [cards] = useAnswer("devices", {}, []);
   const { watchdog: dog, events, outputs } = state;
   const wrong = state.emergency ? "Emergency music is playing" : outputs.find((o) => o.on && o.state !== "running") ? `${outputs.find((o) => o.on && o.state !== "running").name} is not running` : !state.emergency_ready ? "There is no emergency music yet" : "";
   const Shield = wrong ? ShieldAlert : ShieldCheck;
@@ -150,7 +149,7 @@ function Watchdog() {
     [null, "Clara Studio crashes", "At once", "Restarts and goes on at the right place"],
     ["stream", "A stream drops", "At once", "Warns you, and connects again until it works"],
     ["file", "A file is missing or broken", "Before it plays", "Skips it and warns you"],
-    ["device", "The sound card disappears", "At once", dog.on.device ? <Picker key="b" label="Backup sound card" value={dog.backup} options={[["", "The one of Windows"], ...(cards || []).map((c) => [c.id, c.name])]} onChange={(backup) => act("set_watchdog", { backup })} /> : "Switches to the backup sound card"]];
+    ["device", "The sound card disappears", "At once", dog.on.device ? <CardPicker key="b" label="Backup sound card" value={dog.backup} onChange={(backup) => act("set_watchdog", { backup })} /> : "Switches to the backup sound card"]];
   return (
     <div className="scroll">
       <section className="outb"><div className="out"><Shield size={34} color={wrong ? "#e5453a" : undefined} /><div className="grow"><b className="on1">{wrong || "Everything is running"}</b>
@@ -170,8 +169,8 @@ export default function Outputs({ first }) {
   useEffect(() => { if (first) setTab(first); }, [first]);
   return (
     <div className="page">
-      <Head title="Outputs"><Tabs value={tab} onChange={setTab} options={[["streams", "Streams"], ["watchdog", "Watchdog"]]} />{tab === "streams" && <Btn primary onClick={() => setAdding(true)}><Plus size={17} />Add output</Btn>}</Head>
-      {tab === "streams" ? <Streams /> : <Watchdog />}
+      <Head title="Outputs"><Tabs value={tab} onChange={setTab} options={[["streams", "Streams"], ["routing", "Routing"], ["watchdog", "Watchdog"]]} />{tab === "streams" && <Btn primary onClick={() => setAdding(true)}><Plus size={17} />Add output</Btn>}</Head>
+      {tab === "streams" ? <Streams /> : tab === "routing" ? <Routing /> : <Watchdog />}
       {adding && <OutputDialog onClose={() => setAdding(false)} />}
     </div>
   );

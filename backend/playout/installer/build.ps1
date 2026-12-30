@@ -24,7 +24,7 @@ Remove-Item app\python\Lib\EXTERNALLY-MANAGED -ErrorAction SilentlyContinue
 Run uv\uv.exe pip install --quiet --python app\python\python.exe --system --link-mode copy -r ..\requirements.txt
 # The pages, the same ones as in Clara Frames.
 Push-Location ..\ui
-Run npm ci --no-fund --no-audit
+Run npm.cmd ci --no-fund --no-audit
 Run node build.mjs
 Pop-Location
 Copy-Item ..\clara_playout app\clara_playout -Recurse
