@@ -5,6 +5,7 @@ import { act, say, useAnswer, useNow, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from "./parts";
 import { CardPicker, cardName } from "./Cards";
 import Routing from "./Routing";
+import { Live, VideoFields, videoText } from "./Video";
 import { LargeMeters, SmallMeters } from "./Meters";
 
 const signed = (v) => `${v > 0 ? "+" : ""}${v} dB`;
@@ -55,31 +56,34 @@ function Processing({ output, onClose }) {
 }
 
 function OutputDialog({ output, onClose }) {
-  const [form, setForm] = useState(output ? { ...output, password: "", lead: String(output.lead) } : { name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0" });
+  const [form, setForm] = useState(output ? { goes: "screen", ...output, password: "", still: undefined, lead: String(output.lead) } : { goes: "screen", screen: "", size: "1080", fps: 50, video_bitrate: 6000, name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0" });
   const [busy, setBusy] = useState(false);
   const set = (name) => (e) => setForm({ ...form, [name]: e?.target ? e.target.value : e });
   const card = form.kind === "soundcard";
+  const video = form.kind === "video";
+  const screen = video && form.goes === "screen";
   const save = async (e) => {
     e.preventDefault();
     const lead = Number(String(form.lead).replace(",", "."));
     if (!Number.isFinite(lead)) { say("Write the delay in seconds, like 9.5", true); return; }
     setBusy(true);
-    const { name, kind, device, url, user, password, format, bitrate } = form;
-    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : "Stream"), kind, lead, ...(card ? { device } : { url, user, password, format, bitrate: Number(bitrate) }) });
+    const { name, kind, device, url, user, password, format, bitrate, goes, size, fps, still } = form;
+    const picture = { goes, still, ...(screen ? { screen: form.screen } : { url, password, size, fps: Number(fps), video_bitrate: Number(form.video_bitrate) }) };
+    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : screen ? "Studio screen" : video ? "Online TV" : "Stream"), kind, lead, ...(video ? picture : card ? { device } : { url, user, password, format, bitrate: Number(bitrate) }) });
     setBusy(false);
     if (done) onClose();
   };
   const remove = async () => { if (window.confirm(`Remove ${output.name}? It stops at once.`) && (await act("remove_output", { id: output.id })) !== undefined) onClose(); };
   return (
     <Dialog title={output ? output.name : "Add an output"} onClose={onClose}><form onSubmit={save} autoComplete="off">
-      {!output && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"]]} onChange={set("kind")} />}
-      <Field label="Name"><input value={form.name} maxLength={60} placeholder={card ? "Radio" : "Webstream"} onChange={set("name")} /></Field>
-      {card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : <>
+      {!output && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"], ["video", "Video"]]} onChange={set("kind")} />}
+      <Field label="Name"><input value={form.name} maxLength={60} placeholder={card ? "Radio" : screen ? "Studio screen" : video ? "Online TV" : "Webstream"} onChange={set("name")} /></Field>
+      {video ? <VideoFields form={form} setForm={setForm} output={output} /> : card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : <>
         <Field label="Address of the Icecast server"><input value={form.url} placeholder="https://stream.example.com:8000/radio" spellCheck={false} onChange={set("url")} /></Field>
         <div className="grid2"><Field label="User"><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
           <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div></>}
-      <Field label="Delay until people hear it, in seconds"><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
-      <p className="dim note2">This output starts so much earlier. With Measure delay a microphone finds it for you.</p>
+      <Field label={`Delay until people ${video ? "see" : "hear"} it, in seconds`}><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
+      <p className="dim note2">{screen ? "The picture starts so much earlier. Its sound comes from the other outputs." : video ? "Picture and sound start so much earlier, together. With Measure delay a microphone finds it for you." : "This output starts so much earlier. With Measure delay a microphone finds it for you."}</p>
       <div className="row g10 end">{output && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy}>Save</Btn></div>
     </form></Dialog>
   );
@@ -116,13 +120,14 @@ function Streams() {
           const [label, Icon] = STATES[o.state] || STATES.starting;
           return (
             <section key={o.id} className="outb" aria-label={o.name}><div className="out">
-              <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? Listeners hear nothing.`)) && act("switch_output", { id: o.id, on })} />
-              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
+              <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? ${o.goes === "screen" ? "The screen goes back to Windows." : "Listeners hear nothing."}`)) && act("switch_output", { id: o.id, on })} />
+              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "video" ? videoText(o) : o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
               <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>
-              <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>
+              {o.kind === "video" && o.state === "running" && <Live id={o.id} label={`What ${o.name} shows`} />}
+              {o.goes !== "screen" && <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>}
               <span className={`ok ${["running", "standby"].includes(o.state) ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
-              <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn><Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
-              {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
+              {o.goes !== "screen" && <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn>}<Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
+              {o.processing.on && o.goes !== "screen" && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
             </section>
           );
         })}

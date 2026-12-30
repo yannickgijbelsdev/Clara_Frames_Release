@@ -164,6 +164,9 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
             note, hard = "missed", None
         if started is not None:
             start, known = started, True
+            on_time = hard_time(item, mode)
+            if prev and on_time is not None and abs(started - on_time) < samples(0.1):     # what made room for it does not come back
+                _make_room(rows, item, started, voices, fills, True, now)
         elif hard is not None:
             last_hard = start = hard
             joins.append(hard)

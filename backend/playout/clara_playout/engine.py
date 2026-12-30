@@ -1,4 +1,5 @@
 """The heart of Clara Studio: the playlist, the players, the carts and the watchdog."""
+import base64
 import copy
 import json
 import logging
@@ -7,6 +8,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from pathlib import Path
 
 from clara_studio import processing
 
@@ -20,6 +22,7 @@ from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
 from .routing import Routing
+from .sound import SILENCE, VIDEO
 from .remote import Remote
 from .sync import Sync
 
@@ -132,7 +135,8 @@ class Engine:
     def _open(self, spec):
         from .outputs import Output
         self.routing.build()
-        output = self.outputs[spec["id"]] = Output(self, spec)
+        from .video import VideoOutput
+        output = self.outputs[spec["id"]] = (VideoOutput if spec["kind"] == "video" else Output)(self, spec)
         if spec.get("on", True):
             output.start()
         return output
@@ -141,7 +145,7 @@ class Engine:
     def main(self):
         """The output that buttons react to at once: the first sound card, or else the first stream."""
         running = [o for o in list(self.outputs.values()) if o.head and o.head.next]
-        running.sort(key=lambda o: (not self.routing.plays(o.spec["id"]), bool(o.spec.get("feed")), o.spec["kind"] != "soundcard"))
+        running.sort(key=lambda o: (not self.routing.plays(o.spec["id"]), bool(o.spec.get("feed")), ("soundcard", "icecast", "video").index(o.spec["kind"])))
         return running[0] if running else None
 
     def _edge(self) -> int:
@@ -168,6 +172,9 @@ class Engine:
 
     def on_test_sound(self, *_args):
         """For the tests: a sound card that does nothing."""
+
+    def on_test_picture(self, *_args):
+        """For the tests: a screen that does nothing."""
 
     def _headphones(self):
         from .outputs import Headphones
@@ -446,8 +453,15 @@ class Engine:
             # Quiet before this item started does not count.
             since = max(i["started"] for i in playing) if playing else samples(self.quiet_since)
             quiet = min(main.silent, edge - since) / RATE
-            if quiet >= dog["silence"]:
+            if quiet >= dog["silence"] and not any(self._mute(i) for i in playing):
                 self._start_emergency(playing[-1] if playing else None, quiet)
+
+    def _mute(self, item) -> bool:
+        """A video without sound is quiet on purpose."""
+        try:
+            return bool(item.get("media")) and (self.library.get(item["media"])["lufs"] or 0) <= SILENCE
+        except Problem:
+            return False
 
     def _emergency_media(self):
         found = [r for r in self.library.search(kind="emergency", limit=20)["rows"] if r["state"] == "ok"]
@@ -771,14 +785,19 @@ class Engine:
             old = next((o for o in self.conf["outputs"] if o["id"] == id), None)
             new = {"id": uuid.uuid4().hex[:8], "name": "Radio", "kind": "soundcard", "device": "", "url": "", "user": "source", "password": "",
                    "format": "mp3", "bitrate": 192, "lead": 0.0, "processing": {}, "on": True, "measured": None, **(old or {})}
+            if new["kind"] == "video" or spec.get("kind") == "video":
+                new = {"goes": "screen", "screen": "", "size": "1080", "fps": 50, "video_bitrate": 6000, "still": 0, **new}
             before = dict(new)
-            for name in ("name", "kind", "device", "url", "user", "format"):
+            for name in ("name", "kind", "device", "url", "user", "format", "goes", "screen", "size"):
                 if spec.get(name) is not None:
                     new[name] = str(spec[name]).strip()[:300]
             if spec.get("password"):    # empty: it stays as it was
                 new["password"] = str(spec["password"])
             if spec.get("bitrate") is not None:
                 new["bitrate"] = int(spec["bitrate"])
+            for name in ("fps", "video_bitrate"):
+                if spec.get(name) is not None:
+                    new[name] = int(spec[name])
             if spec.get("lead") is not None:
                 new["lead"] = self._lead(spec["lead"])
             if spec.get("feed") and not old:       # for a fader of the console: only that sound, from the first moment
@@ -789,21 +808,72 @@ class Engine:
                 raise Problem("Give it a name")
             if new["kind"] == "icecast":
                 icecast_target(new["url"])
+            if new["kind"] == "video":
+                self._check_video(new)
+            if new["kind"] == "icecast" or new.get("goes") == "stream":
                 if old and new["url"] != before["url"] and not spec.get("password"):
                     raise Problem("Fill in the password again for another address")
+            if new["kind"] == "video" and spec.get("still") is not None:
+                self._keep_still(new, spec["still"])
             if old:
                 old.update(new)
             else:
                 self.conf["outputs"].append(new)
             config.save(self.conf)
         running = self.outputs.get(new["id"])
-        same = running and all(before[k] == new[k] for k in ("kind", "device", "url", "user", "password", "format", "bitrate", "name"))
+        same = running and all(before[k] == new[k] for k in new if k not in ("lead", "processing", "on", "measured", "sources"))
         if not same:    # another delay is taken over without a break
             if running:
                 running.stop()
             self._open(old or new)
         self.on_change()
         return new["id"]
+
+    @staticmethod
+    def _check_video(new):
+        from .video import SIZES, location
+        if new["goes"] == "stream":
+            location(new["url"], new["password"])
+            if new["size"] not in SIZES or new["fps"] not in (25, 30, 50, 60) or not 500 <= new["video_bitrate"] <= 50000:
+                raise Problem("These settings do not exist")
+        elif new["goes"] != "screen":
+            raise Problem("These settings do not exist")
+        elif not new["screen"]:
+            raise Problem("Choose a screen")
+
+    @staticmethod
+    def _keep_still(new, picture: str):
+        """What is seen when there is only sound: a jpeg from the page as text, or nothing for black."""
+        from .video import still_of
+        path = still_of(new["id"])
+        if not picture:
+            path.unlink(missing_ok=True)
+            new["still"] = 0
+            return
+        try:
+            data = base64.b64decode(picture, validate=True)
+        except ValueError:
+            data = b""
+        if data[:3] != b"\xff\xd8\xff" or len(data) > 2**21:
+            raise Problem("This picture cannot be used")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        new["still"] = new.get("still", 0) + 1      # another number, so the output takes the new one
+
+    def screens(self) -> list:
+        from .screens import screens
+        return [{k: s[k] for k in ("id", "name", "width", "height", "main")} for s in screens()]
+
+    def still(self, id: str) -> str:
+        from .video import still_of
+        path = still_of(self._output(id).spec["id"])
+        return base64.b64encode(path.read_bytes()).decode() if path.exists() else ""
+
+    def picture(self, media: str = None, id: str = None) -> str:
+        """The small picture of this moment: of one output, or of a file that is on air."""
+        films = [o for o in list(self.outputs.values()) if o.spec["kind"] == "video" and o.state == "running" and (o.spec["id"] == id if id else o.shows == media)]
+        found = min(films, key=lambda o: o.head.lead if o.head else 0).picture() if films else b""
+        return base64.b64encode(found).decode()
 
     @staticmethod
     def _lead(value) -> float:
@@ -824,6 +894,8 @@ class Engine:
             self.conf["outputs"] = [o for o in self.conf["outputs"] if o["id"] != id]
             self.routing.build()
             config.save(self.conf)
+        from .video import still_of
+        still_of(id).unlink(missing_ok=True)
         self.on_change()
 
     def switch_output(self, id: str, on: bool):
@@ -862,6 +934,8 @@ class Engine:
         """Listens with a microphone to this output, as a listener hears it, and sets its delay."""
         from .measure import measure
         output = self._output(id)
+        if output.spec.get("goes") == "screen":
+            raise Problem("A screen has no sound to listen to")
         if output.state != "running" or not output.head:
             raise Problem("Start this output first")
         late = measure(self, output, device, min(40.0, max(8.0, float(seconds))))
@@ -1018,7 +1092,7 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
@@ -1029,7 +1103,7 @@ class Engine:
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
-                    "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
+                    "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at,
                     "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
@@ -1050,7 +1124,7 @@ class Engine:
                 cache.clear()
             try:
                 row = self.library.get(media)
-                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1)}
+                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1), "film": Path(row["path"]).suffix.lower() in VIDEO}
             except Problem:
                 cache[key] = {"title": "File is gone", "seconds": 0}
         return cache[key]

@@ -216,6 +216,7 @@ export const act = (cmd, args) => connection.send(cmd, args).catch((e) => { say(
 export function useAnswer(cmd, args, keys) {
   const [answer, setAnswer] = useState(null);
   const ask = useCallback(() => {
+    if (!args) return undefined; // nothing to ask yet
     let gone = false;
     connection.send(cmd, args).then((a) => { if (!gone) setAnswer(a); }, (e) => { if (!gone) say(e.message, true); });
     return () => { gone = true; };

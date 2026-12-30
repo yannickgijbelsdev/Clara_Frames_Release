@@ -59,12 +59,12 @@ export default function Routing() {
   const [dialog, setDialog] = useState(null);
   const close = () => setDialog(null);
   const sources = [{ id: "playlist", name: "Playlist" }, ...LETTERS.slice(0, playersOf(state).count).map((l) => ({ id: `player-${l.toLowerCase()}`, name: `Player ${l}` })).filter((p) => Object.values(links).some((l) => p.id in l)), { id: "carts", name: "Carts" }, ...inputs.map((i) => ({ ...i, input: i })), ...buses.map((b) => ({ ...b, bus: b }))];
-  const targets = [...outputs, ...buses.map((b) => ({ ...b, bus: b }))];
+  const targets = [...outputs.filter((o) => o.goes !== "screen"), ...buses.map((b) => ({ ...b, bus: b }))];
   const press = async (from, to, on) => (on ? setDialog(["link", from, to]) : act("set_link", { source: from.id, target: to.id }));
   return (
     <div className="scroll">
       <div className="row g10 rt-top"><p className="dim">Sound goes from the left to the outputs at the top. Press a circle to link them.</p><span className="r" /><Btn onClick={() => setDialog(["input"])}><Plus size={17} />Input</Btn><Btn onClick={() => setDialog(["bus"])}><Plus size={17} />Virtual output</Btn></div>
-      <div className="pane rtb"><table><thead><tr><td />{targets.map((t) => <th key={t.id} scope="col"><span className="el">{t.name}</span><span className="dim">{t.bus ? "Virtual" : t.kind === "icecast" ? "Stream" : "Sound card"}</span></th>)}</tr></thead>
+      <div className="pane rtb"><table><thead><tr><td />{targets.map((t) => <th key={t.id} scope="col"><span className="el">{t.name}</span><span className="dim">{t.bus ? "Virtual" : t.kind === "video" ? "Video" : t.kind === "icecast" ? "Stream" : "Sound card"}</span></th>)}</tr></thead>
         <tbody>{sources.map((s) => (
           <tr key={s.id}><th scope="row"><div className="row g10">{s.input ? <Mic size={18} className={s.open ? "" : "faint"} /> : s.bus ? <Volume2 size={18} /> : null}<span className="el"><span className="el blk">{s.name}</span>
             {s.input && <span className="dim el blk">{s.state === "running" ? (!s.on ? "Off" : s.open ? "Open" : "Waits for a Live item") : s.error || "Connecting"}</span>}{s.bus && <span className="dim blk">Virtual</span>}</span>

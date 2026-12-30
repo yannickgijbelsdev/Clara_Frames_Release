@@ -86,7 +86,7 @@ class Output:
                 log.info("%s: %r", self.spec["name"], e)
                 if self.state == "running":
                     self.drops += 1
-                    self.engine.event("stream" if self.spec["kind"] == "icecast" else "device", f"{self.spec['name']} dropped", self.error)
+                    self.engine.event("stream" if self.stream else "device", f"{self.spec['name']} dropped", self.error)
                 log.warning("%s: %s", self.spec["name"], self.error)
                 self.engine.output_failed(self)
             if self._stop.is_set():
@@ -98,8 +98,13 @@ class Output:
                 self.beat = time.monotonic()
         self.state = "stopped"
 
+    @property
+    def stream(self) -> str:
+        """The address, when it goes to a server: only one location sends to it."""
+        return self.spec["url"] if self.spec["kind"] == "icecast" else ""
+
     def _standby(self) -> str:
-        return self.engine.sync.standby(self.spec) if self.spec["kind"] == "icecast" else ""
+        return self.engine.sync.standby(self) if self.stream else ""
 
     # -- one connection
     def _build(self):
@@ -167,20 +172,15 @@ class Output:
             if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
                 self._raise(pipeline)
             bus, began = pipeline.get_bus(), time.monotonic()
+
+            def push(at, sound):
+                data = Gst.Buffer.new_wrapped(sound)
+                data.pts = round(at * Gst.SECOND)
+                data.duration = BLOCK * Gst.SECOND // RATE
+                source.emit("push-buffer", data)
             while not self._stop.is_set():
                 self.beat = time.monotonic()
-                now = round((time.monotonic() + offset) * RATE)
-                if self.wall < now + BEHIND:
-                    self.drops += 1
-                    log.warning("%s: %.0f ms too late", self.spec["name"], (now + AHEAD - self.wall) / RATE * 1000)
-                    self.wall = now + AHEAD
-                while self.wall < now + AHEAD + BLOCK:
-                    out = self._block(offset)
-                    data = Gst.Buffer.new_wrapped(out.T.astype("<f4").tobytes())
-                    data.pts = round((self.wall / RATE - offset) * Gst.SECOND)
-                    data.duration = BLOCK * Gst.SECOND // RATE
-                    source.emit("push-buffer", data)
-                    self.wall += BLOCK
+                self._fill(offset, push)
                 running = time.monotonic() - began
                 if not sender and running > 0.8 and self._stuck(source, sink, running):
                     raise RuntimeError("The sound card stood still")
@@ -204,6 +204,18 @@ class Output:
             pipeline.set_state(Gst.State.NULL)
             if sender:
                 sender.close()
+
+    def _fill(self, offset, push):
+        """Makes the sound that has to be ready now. push(when it leaves, in seconds of the computer, the samples)."""
+        now = round((time.monotonic() + offset) * RATE)
+        if self.wall < now + BEHIND:
+            self.drops += 1
+            log.warning("%s: %.0f ms too late", self.spec["name"], (now + AHEAD - self.wall) / RATE * 1000)
+            self.wall = now + AHEAD
+        while self.wall < now + AHEAD + BLOCK:
+            out = self._block(offset)
+            push(self.wall / RATE - offset, out.T.astype("<f4").tobytes())
+            self.wall += BLOCK
 
     @staticmethod
     def _stuck(source, sink, running) -> bool:

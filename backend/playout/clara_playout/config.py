@@ -9,7 +9,7 @@ from pathlib import Path
 FIRST_PORT = 47810
 MAIN = "main"
 EDITION = os.environ.get("CLARA_PLAYOUT_EDITION") or MAIN      # several can run on one computer, see editions.py
-OUTPUT_KINDS = ("soundcard", "icecast")
+OUTPUT_KINDS = ("soundcard", "icecast", "video")
 DEFAULTS = {
     "ready": False,     # the first settings are made, see finish_setup
     "mode": "auto",

@@ -60,6 +60,10 @@ def main():
             ctypes.windll.winmm.timeBeginPeriod(1)      # Windows wakes up threads every 16 ms, unless somebody asks
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while Clara Studio is open
         return asyncio.run(_serve())
+    if sys.argv[1:] == ["picture"]:     # the pictures of one output, see picture.py
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s picture %(levelname)s %(message)s")
+        from .picture import main as picture
+        return picture()
     _log("window.log")
     if sys.platform == "win32":
         from . import window

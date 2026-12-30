@@ -315,7 +315,7 @@ class Sync:
     # -- talking with the others
     def _sending(self) -> list:
         outputs = list(self.engine.outputs.values())
-        return [self.cloud.name(o.spec["url"]) for o in outputs if o.spec["kind"] == "icecast" and o.state == "running"]
+        return [self.cloud.name(o.stream) for o in outputs if o.stream and o.state == "running"]
 
     def _turn(self, cloud, wait=0, docs=None, mail=(), take=False) -> dict:
         conf = self.conf
@@ -498,13 +498,13 @@ class Sync:
         self.wake()
 
     # -- streams
-    def standby(self, spec: dict) -> str:
+    def standby(self, output) -> str:
         """Why this stream does not leave from here now, or nothing."""
         cloud = self.cloud
         if not cloud:
             return ""
-        me, stream = self.conf["place"], cloud.name(spec["url"])
-        mine = any(o.spec is spec and o.state == "running" for o in list(self.engine.outputs.values()))
+        me, stream = self.conf["place"], cloud.name(output.stream)
+        mine = output.state == "running"
         if not self.contact:
             if mine or (self.conf["led"] and time.monotonic() - self._began > LOST):
                 return ""       # the server refuses it if another location sends it already

@@ -25,12 +25,12 @@ COMMANDS = {
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
     "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key",
-    "set_remote", "save_console", "set_feed", "set_fader", "finish_setup", "folders", "add_folder"}
+    "set_remote", "save_console", "set_feed", "set_fader", "finish_setup", "folders", "add_folder", "screens", "still", "picture"}
 
 LASTS = 14 * 3600       # seconds that somebody stays signed in
 LOOK = 60               # seconds between two questions if the rights changed
 MOST = 50
-SETTINGS = {"save_output", "remove_output", "switch_output", "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_headphones", "test_card",
+SETTINGS = {"save_output", "remove_output", "switch_output", "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_headphones", "test_card", "screens", "still",
             "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key",
             "save_edition", "remove_edition", "finish_setup", "set_remote", "save_console", "set_feed", "set_fader"}
 COMMERCIALS = {"ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block"}

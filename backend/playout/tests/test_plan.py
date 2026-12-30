@@ -49,6 +49,14 @@ def test_hard_start_is_exact_and_the_song_before_fades():
     assert plan.rows["b"]["short"] == 97 and plan.rows["b"]["note"] == "short" and plan.rows["c"]["hard"]
 
 
+def test_the_song_before_does_not_come_back_after_a_hard_start():
+    before = P.make([on("a"), item("b", hard=T0 + 100)], S(99.9))
+    after = P.make([on("a"), on("b", 100, hard=T0 + 100)], S(99.97))
+    assert after.voices == before.voices and times(after)["a"] == (0, 100)
+    # Later than planned by hand: the hard start does not count any more.
+    assert times(P.make([on("a"), on("b", 120, hard=T0 + 100)], S(121)))["a"] == (0, 200)
+
+
 def test_hard_start_can_cut():
     plan = P.make([on("a"), item("b", hard=T0 + 100, over="cut")], S(5))
     a = plan.voices[0]

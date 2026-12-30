@@ -1,6 +1,7 @@
 """Reads files: decodes them to plain sound in advance, and finds how loud they are and where they start and end."""
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -13,6 +14,7 @@ log = logging.getLogger("playout")
 
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mpg", ".mpeg", ".ts", ".wmv"}
 AUDIO = {".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff", ".mp2"}
+SILENCE = -90.0     # LUFS of a file without any sound
 LOUDNESS = -16.0    # LUFS that every file is brought to
 STEP = 480          # samples per point when looking for the start and the end
 SHORT = 150         # steps, 1.5 seconds: the shortest item of the news
@@ -22,11 +24,21 @@ PEAKS = 50          # points per second of the drawing
 def decode(path: Path, target: Path, stop=lambda: False) -> dict:
     """The sound of a file as 16 bit stereo. Gives its tags. Raises RuntimeError with a readable reason."""
     from clara_studio.gst import Gst, quote
+    # Sound that starts later than the picture, or has a hole in it, stays exactly at its place.
+    seen = film_length(path) if path.suffix.lower() in VIDEO else 0
+    exact = "audiorate tolerance=2000000 ! " if seen else ""
     part = target.with_suffix(f".{os.getpid()}.part")      # another edition can be busy with the same file
     pipeline = Gst.parse_launch(
         f'filesrc location={quote(path)} ! decodebin name=d expose-all-streams=false caps="audio/x-raw(ANY)" '
-        f"d. ! queue ! audioconvert ! audioresample quality=8 ! audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved ! "
-        f"filesink location={quote(part)} sync=false")
+        f"d. ! queue ! {exact}audioconvert ! audioresample quality=8 ! audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved ! "
+        f"filesink name=out location={quote(part)} sync=false")
+    begins = []         # seconds in the film where its sound starts
+
+    def first(_pad, info):
+        begins.append(_pad.get_sticky_event(Gst.EventType.SEGMENT, 0).parse_segment().to_stream_time(Gst.Format.TIME, info.get_buffer().pts) / Gst.SECOND)
+        return Gst.PadProbeReturn.REMOVE
+    if seen:
+        pipeline.get_by_name("out").get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, first)
     tags, bus = {}, pipeline.get_bus()
     try:
         pipeline.set_state(Gst.State.PLAYING)
@@ -44,6 +56,8 @@ def decode(path: Path, target: Path, stop=lambda: False) -> dict:
                 continue
             if msg.type == Gst.MessageType.ERROR:
                 log.info("%s: %s", path.name, msg.parse_error())
+                if seen and size <= 0 and "audio/" not in str(msg.parse_error()[1]):
+                    break       # only a picture
                 raise RuntimeError("This file has no sound" if "not-linked" in str(msg.parse_error()[1]) else "This file is damaged or of an unknown kind")
             if msg.type == Gst.MessageType.TAG:
                 found = msg.parse_tag()
@@ -55,6 +69,18 @@ def decode(path: Path, target: Path, stop=lambda: False) -> dict:
                 break
     finally:
         pipeline.set_state(Gst.State.NULL)
+        if seen and not stop():     # quiet until the picture is over
+            whole = round(seen * RATE) * 4
+            if begins and 0.001 < begins[0] < seen:
+                late = part.with_suffix(".late.part")
+                part.replace(late)
+                with open(late, "rb") as old, open(part, "wb") as f:
+                    f.write(bytes(round(begins[0] * RATE) * 4))
+                    shutil.copyfileobj(old, f, 1 << 22)
+                late.unlink()
+            with open(part, "ab") as f:
+                while (missing := whole - f.tell()) > 0:
+                    f.write(bytes(min(missing, 1 << 22)))
         if part.exists() and part.stat().st_size < RATE // 100 * 4:
             part.unlink()
     if not part.exists():
@@ -66,6 +92,20 @@ def decode(path: Path, target: Path, stop=lambda: False) -> dict:
         if not target.exists():
             raise
     return tags
+
+
+def film_length(path: Path) -> float:
+    """Seconds of a file with a picture, 0 without one."""
+    from clara_studio.gst import Gst, quote
+    pipeline = Gst.parse_launch(f'filesrc location={quote(path)} ! decodebin expose-all-streams=false caps="video/x-raw(ANY)" ! fakesink')
+    try:
+        pipeline.set_state(Gst.State.PAUSED)
+        if pipeline.get_state(15 * Gst.SECOND)[0] != Gst.StateChangeReturn.SUCCESS:
+            return 0
+        ok, length = pipeline.query_duration(Gst.Format.TIME)
+        return length / Gst.SECOND if ok else 0
+    finally:
+        pipeline.set_state(Gst.State.NULL)
 
 
 def load(path: Path, whole=True):
@@ -130,6 +170,8 @@ def analyse(sound, kind: str) -> dict:
         raise RuntimeError("This file is too short")
     total = len(sound) / RATE
     lufs = _loudness(sound)
+    if lufs < -65 and kind == "video":
+        return {"seconds": round(total, 3), "cue_in": 0.0, "cue_out": round(total, 3), "next": round(total, 3), "lufs": SILENCE, "gain": 0.0, "wave": bytes(max(1, round(total * PEAKS)))}
     if lufs < -65:
         raise RuntimeError("This file is silent")
     parts = sound[:count * STEP].reshape(count, -1).astype(np.float32)

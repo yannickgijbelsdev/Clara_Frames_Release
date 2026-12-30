@@ -46,7 +46,7 @@ jobs:
           installer\uv\uv.exe pip install --quiet --python $python --system pytest pytest-timeout pillow
           & $python -m pytest tests -q -rA --timeout 150 2>&1 | Tee-Object out.txt
           $code = $LASTEXITCODE
-          $text = ((Select-String -Path out.txt -Pattern "^(E  |On air again|FAILED|PASSED|ERROR|WARNING|SKIPPED|\d+ (passed|failed))" | Select-Object -Last 70 | ForEach-Object { $_.Line }) -join "%0A")
+          $text = ((Select-String -Path out.txt -Pattern "^(E  |On air again|a picture of the screen|FAILED|PASSED|ERROR|WARNING|SKIPPED|\d+ (passed|failed))" | Select-Object -Last 70 | ForEach-Object { $_.Line }) -join "%0A")
           $failed = Select-String -Path out.txt -Pattern "^(FAILED|\d+ (passed|failed))" | ForEach-Object { $_.Line }
           $why = Select-String -Path out.txt -Pattern "^(E  |>  )" | Select-Object -First 40 | ForEach-Object { $_.Line }
           $wrong = (@($failed) + @($why)) -join "%0A"
