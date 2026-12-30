@@ -36,6 +36,7 @@ class Supervisor:
         self.process = None
         self.restarts = 0
         self.on_air = False
+        self.agreed = 0         # how often somebody came back from signing in in the browser
         self.ready = threading.Event()
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, name="supervisor")
@@ -66,6 +67,7 @@ class Supervisor:
                 now = time.monotonic()
                 if state:
                     heard, up, self.on_air = now, True, state["on_air"]
+                    self.agreed = state.get("agreed", 0)
                     self.ready.set()
                 elif now - heard > (HANGS if up else START):
                     log.warning("The engine does not answer")

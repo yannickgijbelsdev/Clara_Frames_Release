@@ -1007,7 +1007,7 @@ class Engine:
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "ready": self.conf["ready"], "claimed": bool(self.conf["account"]), "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),

@@ -157,7 +157,7 @@ def test_what_is_on_the_faders(studio, home, kind, monkeypatch):  # noqa: F811
     e.add([ids["one"], ids["two"], ids["three"]])
     warm(e)
     playing = lambda: [i["title"] for i in e.state()["items"] if i["state"] == "playing"]     # noqa: E731
-    assert [i["letter"] for i in e.state()["items"]] == ["A", "B", "C"]
+    wait(lambda: [i["letter"] for i in e.state()["items"]] == ["A", "B", "C"])
     time.sleep(1.2)
     assert not playing()        # fader 2 was open when the connection began
     desk.touch(1, on=True)

@@ -78,7 +78,7 @@ class Connection {
         if (news.parts?.state) {
           const part = (name) => news.parts[name] && JSON.parse(news.parts[name]);
           this.offset = news.now - Date.now() / 1000;
-          this.set({ status: "online", version: news.version, state: { ...part("state"), ads: part("ads"), news: part("news"), me: news.me } });
+          this.set({ status: "online", version: news.version, state: { ...part("state"), ...part("settings"), ads: part("ads"), news: part("news"), me: news.me } });
         }
       } catch {
         if (this.away !== id) return;

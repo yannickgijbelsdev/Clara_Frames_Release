@@ -160,7 +160,7 @@ class Place:
 
     @property
     def state(self):
-        return run(self.port)[1]
+        return run(self.port, *([("resume", {"session": self.session})] if self.session else []))[1]
 
     def titles(self):
         return [i["title"] for i in self.state["items"]]
@@ -231,7 +231,8 @@ def test_the_same_at_two_places(two):
     wait(lambda: json.loads((b.home / "config.json").read_text())["ads"]["times"])
     # One stream, from the first.
     assert radio.now == {"Hasselt"} and ("on", "Genk") not in radio.log
-    assert next(o for o in b.state["outputs"] if o["id"] == "web")["state"] == "standby"
+    wait(lambda: next(o for o in b.state["outputs"] if o["id"] == "web")["state"] == "standby", 15)     # it was trying, alone, before it joined
+    assert ("on", "Genk") not in radio.log
 
     # The first one disappears: the second goes on at the same place and takes over the stream.
     at = started(b, "Second song")

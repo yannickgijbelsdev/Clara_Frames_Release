@@ -1,6 +1,7 @@
 """The page of Clara Studio on this computer, and the way it talks to the engine. Only this computer can connect,
 and in a browser only the page itself and the Clara Frames website."""
 import asyncio
+import html
 import json
 import logging
 import re
@@ -21,6 +22,8 @@ SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
 LARGEST = 20 * 2**30
+BACK = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Clara Studio</title><meta name="viewport" content="width=device-width"><link rel="icon" href="mark.png"><link rel="stylesheet" href="app.css">
+<style>body{margin:0;background:#141516}</style></head><body><div class="cs"><div class="hello"><img src="mark.png" alt=""><h1>%TITLE%</h1><p class="dim">%TEXT%</p></div></div></body></html>"""
 
 
 class Server:
@@ -36,6 +39,7 @@ class Server:
         app.router.add_get("/ws", self.ws)
         app.router.add_route("OPTIONS", "/import", self.preflight)
         app.router.add_post("/import", self.take)
+        app.router.add_post("/signed-in", self.signed_in)
         app.router.add_post("/quit", self.stop)
         app.router.add_get("/{name:[\\w.-]*}", self.page)
         app.on_startup.append(self._startup)
@@ -82,9 +86,24 @@ class Server:
     async def alive(self, request):
         self._check(request)
         ok = self.engine.alive()
-        state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
+        state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "agreed": self.engine.accounts.agreed, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
                  any(i.get("started") is not None for i in self.engine.items)}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)
+
+    async def signed_in(self, request):
+        """The browser comes back from Clara Frames. Whoever sends this must know the code of the window that waits."""
+        self._check(request)
+        # From https to this computer most browsers do not tell where it comes from.
+        if request.headers.get("Origin", "null") not in {"null"} | self._own() | allowed_origins():
+            raise web.HTTPForbidden()
+        form = await request.post()
+        try:
+            name = await asyncio.to_thread(self.engine.accounts.agree, str(form.get("code", "")), str(form.get("key", "")))
+            title, text = "You are signed in", f"Hello {name}. Go on in Clara Studio. You can close this page."
+        except Problem as e:
+            title, text = "Not signed in", str(e)
+        self.changed.set()
+        return web.Response(text=BACK.replace("%TITLE%", title).replace("%TEXT%", html.escape(text)), content_type="text/html", headers={**SAFE, "Cache-Control": "no-store"})
 
     async def stop(self, request):
         self._check(request)

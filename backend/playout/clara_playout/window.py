@@ -24,8 +24,8 @@ def title() -> str:
     return own if own == PROGRAM else f"{own} - {PROGRAM}"
 
 
-def _show_running():
-    """A second start brings the window of the first one to the front."""
+def _to_front():
+    """After a second start, and after signing in in the browser."""
     user32 = ctypes.windll.user32
     user32.FindWindowW.restype = ctypes.c_void_p
     window = user32.FindWindowW(None, title())
@@ -33,6 +33,9 @@ def _show_running():
         window = ctypes.c_void_p(window)
         if user32.IsIconic(window):
             user32.ShowWindow(window, 9)    # SW_RESTORE
+        # Windows does not let every program take the keyboard. On top of the browser it comes anyway.
+        for place in (-1, -2):      # HWND_TOPMOST, and normal again
+            user32.SetWindowPos(window, ctypes.c_void_p(place), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)      # same size, same place, visible
         user32.SetForegroundWindow(window)
 
 
@@ -41,7 +44,7 @@ def run():
     kernel32.CreateMutexW(None, False, "Local\\" + APP_ID)      # the installer sees that an edition is open. Windows takes it back when this process ends
     kernel32.CreateMutexW(None, False, f"Local\\{APP_ID}.{EDITION}")
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
-        return _show_running()
+        return _to_front()
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)     # its own icon in the taskbar
     starting.clear()        # what is there is of the last time
     supervisor = Supervisor()
@@ -91,7 +94,12 @@ def _window(supervisor):
             return
         loading.set()
         window.load_url(f"http://127.0.0.1:{PORT}/")
+        agreed = supervisor.agreed
         while not window.events.closed.wait(0.5):
+            if supervisor.agreed != agreed:
+                if supervisor.agreed:       # 0: the engine started again
+                    _to_front()
+                agreed = supervisor.agreed
             window.confirm_close = supervisor.on_air    # only then a question before it closes
             if window.title != title():     # it got another name
                 window.set_title(title())

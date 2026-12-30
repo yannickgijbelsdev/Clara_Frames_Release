@@ -100,7 +100,7 @@ class Remote:
 
     def _parts(self) -> dict:
         state = self.engine.state()
-        parts = {k: state.pop(k) for k in accounts.SHOWS}
+        parts = {"settings": {k: state.pop(k) for k, right in accounts.SHOWS.items() if right == "settings"}, "ads": state.pop("ads"), "news": state.pop("news")}
         return {k: json.dumps(v) for k, v in {**parts, "state": state}.items()}
 
     def _tell(self):

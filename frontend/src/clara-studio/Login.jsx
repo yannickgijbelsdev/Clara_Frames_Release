@@ -1,61 +1,52 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { act, connection, inWindow, say, useStudio } from "./connection";
-import { Btn, Dialog, Field } from "./parts";
+import { Btn, Dialog } from "./parts";
 
 const EVERY = ["settings", "commercials", "news"];
 /** What the person here may open. A program from before the accounts lets everybody do everything. */
 export const rightsOf = (state) => state.me?.rights || EVERY;
 const NAMES = { settings: "Settings and Outputs", commercials: "Commercials", news: "News" };
 
-/** In the place of a page that is not open for who is here. */
-export const Closed = ({ title }) => {
-  const { me } = useStudio();
-  return <div className="page"><div className="shut"><h1>{title}</h1><p className="dim">{me.id ? "Your account may not open this. An administrator can change that under Settings, Accounts." : <>Press <kbd>Ctrl</kbd> <kbd>M</kbd> to sign in with an account that may open this.</>}</p></div></div>;
-};
-
 function Who({ me, onClose }) {
-  const may = me.admin ? "Everything" : me.rights.map((r) => NAMES[r]).join(", ") || "On air, Carts, Database and Scheduler";
+  const may = me.admin ? "Everything" : ["On air, Carts, Database, Scheduler", ...me.rights.map((r) => NAMES[r])].join(", ");
   return <Dialog title={me.name} sub={me.email} onClose={onClose}><p className="note2 dim">{me.admin ? "Administrator. May open everything." : `May open: ${may}`}</p>
     {!connection.away && <div className="row end g10"><Btn onClick={async () => { await connection.signOut(); onClose(); }}>Sign out</Btn></div>}</Dialog>;
 }
 
-/** Opens with Ctrl + M. Who signs in uses the account of Clara Frames. */
+/** Opens with Ctrl + M. The browser goes to Clara Frames, and whoever signed in there comes back here. */
 export default function Login({ onClose }) {
   const { me } = useStudio();
-  const [form, setForm] = useState({ email: "", password: "", code: "" });
-  const [ticket, setTicket] = useState(null);
-  const [busy, setBusy] = useState("");
+  const [url, setUrl] = useState("");
   const [wrong, setWrong] = useState("");
-  const first = useRef(null);
-  useEffect(() => { first.current?.focus(); }, [ticket]);
-  if (me?.id && !busy) return <Who me={me} onClose={onClose} />;
-  const set = (name) => (e) => { setForm({ ...form, [name]: e.target.value }); setWrong(""); };
-  const run = async (what, work) => {
-    setBusy(what); setWrong("");
-    try { await work(); } catch (e) { setWrong(e.message); }
-    setBusy("");
-  };
-  const enter = ({ session, who }) => { connection.remember(session); say(`Signed in as ${who.name}`); onClose(); };
-  const submit = (e) => {
-    e.preventDefault();
-    run("form", async () => {
-      if (ticket) enter(await connection.send("sign_in_code", { ticket, code: form.code }));
-      else { setTicket((await connection.send("sign_in", { email: form.email, password: form.password })).ticket); setForm((f) => ({ ...f, password: "" })); }
-    });
-  };
+  const [turn, setTurn] = useState(0);
+  const [known] = useState(me?.id);
+  useEffect(() => {
+    if (known) return undefined;
+    let here = true;
+    const enter = ({ session, who }) => { connection.remember(session); say(`Signed in as ${who.name}`); onClose(); };
+    const go = async () => {
+      setWrong("");
+      if (!inWindow) return enter(await connection.send("sign_in_key", { key: await connection.cloud.session() })); // this page is in Clara Frames itself
+      const asked = await connection.send("sign_in_browser");
+      if (!here) return undefined;
+      setUrl(asked.url);
+      window.open(asked.url, "_blank", "noopener");
+      while (here) {
+        const found = await connection.send("sign_in_done", { code: asked.code });
+        if (found && here) return enter(found);
+        await new Promise((done) => { setTimeout(done, 700); });
+      }
+      return undefined;
+    };
+    go().catch((e) => here && setWrong(e.message));
+    return () => { here = false; };
+  }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (known && me?.id) return <Who me={me} onClose={onClose} />;
   return (
-    <Dialog title={ticket ? "Two-step check" : "Sign in"} sub={ticket ? "The 6 digits of your authenticator app" : "With your account of Clara Frames"} onClose={onClose}>
-      <form onSubmit={submit}>
-        {ticket ? <input ref={first} className="big n" aria-label="Code" inputMode="numeric" autoComplete="one-time-code" maxLength={12} value={form.code} onChange={set("code")} />
-          : <><Field label="Email"><input ref={first} type="email" autoComplete="username" value={form.email} onChange={set("email")} /></Field>
-            <Field label="Password"><input type="password" autoComplete="current-password" value={form.password} onChange={set("password")} /></Field></>}
-        {wrong && <p className="note2 bad" role="alert">{/through Noxdock/.test(wrong) && inWindow ? "This account signs in through Noxdock. Press Sign in with the browser" : wrong}</p>}
-        {busy === "browser" && <p className="note2 dim">Go on in the browser that opened on this computer.</p>}
-        <div className="row end g10">
-          {ticket ? <Btn onClick={() => { setTicket(null); setWrong(""); }}>Back</Btn> : inWindow && <Btn disabled={!!busy} onClick={() => run("browser", async () => enter(await connection.send("sign_in_browser")))}>Sign in with the browser</Btn>}
-          <span className="r" /><Btn primary type="submit" disabled={!!busy || (ticket ? form.code.trim().length < 6 : !form.email || !form.password)}>{busy === "form" && <LoaderCircle size={17} className="spin" />}{ticket ? "Sign in" : "Next"}</Btn></div>
-      </form>
+    <Dialog title="Sign in" onClose={onClose}>
+      {wrong ? <p className="note2 bad" role="alert">{wrong}</p> : <p className="note2 dim row g10"><LoaderCircle size={17} className="spin" />{inWindow ? "Go on in the browser. After that you come back here." : "One moment"}</p>}
+      <div className="row end g10"><Btn onClick={onClose}>Cancel</Btn>{(url || wrong) && <Btn primary onClick={() => setTurn(turn + 1)}>{inWindow ? "Open the browser again" : "Try again"}</Btn>}</div>
     </Dialog>
   );
 }

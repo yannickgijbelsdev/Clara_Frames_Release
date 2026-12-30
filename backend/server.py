@@ -4244,7 +4244,7 @@ class ClaraTell(BaseModel):
     name: str = Field(default="", max_length=60)
     version: str = Field(default="", max_length=20)
     now: float = 0
-    parts: dict[Literal["state", "ads", "news"], Annotated[str, Field(max_length=clara_remote.MAX_STATE)]] = {}
+    parts: dict[Literal["state", "ads", "news", "settings"], Annotated[str, Field(max_length=clara_remote.MAX_STATE)]] = {}
     answers: List[ClaraAnswer] = Field([], max_length=200)
     knows: bool = False
     wait: float = Field(default=0, ge=0, le=30)

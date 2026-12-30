@@ -39,9 +39,11 @@ NEEDS = {**{c: "settings" for c in SETTINGS}, **{c: "commercials" for c in COMME
 AT_HOME = {"open_edition", "remove_edition", "finish_setup", "sync_key", "join_sync"}      # not from another computer
 AWAY = {"folders": "settings", "add_folder": "settings"}      # what only some may do from another computer
 EVERY = ("settings", "commercials", "news")
-SHOWS = {"ads": "commercials", "news": "news"}      # what else only they see
+SHOWS = {"ads": "commercials", "news": "news",      # what else only they see
+         **dict.fromkeys(("outputs", "headphones", "watchdog", "events", "routing", "console", "presets", "remote"), "settings")}
 CLOSED = "Sign in first with an account that may do this. Press Ctrl + M"
-OWN = {"sign_in", "sign_in_code", "sign_in_key", "sign_in_browser", "sign_out", "resume", "accounts", "set_account"}
+WAITS = 900             # seconds to sign in in the browser
+OWN = {"sign_in_key", "sign_in_browser", "sign_in_done", "sign_out", "resume", "accounts", "set_account"}
 
 
 def ask(path: str, body: dict = None, key: str = "", method: str = None, timeout: float = 15):
@@ -103,8 +105,8 @@ class Accounts:
         self.engine = engine
         self._lock = threading.Lock()
         self._sessions = {id: Session(*row) for id, row in config.read(config.home() / "signed-in.json", {}).items()}     # what the page knows -> Session
-        self._tickets = {}      # half way, before the code of the second step
-        self._links = {}        # code -> the page that waits until the browser signs in
+        self._links = {}        # code -> [until when, who agreed in the browser]
+        self.agreed = 0         # how often somebody came back from the browser: then the window comes to the front
         self._stop = threading.Event()
 
     def start(self):
@@ -155,58 +157,41 @@ class Accounts:
         return getattr(self, name)(**args)
 
     # -- signing in
-    def sign_in(self, email: str, password: str) -> dict:
-        def go():
-            answer, _ = ask("auth/login", {"email": str(email).strip(), "password": str(password)})
-            if not answer.get("mfa_ticket"):
-                raise Problem("Sign in once at frames.koodh.com first, to set up the code of your phone")
-            ticket = secrets.token_hex(8)
-            with self._lock:
-                self._tickets = {k: t for k, t in self._tickets.items() if t[1] > time.monotonic()}
-                self._tickets[ticket] = (answer["mfa_ticket"], time.monotonic() + 600)
-            return {"ticket": ticket}
-        return online(go)
-
-    def sign_in_code(self, ticket: str, code: str) -> dict:
-        known = self._tickets.get(ticket)
-        if not known:
-            raise Problem("This took too long. Fill in your password again")
-
-        def go():
-            _, headers = ask("auth/mfa/verify", {"mfa_ticket": known[0], "code": str(code).strip()})
-            cookie = next((c.split(";")[0].partition("=")[2] for c in headers.get_all("Set-Cookie") or [] if c.startswith("access_token=")), "")
-            try:
-                return ask("clara-studio/session", {}, urllib.parse.unquote(cookie.strip('"')))[0]
-            except Problem as e:
-                raise Problem("Sign in at frames.koodh.com first. There is something to renew for your account") if getattr(e, "status", 0) == 403 else e from None
-        made = online(go)
-        self._tickets.pop(ticket, None)
-        return self._enter(made["key"], made["who"])
-
-    def sign_in_key(self, key: str, link: str = "") -> dict:
-        """From the page in Clara Frames, where somebody is signed in already. link: for the window that asked for it."""
-        who = online(lambda: ask("clara-studio/me", key=str(key)))[0]
-        if link:
-            place = self._links.get(str(link))
-            if not place or place[1] < time.monotonic():
-                raise Problem("The window no longer waits for this. Press Ctrl + M there again")
-            place[2] = self._enter(str(key), who)
-            place[3].set()
-            return {"linked": True, "name": who["name"]}
-        return self._enter(str(key), who)
+    def sign_in_key(self, key: str) -> dict:
+        """On the page in Clara Frames, where somebody is signed in already."""
+        return self._enter(str(key), online(lambda: ask("clara-studio/me", key=str(key)))[0])
 
     def sign_in_browser(self) -> dict:
-        """Opens the browser of this computer and waits until somebody agrees there."""
-        import webbrowser
-        code, done = secrets.token_urlsafe(16), threading.Event()
-        place = self._links[code] = [None, time.monotonic() + 180, None, done]
-        try:
-            webbrowser.open(f"{CLOUD}/clara-studio?{urllib.parse.urlencode({'sign-in': code, 'port': config.PORT})}")
-            if not done.wait(180):
-                raise Problem("Nobody signed in in the browser")
-            return place[2]
-        finally:
-            self._links.pop(code, None)
+        """The window opens this address in the browser. Who agrees there comes back with a key, see `agree`. No password comes here."""
+        code, now = secrets.token_urlsafe(24), time.monotonic()
+        with self._lock:
+            self._links = {c: p for c, p in self._links.items() if p[0] > now}
+            self._links[code] = [now + WAITS, None]
+        return {"code": code, "url": f"{CLOUD}/clara-studio?{urllib.parse.urlencode({'sign-in': code, 'port': config.PORT})}"}
+
+    def sign_in_done(self, code: str):
+        """For the window that waits: who agreed, once, or None as long as nobody did."""
+        with self._lock:
+            place = self._links.get(str(code))
+            if not place or place[0] < time.monotonic():
+                raise Problem("This took too long. Open the browser again")
+            if place[1]:
+                del self._links[str(code)]
+            return place[1]
+
+    def agree(self, code: str, key: str) -> str:
+        """From the browser. The code is only known to the window that asked for it, and works once."""
+        with self._lock:
+            place = self._links.get(str(code))
+            if not place or place[0] < time.monotonic() or place[1]:
+                raise Problem("Clara Studio no longer waits for this. Press Ctrl + M there again")
+        found = self.sign_in_key(key)
+        with self._lock:
+            again, place[1] = place[1], place[1] or found
+        if again:
+            raise Problem("Clara Studio no longer waits for this. Press Ctrl + M there again")
+        self.agreed += 1
+        return found["who"]["name"]
 
     def _enter(self, key: str, who: dict) -> dict:
         conf = self.engine.conf

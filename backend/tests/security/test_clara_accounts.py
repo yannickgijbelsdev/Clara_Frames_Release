@@ -72,10 +72,10 @@ def test_from_another_computer(api, boss, victim):  # noqa: F811
     assert victim.post(place, json={"cmd": "play"}).status_code == 404
     assert "parts" not in c.get(place).json()
     assert studio.post("/api/clara-studio/remote", json={}).json()["watched"] is True
-    studio.post("/api/clara-studio/remote", json={"parts": {"state": "S", "ads": "A", "news": "N"}, "now": 5, "knows": True})
+    studio.post("/api/clara-studio/remote", json={"parts": {"state": "S", "ads": "A", "news": "N", "settings": "O"}, "now": 5, "knows": True})
     got = c.get(place).json()
     assert got["parts"] == {"state": "S", "news": "N"} and got["now"] >= 5 and got["me"]["rights"] == ["news"]
-    assert boss.get(place).json()["parts"] == {"state": "S", "ads": "A", "news": "N"}
+    assert boss.get(place).json()["parts"] == {"state": "S", "ads": "A", "news": "N", "settings": "O"}
 
     def work():
         end = time.monotonic() + 5

@@ -13,7 +13,7 @@ import MixEditor from "./MixEditor";
 import Outputs from "./Outputs";
 import Editions from "./Editions";
 import Setup from "./Setup";
-import Login, { Closed, rightsOf } from "./Login";
+import Login, { rightsOf } from "./Login";
 import mark from "./mark.png";
 import "./style.css";
 
@@ -26,7 +26,7 @@ const Clock = () => <div className="clk n" data-testid="clock">{clock(useNow(50)
 
 function Studio({ back, cloud }) {
   const state = useStudio();
-  const [page, setPage] = useState("air");
+  const [asked, setPage] = useState("air");
   const [mixed, setMixed] = useState(null);
   const go = (name, item = null) => { setPage(name); setMixed(item); };
   const { sync } = state;
@@ -36,24 +36,28 @@ function Studio({ back, cloud }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const shut = NEEDS[page] && !rightsOf(state).includes(NEEDS[page]);
+  // What somebody may not open is not there at all, also when the rights change while it is open.
+  const may = (id) => !NEEDS[id] || rightsOf(state).includes(NEEDS[id]);
+  const page = may(asked) ? asked : "air";
+  const alone = sync?.on && !sync.leading && <>{!sync.following && <TriangleAlert size={16} />}{sync.following ? `${sync.places.find((p) => p.id === sync.leader)?.name || "Another location"} leads` : "Alone, no connection"}</>;
   const unsure = !state.clock.synced;
   return (
     <>
       <header className="top">
         {back && <button type="button" className="ib" aria-label="Back to Clara Frames" onClick={back}><ArrowLeft size={18} /></button>}
         <Editions />
-        <nav className="tabs">{PAGES.map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
+        <nav className="tabs">{PAGES.filter(([id]) => may(id)).map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
         <span className="r" />
-        {sync?.on && !sync.leading && <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{!sync.following && <TriangleAlert size={16} />}{sync.following ? `${sync.places.find((p) => p.id === sync.leader)?.name || "Another location"} leads` : "Alone, no connection"}</button>}
+        {alone && (may("settings") ? <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{alone}</button> : <span className={sync.following ? "lead" : "lead warn"}>{alone}</span>)}
+        {state.claimed === false && !state.me?.id && <span className="lead dim">Administrator: press Ctrl + M to sign in</span>}
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
         <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <Clock />
-        <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>
+        {may("settings") && <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>}
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
       {login && <Login onClose={() => setLogin(false)} />}
-      {shut ? <Closed title={page[0].toUpperCase() + page.slice(1)} /> : page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
+      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
     </>
   );
 }

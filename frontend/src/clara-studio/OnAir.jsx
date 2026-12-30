@@ -4,6 +4,7 @@ import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
 import Library from "./Library";
+import { rightsOf } from "./Login";
 import { LevelDialog } from "./Trim";
 
 const closeBy = (state, item, time) => item.at > 0 && item.at - time < (state.warn ?? 3) * 60;
@@ -12,7 +13,7 @@ const closeBy = (state, item, time) => item.at > 0 && item.at - time < (state.wa
 const inPlayer = (items, letter) => { const own = items.filter((i) => i.letter === letter); return own.filter((i) => i.state === "playing").pop() || own[0]; };
 
 function Player({ letter, use, item, time, onSettings, onLevel, onStart, onMix, target }) {
-  if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="el name"><div className="pt dim">Empty</div>{use.length < USES.length && <div className="el">{USES.filter(([u]) => use.includes(u)).map(([, label]) => label).join(", ")}</div>}</div><Menu icon={Ellipsis} label={`More for player ${letter}`} options={[["What this player plays", onSettings]]} /></div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
+  if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="el name"><div className="pt dim">Empty</div>{use.length < USES.length && <div className="el">{USES.filter(([u]) => use.includes(u)).map(([, label]) => label).join(", ")}</div>}</div>{onSettings && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[["What this player plays", onSettings]]} />}</div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
   const playing = item.state === "playing" || item.state === "stopping";
   const emergency = item.kind === "emergency";
   const total = item.seconds - item.offset;
@@ -29,7 +30,7 @@ function Player({ letter, use, item, time, onSettings, onLevel, onStart, onMix, 
         {emergency && <span className="eml">Emergency/Watchdog</span>}
         {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[
           !playing && ["Start time", onStart], !playing && ["Mix with the one before", onMix], item.media && ["Listen on headphones", () => act("preview", { media: item.media })],
-          !playing && ["Remove", () => act("remove", { id: item.id })], item.media && item.kind !== "news" && ["Level", onLevel], ["What this player plays", onSettings]]} />}
+          !playing && ["Remove", () => act("remove", { id: item.id })], item.media && item.kind !== "news" && ["Level", onLevel], onSettings && ["What this player plays", onSettings]]} />}
       </div>
       <div className="time n">{emergency || (live && playing) ? length(time - item.at) : live ? "Live" : left(rest)}{intro > 0 && <span className="intro">Intro {Math.ceil(intro)}</span>}</div>
       <div className="bar"><i style={{ width: `${(live || emergency ? (playing ? 1 : 0) : done) * 100}%` }} /></div>
@@ -152,7 +153,7 @@ export default function OnAir({ go }) {
     <>
       <div className="four" data-count={count}>{LETTERS.slice(0, count).map((l, n) => {
         const item = inPlayer(items, l);
-        return <Player key={l} letter={l} use={use[n]} onSettings={() => go("settings", "players")} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
+        return <Player key={l} letter={l} use={use[n]} onSettings={rightsOf(state).includes("settings") && (() => go("settings", "players"))} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
       })}</div>
       <Count state={state} time={time} />
       <div className={`duo ${library ? "with" : ""}`}>

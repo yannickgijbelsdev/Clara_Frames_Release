@@ -1,17 +1,19 @@
 """Signing in with an account of Clara Frames, what that opens, and the page on another computer. With a stand-in for Clara Frames."""
+import asyncio
 import http.server
 import json
 import threading
 import time
 
 import pytest
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
 
 from clara_playout import accounts, config
 from clara_playout.config import Problem
+from clara_playout.server import Server
 from test_engine import home, studio  # noqa: F401
 from tools import wait
-
-CODE = "123456"
 
 
 def person(id, admin=False, rights=(), account="grk", staff=False):
@@ -49,14 +51,7 @@ class Frames:
         no = (401, {"detail": "Sign in again"}, None)
         if self.down:
             return 503, {}, None
-        if path == "auth/login":
-            name = body["email"].split("@")[0]
-            return (200, {"mfa_required": True, "mfa_ticket": name}, None) if name in self.people and body["password"] == "right" else (401, {"detail": "Invalid email or password"}, None)
-        if path == "auth/mfa/verify":
-            return (200, {}, f"jwt-{body['mfa_ticket']}") if body["code"] == CODE else (401, {"detail": "Invalid authentication code"}, None)
         name = key.split("-", 1)[-1]
-        if path == "clara-studio/session":
-            return 200, {"key": f"cfcs_-{name}", "who": self.people[name]}, None
         if path == "clara-studio/remote":
             if key != "cfcp_1":
                 return no
@@ -90,8 +85,7 @@ def frames(monkeypatch):
 
 
 def sign_in(e, name):
-    ticket = e.accounts.sign_in(f"{name}@example.com", "right")["ticket"]
-    return e.accounts.sign_in_code(ticket, CODE)
+    return e.accounts.sign_in_key(f"cfcs_-{name}")
 
 
 def do(e, cmd, session="", **args):
@@ -108,8 +102,8 @@ def test_who_may_do_what(studio, frames):  # noqa: F811
     for cmd, args in (("set_players", {"count": 2}), ("ads", {"day": "2026-12-30"}), ("save_news", {"title": "x"}), ("sync_key", {}), ("set_remote", {"on": False})):
         assert "Ctrl + M" in do(e, cmd, **args)["error"]
     assert not do(e, "accounts")["ok"] and not do(e, "set_account", account="bob", rights=[])["ok"]
-    with pytest.raises(Problem, match="Invalid email"):
-        e.accounts.sign_in("ann@example.com", "wrong")
+    with pytest.raises(Problem, match="Sign in again"):
+        sign_in(e, "nobody")
     with pytest.raises(Problem, match="administrator"):     # the first one decides whose Clara Studio this is
         sign_in(e, "bob")
     ann = sign_in(e, "ann")["session"]
@@ -129,7 +123,7 @@ def test_who_may_do_what(studio, frames):  # noqa: F811
     time.sleep(0.6)
     assert do(e, "set_players", ann, count=4)["ok"]         # without internet it goes on
     with pytest.raises(Problem, match="internet"):
-        e.accounts.sign_in("ann@example.com", "right")
+        sign_in(e, "ann")
     frames.down = False
     frames.closed.add("bob")
     assert wait(lambda: e.accounts.who(bob) is None, 5)
@@ -143,20 +137,39 @@ def test_who_may_do_what(studio, frames):  # noqa: F811
 def test_from_the_browser(studio, frames, monkeypatch):  # noqa: F811
     e = studio()
     e.conf["ready"] = True
-    opened = []
-    monkeypatch.setattr("webbrowser.open", opened.append)
-    got = []
-    t = threading.Thread(target=lambda: got.append(e.accounts.sign_in_browser()))
-    t.start()
-    assert wait(lambda: opened, 5)
-    code = opened[0].split("sign-in=")[1].split("&")[0]
+    a = e.accounts
+    asked, other = a.sign_in_browser(), a.sign_in_browser()
+    assert asked["url"].startswith(frames.url + "/clara-studio?sign-in=" + asked["code"]) and a.sign_in_done(asked["code"]) is None
+
+    async def go():
+        server = TestServer(web.Application())
+        await server.start_server()
+        port = server.port
+        await server.close()
+        runner = web.AppRunner(Server(e, port).app())
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        said = []
+        async with ClientSession() as s:
+            for form, head in (({"code": "x", "key": "cfcs_-ann"}, {}), ({"code": asked["code"], "key": "cfcs_-ann"}, {"Origin": "https://elsewhere.example"}),
+                               ({"code": asked["code"], "key": "cfcs_-nobody"}, {}), ({"code": asked["code"], "key": "cfcs_-ann"}, {"Origin": "null"}),
+                               ({"code": asked["code"], "key": "cfcs_-ann"}, {"Origin": "https://frames.koodh.com"})):
+                async with s.post(f"http://127.0.0.1:{port}/signed-in", data=form, headers=head) as r:
+                    said.append((r.status, await r.text()))
+        await runner.cleanup()
+        return said
+    unknown, elsewhere, nobody, good, twice = asyncio.run(go())
+    assert "no longer waits" in unknown[1] and elsewhere[0] == 403 and "Not signed in" in nobody[1]
+    assert "Hello Ann" in good[1] and "cfcs_" not in good[1] and "no longer waits" in twice[1] and a.agreed == 1
+    # Only the window that asked for it gets it, once.
+    assert a.sign_in_done(other["code"]) is None
+    got = a.sign_in_done(asked["code"])
+    assert a.who(got["session"])["admin"]
     with pytest.raises(Problem):
-        e.accounts.sign_in_key("cfcs_-ann", link="somebody else")
-    said = e.accounts.sign_in_key("cfcs_-ann", link=code)
-    t.join(5)
-    assert "session" not in said and got[0]["who"]["id"] == "ann" and e.accounts.who(got[0]["session"])["admin"]
-    with pytest.raises(Problem):
-        e.accounts.sign_in_key("cfcs_-nobody")
+        a.sign_in_done(asked["code"])
+    monkeypatch.setattr(accounts.time, "monotonic", lambda real=time.monotonic: real() + accounts.WAITS + 1)
+    with pytest.raises(Problem, match="too long"):
+        a.sign_in_done(other["code"])
 
 
 @pytest.mark.timeout(60)
@@ -168,8 +181,8 @@ def test_on_another_computer(studio, frames):  # noqa: F811
         sign_in(e, "ann")
         assert wait(lambda: e.remote.ok, 5) and not frames.told
         frames.watched = True
-        assert wait(lambda: {"state", "ads", "news"} <= set(frames.told), 5)
-        assert "ads" not in json.loads(frames.told["state"]) and json.loads(frames.told["state"])["mode"] == "auto"
+        assert wait(lambda: {"state", "ads", "news", "settings"} <= set(frames.told), 5)
+        assert not {"ads", "outputs", "console"} & set(json.loads(frames.told["state"])) and "outputs" in json.loads(frames.told["settings"]) and json.loads(frames.told["state"])["mode"] == "auto"
 
         def order(who, cmd, **args):
             frames.orders.append({"id": str(time.time()), "who": who, "cmd": cmd, "args": args})
@@ -187,3 +200,18 @@ def test_on_another_computer(studio, frames):  # noqa: F811
         assert config.load()["remote"] == {"on": False, "key": "", "id": ""}
     finally:
         e.remote.stop()
+
+
+@pytest.mark.timeout(60)
+def test_a_page_only_hears_what_it_may_see(studio, frames):  # noqa: F811
+    e = studio()
+    e.conf["ready"] = True
+    server = Server(e, 1)
+
+    def seen(session=""):
+        return json.loads(asyncio.run(server._states())(session))["state"]
+    hidden = set(accounts.SHOWS)
+    assert not hidden & set(seen()) and seen()["claimed"] is False and "items" in seen()
+    ann, bob = sign_in(e, "ann")["session"], sign_in(e, "bob")["session"]
+    assert hidden <= set(seen(ann)) and seen()["claimed"] is True
+    assert hidden & set(seen(bob)) == {"news"}
