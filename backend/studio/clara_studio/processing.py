@@ -19,7 +19,7 @@ LOUDNESS = (None, -14, -16, -18, -23)   # LUFS. None: leave it as it comes out o
 CEILING = 10 ** (-1 / 20)   # the loudest sample that goes out: -1 dB
 
 _TAPS = 2049                # the band filters, all of the same length, so together they give back the original
-_FFT = 4096
+_FFT = 2560                 # one block and the band filters just fit. Larger only costs time
 _PART = 30                  # samples. The limiters work in parts of this size
 _AHEAD, _BAND_AHEAD = 8, 4  # parts that the limiter at the end and those of the bands look ahead
 LATENCY = (_TAPS // 2 + (_AHEAD + _BAND_AHEAD) * _PART) / RATE  # seconds
@@ -109,7 +109,11 @@ class _Meter:
     def add(self, block):
         samples = np.concatenate((self.past, block), axis=1)
         self.past = samples[:, BLOCK:]
-        weighted = np.fft.irfft(np.fft.rfft(samples) * _WEIGHT_FFT)[:, -BLOCK:]
+        return self.add_spectrum(np.fft.rfft(samples))
+
+    def add_spectrum(self, spectrum):
+        """The same, for who already has the spectrum of the last _FFT samples."""
+        weighted = np.fft.irfft(spectrum * _WEIGHT_FFT)[:, -BLOCK:]
         self.powers[self.at] = np.mean(weighted * weighted, axis=1).sum()
         self.at = (self.at + 1) % len(self.powers)
         self.lufs = max(-90.0, float(-0.691 + _db(self.powers.mean())))
@@ -191,8 +195,9 @@ class Processor:
         mix = min(1.0, self._mix + 0.05) if s["on"] else max(0.0, self._mix - 0.05)
         cut, band_limited, heard, busy = np.zeros(BANDS), np.zeros(BANDS), -90.0, bool(mix or self._mix)
         if busy:
-            heard = self._in.add(block)
-            out = out + (self._bands(samples, heard, s) - out) * _ramp(self._mix, mix, BLOCK)
+            spectrum = np.fft.rfft(samples)
+            heard = self._in.add_spectrum(spectrum)
+            out = out + (self._bands(spectrum, heard, s) - out) * _ramp(self._mix, mix, BLOCK)
             cut, band_limited = self._band_cut, self._band_limited
         self._mix = mix
         out = out * _ramp(self._gains[2], self.volume, BLOCK)
@@ -215,8 +220,8 @@ class Processor:
                       "lufs_in": round(heard, 1), "lufs": round(said, 1)}
         return out
 
-    def _bands(self, samples, heard, s):
-        bands = np.fft.irfft(np.fft.rfft(samples)[:, None, :] * (_RUMBLE_FFT if s["rumble"] else _BANDS_FFT))[:, :, -BLOCK:]
+    def _bands(self, spectrum, heard, s):
+        bands = np.fft.irfft(spectrum[:, None, :] * (_RUMBLE_FFT if s["rumble"] else _BANDS_FFT))[:, :, -BLOCK:]
         if not s["level"]:
             self._level *= 0.99
         elif heard > _GATE:
@@ -261,6 +266,9 @@ class Processor:
 
 
 # -- as a program between two devices of PulseAudio
+QUEUE = 50      # blocks that wait to be played, so nobody hears it when the server is busy for a moment
+
+
 def run(source: str, sink: str):
     """Settings come in as lines of JSON, the meters go out the same way, ten times a second."""
     import ctypes
@@ -288,7 +296,7 @@ def run(source: str, sink: str):
             processor.set(**json.loads(line))
         os._exit(0)     # the server is gone
     threading.Thread(target=listen, daemon=True).start()
-    out = connect(1, sink, Buffer(usual, size * 6, size * 4, size, usual))
+    out = connect(1, sink, Buffer(usual, size * (QUEUE + 2), size * QUEUE, size, usual))
     listener = connect(2, source, Buffer(usual, usual, usual, usual, size))
     data = ctypes.create_string_buffer(size)
 

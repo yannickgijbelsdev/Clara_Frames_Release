@@ -45,7 +45,8 @@ MAX_MEMORY = 3 * 2**30  # one broadcast. A page that keeps growing gets a fresh 
 NO_PAGE_AFTER = 40      # seconds without a sign of life from the page
 NO_VIDEO_AFTER = 20
 PLAIN_DELAY = 0.09      # the same, for sound that is not processed
-SOUND_DELAY = 0.0225    # seconds that drawing a picture takes longer than processing the sound (measured)
+SOUND_DELAY = -0.11     # seconds that drawing a picture takes longer than processing the sound (measured).
+                        # Below zero: the processor keeps a stock of sound (QUEUE in processing.py), so the sound is later
 PROCESSING = Path(__file__).parent / "studio" / "clara_studio" / "processing.py"
 PACKAGES = ("chromium", "xvfb", "pulseaudio", "fonts-liberation", "fonts-noto-color-emoji")
 BROWSERS = ("chromium", "google-chrome")
