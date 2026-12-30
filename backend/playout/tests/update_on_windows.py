@@ -72,7 +72,7 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(online)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     os.environ.update(CLARA_PLAYOUT_HOME=str(home), CLARA_UPDATE_URL=f"http://127.0.0.1:{server.server_port}/")
-    (home / "config.json").write_text(json.dumps({"schedule": "", "outputs": [{"id": "main", "name": "Radio", "kind": "soundcard", "device": "test", "url": "", "user": "", "password": "",
+    (home / "config.json").write_text(json.dumps({"ready": False, "schedule": "", "outputs": [{"id": "main", "name": "Radio", "kind": "soundcard", "device": "test", "url": "", "user": "", "password": "",
                                                                                "format": "mp3", "bitrate": 192, "lead": 0, "processing": {}, "on": True, "measured": None}]}))
     with wave.open(str(home / "song.wav"), "wb") as f:
         f.setparams((1, 2, 16000, 0, "NONE", ""))
