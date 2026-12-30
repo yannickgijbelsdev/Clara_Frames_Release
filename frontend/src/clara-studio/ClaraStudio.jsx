@@ -3,7 +3,6 @@ import { ArrowLeft, Download, Settings2, TriangleAlert } from "lucide-react";
 import { act, connection, useConnection, useNotice, useNow, useStudio } from "./connection";
 import { clock } from "./parts";
 import OnAir from "./OnAir";
-import Carts from "./Carts";
 import Database from "./Database";
 import Scheduler from "./Scheduler";
 import Commercials from "./Commercials";
@@ -17,7 +16,7 @@ import Login, { rightsOf } from "./Login";
 import mark from "./mark.png";
 import "./style.css";
 
-const PAGES = [["air", "On air"], ["carts", "Carts"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["outputs", "Outputs"]];
+const PAGES = [["air", "On air"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["outputs", "Outputs"]];
 const NEEDS = { settings: "settings", outputs: "settings", commercials: "commercials", news: "news" };
 const MODES = [["auto", "Auto"], ["assist", "Assist"], ["manual", "Manual"]];
 const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, hard starts go by themselves", manual: "Nothing starts by itself" };
@@ -56,7 +55,7 @@ function Studio({ back, cloud, download, latest }) {
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
       {login && <Login onClose={() => setLogin(false)} />}
-      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : <Outputs />}
+      {page === "air" ? <OnAir go={go} /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : <Outputs />}
       <Update may={may("settings")} download={download} latest={latest} />
     </>
   );

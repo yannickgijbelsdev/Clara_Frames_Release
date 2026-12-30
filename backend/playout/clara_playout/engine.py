@@ -764,16 +764,31 @@ class Engine:
             item.update(hard=hard, ends=ends, over="cut" if over == "cut" else "fade", gap="jingle" if gap == "jingle" else "music")
             self._changed()
 
-    def set_mix(self, id: str, overlap: float = None, duck: float = None, fade: str = None):
-        """How this item starts over the end of the one before it. overlap None: chosen by Clara Studio."""
+    def set_mix(self, id: str, overlap: float = None, **_older):
+        """How many seconds this item starts before the end of the one before it. None: chosen by Clara Studio."""
         with self.lock:
             item = self._waiting(self._item(id))
-            if overlap is None:
-                item["mix"] = None
-            else:
-                item["mix"] = {"overlap": min(60.0, max(0.0, float(overlap))), "duck": min(0.0, max(-40.0, float(planning.DUCK if duck is None else duck))),
-                               "fade": fade if fade in planning.SHAPES else "smooth"}
+            item["mix"] = None if overlap is None else {"overlap": min(60.0, max(0.0, float(overlap)))}
             self._changed()
+
+    def set_bend(self, id: str, points: list = None):
+        """The volume of an item, as (seconds after its start, 0 to 1) with straight lines between them. Without points it stays as loud as it is."""
+        with self.lock:
+            item = self._item(id)
+            if not item.get("media"):
+                raise Problem("This has no volume to change")
+            try:
+                new = planning.bends((points or [])[:100], planning.length(item))
+            except (TypeError, ValueError):
+                raise Problem("This is not a volume") from None
+            if item.get("started") is not None:     # what was heard already stays, so the sound never jumps
+                now = (self._edge() + samples(0.1) - item["started"]) / RATE + (item.get("offset") or 0)
+                level = lambda p: planning._value(p, now) if p else 1.0  # noqa: E731
+                if item.get("cut") or abs(level(new) - level(item.get("bend"))) > 0.01:
+                    raise Problem("This part is already on air")
+            item["bend"] = new or None
+            self._changed()
+            self._replan()
 
     def play(self, id: str = None):
         """Starts an item now, or the next one. What plays fades out."""
@@ -1288,7 +1303,7 @@ class Engine:
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
                 items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
-                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
+                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix") and {"overlap": i["mix"]["overlap"]}, "bend": i.get("bend") or [], "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]

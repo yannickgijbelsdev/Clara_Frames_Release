@@ -14,12 +14,8 @@ FOREVER = 10 * 24 * 3600 * RATE
 FADE = 2.0          # seconds, when something has to make room
 CUT = 0.01          # seconds, so a cut does not click
 SHORTEST = 10.0     # seconds. A song that would play shorter before a hard start is skipped
-DUCK = -14.0        # dB, music under a voice
-DUCK_TIME = 0.6     # seconds to go down or up
 MISSED = 1.5        # seconds after which a hard start is over
 MODES = ("auto", "assist", "manual")
-SHAPES = {"line": lambda x: 1 - x, "late": lambda x: math.cos(x * math.pi / 2),
-          "early": lambda x: (1 - x) ** 2, "smooth": lambda x: (1 + math.cos(x * math.pi)) / 2}
 
 
 def samples(seconds: float) -> int:
@@ -82,13 +78,6 @@ def hard_time(item, mode="auto"):
     return samples(item["hard"]) if item.get("hard") is not None else None
 
 
-def _low(env, start, end, level):
-    """The same volumes, but not above `level` between start and end."""
-    step = samples(DUCK_TIME)
-    marks = [(start - step, 1.0), (start, level), (end, level), (end + step, 1.0)]
-    return _times(env, marks)
-
-
 def _value(env, t):
     if t <= env[0][0]:
         return env[0][1]
@@ -104,10 +93,15 @@ def _times(one, two):
     return tuple((t, _value(one, t) * _value(two, t)) for t in points)
 
 
-def fade(start, end, shape="line"):
-    f = SHAPES.get(shape, SHAPES["line"])
-    steps = 1 if shape == "line" else 12
-    return tuple((start + round((end - start) * i / steps), f(i / steps)) for i in range(steps + 1))
+def bends(points, longest: float) -> list:
+    """The volume that somebody drew for an item: (seconds after cue_in, volume), far enough apart not to click."""
+    found = []
+    for t, v in sorted(((float(t), float(v)) for t, v in points), key=lambda p: p[0]):
+        if not (math.isfinite(t) and math.isfinite(v)):
+            raise ValueError("not a number")
+        t = max(min(max(t, 0.0), longest), found[-1][0] + CUT if found else 0.0)
+        found.append([round(t, 3), round(min(1.0, max(0.0, v)), 4)])
+    return found
 
 
 class _Row:
@@ -115,7 +109,8 @@ class _Row:
         self.item, self.at = item, at
         self.offset = item.get("offset") or 0.0     # seconds after cue_in, for something that was paused
         self.end = at + (FOREVER if item["kind"] in ("emergency", "live") else samples(length(item) - self.offset))
-        self.env = ((at, 1.0),)
+        # As loud as the file itself, unless somebody bent the line in the mix editor.
+        self.env = tuple((at + samples(t - self.offset), v) for t, v in item.get("bend") or ()) or ((at, 1.0),)
         self.note = ""
         self.skipped = False
 
@@ -124,10 +119,10 @@ class _Row:
         i = self.item
         return self.at + samples(min(max(i["next"], i["cue_in"] + self.offset + 0.05), i["cue_out"]) - i["cue_in"] - self.offset)
 
-    def stop(self, start, end, shape="line"):
+    def stop(self, start, end):
         if end < self.end:
             start = max(start, self.at)
-            self.env = _times(self.env, fade(start, max(end, start + 1), shape))
+            self.env = _times(self.env, ((start, 1.0), (max(end, start + 1), 0.0)))
             self.end = end
 
 
@@ -214,23 +209,12 @@ def _voice(row: _Row) -> Voice:
 
 
 def _blend(rows, prev: _Row, row: _Row):
-    """How two items sound together."""
-    mix = row.item.get("mix") or {}
-    kinds = prev.item["kind"], row.item["kind"]
-    if row.at >= prev.end:
+    """Nothing changes the volume by itself: what lies over an intro or an outro sounds as loud as it is."""
+    if row.at >= prev.end or row.item.get("mix") or prev.item.get("mix"):
         return
-    if "voice" in kinds and kinds[0] != kinds[1]:
-        level = db(mix.get("duck", DUCK))
-        if kinds[1] == "voice":     # over the end of the music
-            prev.env = _low(prev.env, row.at, row.end, level)
-        else:                       # over the start of it
-            row.env = _low(row.env, row.at, prev.end - samples(DUCK_TIME) // 2, level)
-    elif mix.get("overlap") is not None:
-        prev.stop(row.at, prev.end - 1, mix.get("fade") or "smooth")
-    # Never three on top of each other: what was before that is gone when this one starts.
-    older = [r for r in rows[:-2] if not r.skipped and r is not prev and r.end > row.at + samples(0.5)]
-    for r in older:
-        if r.item.get("cut") is None:
+    # Never three on top of each other when Clara Studio chose the mix: what was before that is gone when this one starts.
+    for r in rows[:-2]:
+        if not r.skipped and r is not prev and r.end > row.at + samples(0.5) and r.item.get("cut") is None:
             r.stop(row.at, row.at + samples(0.5))
 
 

@@ -44,7 +44,7 @@ LARGEST = 5 * 2**30 - 2**20
 CONF = ("mode", "carts", "templates", "schedule", "ads", "news", "rules", "warn")
 ROW = ("id", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs", "added", "owner", "hash")
 # What changes the programme happens at the location that leads. All the rest is about this computer.
-LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
+LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "set_bend", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
           "cart", "save_cart", "save_bank", "test_watchdog", "set_rules", "set_warning", "update_media", "remove_media", "set_trim", "save_category", "remove_category", "set_category",
           "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
           "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",

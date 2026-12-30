@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { act, useNow, useStudio } from "./connection";
-import { Btn, Dialog, Field, Head, Tabs, left, length } from "./parts";
+import { Btn, Dialog, Field, Tabs, left, length } from "./parts";
 import AddDialog from "./AddDialog";
 
-export default function Carts() {
+/** The carts beside the playlist: press one and it plays at once. */
+export default function Carts({ tabs }) {
   const { carts, carts_now: playing } = useStudio();
   const time = useNow();
   const [bank, setBank] = useState(0);
@@ -16,13 +17,14 @@ export default function Carts() {
   const press = (n) => (edit || !page.slots[n] ? setSlot(n) : act("cart", { bank: at, slot: n }));
   const name = async (e) => { e.preventDefault(); await act("save_bank", naming.isNew ? { name: naming.text } : { bank: at, name: naming.text }); if (naming.isNew) setBank(carts.length); setNaming(null); };
   return (
-    <div className="page">
-      <Head title="Carts">
-        <Tabs value={at} onChange={setBank} options={carts.map((b, i) => [i, b.name])} />
+    <aside className="pane lib carts" aria-label="Carts">
+      <div className="H">{tabs()}</div>
+      <div className="row g8 banks">
+        {carts.length > 1 && <Tabs value={at} onChange={setBank} options={carts.map((b, i) => [i, b.name])} />}
         {edit && <><Btn onClick={() => setNaming({ text: page.name })}>Rename</Btn><Btn round aria-label="Add a page of carts" onClick={() => setNaming({ text: "", isNew: true })}><Plus size={18} /></Btn>
           {carts.length > 1 && <Btn round aria-label="Remove this page" onClick={() => window.confirm(`Remove the page ${page.name}?`) && act("save_bank", { bank: at })}><Trash2 size={17} /></Btn>}</>}
-        <Btn primary={edit} onClick={() => setEdit(!edit)}><Pencil size={16} />{edit ? "Done" : "Edit"}</Btn>
-      </Head>
+        <span className="r" /><Btn primary={edit} onClick={() => setEdit(!edit)}><Pencil size={16} />{edit ? "Done" : "Edit"}</Btn>
+      </div>
       <div className="pads">
         {page.slots.map((s, n) => {
           const on = playing[`${at}-${n}`];
@@ -40,6 +42,6 @@ export default function Carts() {
       {slot !== null && <AddDialog title={`Cart ${slot + 1}`} first="jingle" onClose={() => setSlot(null)} onPick={(media) => { act("save_cart", { bank: at, slot, media }); setSlot(null); }} />}
       {naming && <Dialog title={naming.isNew ? "New page of carts" : "Rename"} onClose={() => setNaming(null)}><form onSubmit={name}><Field label="Name"><input autoFocus value={naming.text} maxLength={40} onChange={(e) => setNaming({ ...naming, text: e.target.value })} /></Field>
         <div className="row g10 end"><Btn onClick={() => setNaming(null)}>Cancel</Btn><Btn primary type="submit" disabled={!naming.text.trim()}>Save</Btn></div></form></Dialog>}
-    </div>
+    </aside>
   );
 }

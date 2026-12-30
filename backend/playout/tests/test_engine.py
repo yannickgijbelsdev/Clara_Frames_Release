@@ -338,3 +338,27 @@ def test_the_template_ends_for_a_hard_start_and_stops_when_somebody_stops_it(stu
     e.stop_item([i["id"] for i in e.state()["items"] if i["state"] == "playing"][-1])
     time.sleep(2)
     assert not e.items and not e.emergency
+
+
+def test_the_volume_only_changes_when_somebody_bends_it(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 20), ("two", "song", 20)])
+    e.add([ids["one"], ids["two"]])
+    one, two = item(e, "one"), item(e, "two")
+    e.set_mix(two["id"], overlap=5, fade="smooth", duck=-14)       # an older page still sends the rest
+    assert item(e, "two")["mix"] == {"overlap": 5.0} and item(e, "two")["bend"] == []
+    e.set_bend(one["id"], [[15, 1], [18, 0.2]])
+    warm(e)
+    e.play()
+    time.sleep(1)
+    with pytest.raises(Problem):
+        e.set_bend(one["id"], [[0.1, 0.5]])        # that would be a jump in what plays now
+    e.set_bend(one["id"], [[10, 1], [12, 0.5]])
+    voice = next(v for v in e.plan.voices if v.key == one["id"])
+    level = lambda t: float(np.ravel(voice.gain(voice.start + t * RATE, 1) / voice.gain(voice.start + RATE, 1))[0])  # noqa: E731
+    assert level(11) == pytest.approx(0.75, abs=0.01) and level(19) == pytest.approx(0.5)
+    with pytest.raises(Problem):
+        e.set_bend(two["id"], [["x", 1]])
+    e.set_bend(two["id"], [[1, 0.5]])
+    e.set_bend(two["id"])
+    assert item(e, "two")["bend"] == [] and item(e, "one")["bend"] == [[10, 1], [12, 0.5]]

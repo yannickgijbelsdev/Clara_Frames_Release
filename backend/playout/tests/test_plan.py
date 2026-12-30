@@ -102,20 +102,30 @@ def test_two_hard_starts():
     assert found["b"] == (60, 120) and found["c"][0] == 120 and plan.rows["d"]["note"] == "missed"
 
 
-def test_music_goes_down_under_a_voice():
-    plan = P.make([on("a"), item("v", 10.0, "voice", next=9.5), item("b", intro=6.0)], S(5))
-    found, a = times(plan), plan.voices[0]
-    assert found["v"][0] == 197
-    assert a.gain(S(198), 1) == pytest.approx(P.db(-14), abs=0.01)
-    assert found["b"][0] == pytest.approx(207 - 5.7)
-    b = next(v for v in plan.voices if v.key == "b")
-    assert b.gain(S(203), 1) == pytest.approx(P.db(-14), abs=0.01) and b.gain(S(215), 1) == 1
+def test_nothing_changes_the_volume_by_itself():
+    plan = P.make([on("a"), item("v", 10.0, "voice", next=9.5), item("b", intro=6.0), item("c", mix={"overlap": 8.0, "fade": "line", "duck": -14})], S(5))
+    found = times(plan)
+    assert found["v"][0] == 197 and found["b"][0] == pytest.approx(207 - 5.7)      # the voice still ends where the singing starts
+    assert found["c"][0] == pytest.approx(found["b"][1] - 8)
+    assert all({g for _, g in v.env} == {1.0} for v in plan.voices)
 
 
-def test_own_mix():
-    plan = P.make([on("a"), item("b", mix={"overlap": 8.0, "fade": "line"})], S(5))
+def test_an_own_mix_can_lie_over_an_outro_and_an_intro():
+    plan = P.make([on("a"), item("id", 11.0, "jingle", mix={"overlap": 9.0}), item("b", mix={"overlap": 5.0})], S(5))
+    found = times(plan)
+    assert found["id"] == (191, 202) and found["b"][0] == 197 and found["a"][1] == 200     # a sounds to its own end
+    assert all({g for _, g in v.env} == {1.0} for v in plan.voices)
+
+
+def test_somebody_bends_the_volume():
+    bent = P.bends([[196, 0.0], [190, 1], [5, 1.7]], 200)
+    assert bent == [[5, 1.0], [190, 1.0], [196, 0.0]]
+    plan = P.make([{**on("a"), "bend": bent}, item("b", mix={"overlap": 8.0})], S(5))
     a = plan.voices[0]
-    assert times(plan)["b"][0] == 192 and a.gain(S(196), 1) == pytest.approx(0.5, abs=0.01)
+    assert [round(float(np.ravel(a.gain(S(t), 1))[0]), 2) for t in (100, 193, 199)] == [1, 0.5, 0] and times(plan)["b"][0] == 192
+    later = P.make([{**item("a", bend=bent, offset=100.0), "started": S(0)}], S(5)).voices[0]      # it was paused halfway
+    assert float(np.ravel(later.gain(S(93), 1))[0]) == pytest.approx(0.5, abs=0.01)
+    assert P.bends([[3, 1], [3, 0]], 10) == [[3, 1], [3.01, 0]]
 
 
 def test_emergency_music_goes_on_until_a_hard_start():

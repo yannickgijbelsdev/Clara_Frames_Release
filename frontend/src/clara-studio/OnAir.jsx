@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Blend, Check, Ellipsis, Hand, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Blend, Check, Ellipsis, Hand, LayoutGrid, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
@@ -7,6 +7,7 @@ import { Live } from "./Video";
 import { aboutSource } from "./Sources";
 import Library from "./Library";
 import MixEditor from "./MixEditor";
+import Carts from "./Carts";
 import { rightsOf } from "./Login";
 import { LevelDialog } from "./Trim";
 
@@ -103,14 +104,14 @@ export const note = (i) => (i.trouble ? i.trouble : i.note === "skipped" ? "Skip
 
 const PARTS = { in: "Pub in", between: "In between", out: "Pub out" };
 const OPEN = "clara-studio-database";
-const SIDES = [["database", "Database"], ["mix", "Mix editor"]];
+const SIDES = [["database", "Database"], ["mix", "Mix editor"], ["carts", "Carts"]];
 
 export default function OnAir({ go }) {
   const state = useStudio();
   const time = useNow();
   const [start, setStart] = useState(null);
   const [level, setLevel] = useState(null);
-  const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : kept === "mix" ? "mix" : "database"; }); // what is beside the playlist
+  const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : SIDES.some(([id]) => id === kept) ? kept : "database"; }); // what is beside the playlist
   const [asked, setAsked] = useState(null); // {id, first} of the item to mix, see MixEditor
   const [drag, setDrag] = useState(null); // {id} of the playlist or {media} of the database
   const [over, setOver] = useState(null);
@@ -150,8 +151,8 @@ export default function OnAir({ go }) {
   const last = picked[picked.length - 1];
   const show = (what) => { setSide(what); setAsked(last ? { id: last, first: true } : null); localStorage.setItem(OPEN, what || "closed"); };
   const mix = (id) => { show("mix"); setAsked({ id }); };
-  const tabs = (more) => <><div className="seg sides">{SIDES.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
-    <span className="r" />{more}<Btn round aria-label={side === "mix" ? "Close the mix editor" : "Close the database"} onClick={() => show("")}><X size={18} /></Btn></>;
+  const tabs = () => <><div className="seg sides">{SIDES.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
+    <span className="r" /><Btn round aria-label={`Close ${side === "mix" ? "the mix editor" : side === "carts" ? "the carts" : "the database"}`} onClick={() => show("")}><X size={18} /></Btn></>;
   const drop = (before) => {
     if (drag?.media) act("add", { media: [drag.media], before });
     else if (drag?.source) act("add_live", { source: drag.source, before });
@@ -181,7 +182,7 @@ export default function OnAir({ go }) {
           <div className="H"><h1>Playlist</h1><span className="r" />
             {chosenIds.length > 0 && <Btn data-testid="remove" onClick={() => removeItems(chosenIds)}><Trash2 size={16} />{chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove"}</Btn>}
             <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>
-            {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn></>}</div>
+            {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn><Btn data-testid="open-carts" onClick={() => show("carts")}><LayoutGrid size={17} />Carts</Btn></>}</div>
           <div className="rows" data-testid="playlist" {...target(null, "end")}>
             {!items.length && <p className="hint">The playlist is empty. Drag music here from the database, or plan shows in the scheduler.</p>}
             {items.map((i, n) => {
@@ -205,6 +206,7 @@ export default function OnAir({ go }) {
         </section>
         {side === "database" && <Library tabs={tabs} onDrag={(what) => { setDrag(what); if (!what) setOver(null); }} />}
         {side === "mix" && <MixEditor ask={asked} tabs={tabs} />}
+        {side === "carts" && <Carts tabs={tabs} />}
       </div>
       {onMenu && <div className="pop at" role="menu" style={{ left: menu.x, top: menu.y }}>{[
         onMenu.state === "waiting" && (onMenu.media || onMenu.source) && ["Start time", () => setStart(onMenu.id)],
