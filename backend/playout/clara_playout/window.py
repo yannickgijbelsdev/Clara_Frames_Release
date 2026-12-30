@@ -2,6 +2,7 @@
 import ctypes
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 
@@ -61,23 +62,34 @@ def _window(supervisor):
 
     window = webview.create_window(title(), html=starting.page(name()), width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
 
+    failed = threading.Event()
+
+    def draw():
+        """Only the picture of the start. The window does not wait for this: a call to the page can stay without an answer while another one is loaded."""
+        try:
+            window.events.loaded.wait(10)
+            while not (window.events.closed.is_set() or loading.is_set()):
+                window.run_js(f"show({json.dumps(starting.steps())}, {json.dumps(FAILED if failed.is_set() else '')})")
+                window.events.closed.wait(0.1)
+        except Exception:  # noqa: BLE001
+            log.exception("The start is not shown")
+    loading = threading.Event()     # the real page
+
     def follow():
-        window.events.loaded.wait(10)
+        threading.Thread(target=draw, name="start", daemon=True).start()
         began, since = time.monotonic(), None
         while not window.events.closed.is_set():
-            rows, up = starting.steps(), supervisor.ready.is_set()
-            since = since or (time.monotonic() if up else None)
-            late = not up and time.monotonic() - began > START + 15
-            try:
-                window.evaluate_js(f"show({json.dumps(rows)}, {json.dumps(FAILED if late else '')})")
-            except Exception:  # noqa: BLE001 - only the picture of the start, the page comes anyway
-                log.exception("The start is not shown")
-            # It is on air already without this window, or everything is there. The last steps never hold it up for long.
-            if up and (supervisor.on_air or starting.ready(rows) or time.monotonic() - since > starting.LONGEST):
-                break
+            if supervisor.ready.is_set():
+                since = since or time.monotonic()
+                # It is on air already without this window, or everything is there. The last steps never hold it up for long.
+                if supervisor.on_air or starting.ready(starting.steps()) or time.monotonic() - since > starting.LONGEST:
+                    break
+            elif time.monotonic() - began > START + 15:
+                failed.set()
             window.events.closed.wait(0.1)
         if window.events.closed.is_set():
             return
+        loading.set()
         window.load_url(f"http://127.0.0.1:{PORT}/")
         while not window.events.closed.wait(0.5):
             window.confirm_close = supervisor.on_air    # only then a question before it closes
