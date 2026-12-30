@@ -1,7 +1,7 @@
 import api from "@/lib/api";
 import { uid } from "@/lib/elementDefs";
 import { ensureShowSource } from "@/lib/nowPlaying";
-import { WHOLE_SHOW } from "@/lib/flow";
+import { WHOLE_SHOW, cleanTrigger } from "@/lib/flow";
 import { chosenName } from "@/lib/showChoice";
 
 const WIDTH = 1920, HEIGHT = 1080, EDGE = 70;
@@ -98,4 +98,34 @@ export async function createForShows({ workspace, preset, shows, scene, done = (
     await createFromTemplate({ workspace, name: chosenName(key), preset: { ...preset, style: { ...preset.style, ofShow: key } }, scene, flow: !!scene, group: `shows:${scene}` });
     done(key);
   }
+}
+
+/** What a bundle is called when nobody gives it a name: the show that all of them are about, or how many there are. */
+export function bundleName(names) {
+  const shows = [...new Set(names.map((n) => n.replace(/, \w{3} \d\d:\d\d$/, "")))];
+  return shows.length === 1 ? shows[0] : names.length ? `Bundle of ${names.length} overlays` : "";
+}
+
+/** The flow of a bundle: its overlays one after the other, when `trigger` says so. `items`: [{ id, seconds, toEnd }]; without a trigger by hand. */
+export function bundleFlow({ items, trigger, during = null, overTalk = false }) {
+  const always = trigger?.type === "always";
+  // Always on with one overlay during a programme: it just stays, there is nothing to take turns with.
+  const alone = always && !!during && items.length === 1;
+  return {
+    pancarte_ids: items.map((x) => x.id), durations: items.map((x) => (alone ? WHOLE_SHOW : x.seconds)), playouts: items.map((x) => !alone && !!x.toEnd),
+    triggers: trigger ? [cleanTrigger(trigger)] : [], during, overTalk, rounds: always && !alone ? TURNS : 1, after: always ? "loop" : "stop",
+    entrance: "fade", entranceDuration: 0.6,
+  };
+}
+
+/** Overlays that belong together, as one flow in a scene. `scene` "new" makes a scene for it. `made` remembers what already worked. */
+export async function createBundle({ workspace, name, items, scene, made = {}, ...when }) {
+  const { data: designs } = await api.get(`/now-playing?workspace_id=${workspace}`);
+  const { data: overlays } = await api.get(`/pancartes?workspace_id=${workspace}`);
+  // An overlay with several pages of the programme shows all of them.
+  const toEnd = (id) => designs.find((d) => d.id === designIn(overlays.find((p) => p.id === id)))?.style?.content === "schedule";
+  if (!made.flow) made.flow = (await api.post("/flows", { name, workspace_id: workspace, ...bundleFlow({ ...when, items: items.map((x) => ({ ...x, toEnd: toEnd(x.id) })) }) })).data.id;
+  if (scene === "new" && !made.scene) made.scene = (await api.post("/scenes", { name, workspace_id: workspace, width: WIDTH, height: HEIGHT })).data.id;
+  const place = scene === "new" ? made.scene : scene;
+  if (place) await addToScene(place, made.flow);
 }

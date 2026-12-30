@@ -55,7 +55,7 @@ function Days({ days, onChange }) {
   );
 }
 
-function TriggerForm({ t, set, sources, sourceValues, flows, scenes, flowId }) {
+export function TriggerForm({ t, set, sources, sourceValues, flows, scenes, flowId }) {
   const nav = useNavigate();
   const delay = (
     <Field label="Wait first" hint="0 starts it right away.">

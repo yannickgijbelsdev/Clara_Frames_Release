@@ -3,7 +3,7 @@ import path from "path";
 import { INTRO_ANIMATIONS, introHtml } from "@/lib/introAnimations";
 import { listParts, loosen, placeAt, showPatch, together } from "@/lib/nowPlayingEdit";
 import { partsOf } from "@/lib/nowPlayingParts";
-import { movedElements, placeFor } from "@/lib/nowNext";
+import { bundleFlow, bundleName, movedElements, placeFor } from "@/lib/nowNext";
 import { ENGINE_VERSION, GUIDE_PRESETS, comingShows, NEXT_PRESETS, PRESETS, presenterStart, previewShow, sampleShow } from "@/lib/nowPlaying";
 import { awayFrom, chosenName, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
@@ -273,4 +273,14 @@ test("a show with several hours or presenters is there every time", () => {
   const on = (style) => engine.pagesOf(engine.settings({ content: "schedule", gSpan: "mixed", gRows: 9, ...style }), { today: "2026-12-31", shows }, at(-3) / 1000)[0].shows.map((x) => `${x.show} ${x.start}`);
   expect(on({})).toEqual(["News 18:00", "Countdown 20:00", "Countdown 21:00", "Countdown 00:00", "Countdown 01:00"]);
   expect(on({ gShows: news.times.map((t) => t.key) })).toEqual(["News 18:00", "News 11:00"]);
+});
+
+test("a bundle becomes one flow, with when it comes on screen", () => {
+  expect(bundleName(["The Final Countdown, Thu 20:00", "The Final Countdown, Fri 00:00"])).toBe("The Final Countdown");
+  expect(bundleName(["A", "B"])).toBe("Bundle of 2 overlays");
+  const items = [{ id: "a", seconds: 10 }, { id: "b", seconds: 8, toEnd: true }], during = { sourceId: "s", shows: ["X"] };
+  expect(bundleFlow({ items, trigger: { id: "1", type: "times", times: ["20:00", "2"] } })).toMatchObject({ pancarte_ids: ["a", "b"], durations: [10, 8], playouts: [false, true], triggers: [{ times: ["20:00"] }], rounds: 1, after: "stop" });
+  expect(bundleFlow({ items, trigger: { id: "1", type: "always" }, during })).toMatchObject({ durations: [10, 8], rounds: 100, after: "loop", during });
+  expect(bundleFlow({ items: items.slice(0, 1), trigger: { id: "1", type: "always" }, during })).toMatchObject({ durations: [86400], rounds: 1, after: "loop" });
+  expect(bundleFlow({ items, trigger: null })).toMatchObject({ triggers: [], after: "stop" });
 });

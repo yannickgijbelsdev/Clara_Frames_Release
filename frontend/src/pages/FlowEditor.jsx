@@ -12,23 +12,14 @@ import RunTrack, { ClockRuler } from "@/components/flow/RunTrack";
 import StepTimeline from "@/components/flow/StepTimeline";
 import { newTrigger } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
-import { WHOLE_SHOW, flowAfter, flowSeconds, flowSteps, flowTriggers, flowWindows, itemSeconds, nextOnMs, plannedRuns, waitsFor } from "@/lib/flow";
+import { WHOLE_SHOW, cleanTrigger, flowAfter, flowSeconds, flowSteps, flowTriggers, flowWindows, itemSeconds, nextOnMs, plannedRuns, waitsFor } from "@/lib/flow";
 import { TURNS } from "@/lib/nowNext";
 import { fmtClock, fmtCountdown } from "@/lib/schedule";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
-const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const CONTROL = ["paused", "manual_trigger", "manual_stop"];
-
-// A half-typed time is left out until it is complete.
-const cleanTrigger = (t) => ({
-  ...t,
-  ...(t.times && { times: t.times.filter((x) => CLOCK.test(x)) }),
-  start: CLOCK.test(t.start || "") ? t.start : undefined,
-  end: CLOCK.test(t.end || "") ? t.end : undefined,
-});
 
 const payload = (f) => ({
   name: f.name, interval: f.interval, entrance: f.entrance, entranceDuration: f.entranceDuration,

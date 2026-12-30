@@ -360,3 +360,12 @@ export function describeAfter(flow) {
 }
 
 export const TRANSITIONS = ["none", "fade", "slide-up", "slide-down", "slide-left", "slide-right", "zoom"];
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+// A half-typed time is left out until it is complete.
+export const cleanTrigger = (t) => ({
+  ...t,
+  ...(t.times && { times: t.times.filter((x) => CLOCK.test(x)) }),
+  start: CLOCK.test(t.start || "") ? t.start : undefined,
+  end: CLOCK.test(t.end || "") ? t.end : undefined,
+});

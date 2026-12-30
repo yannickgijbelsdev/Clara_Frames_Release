@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
-import { EmptyState } from "@/components/shell/Overview";
+import { EmptyState, Section } from "@/components/shell/Overview";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
 import PancarteView from "@/components/PancarteView";
 import { useWorkspace } from "@/context/WorkspaceContext";
@@ -11,12 +11,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { CalendarDays, Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
+import { CalendarDays, Check, Layers, Plus, Pencil, Trash2, Copy, Music, Radio, Link2 } from "lucide-react";
+import { BundleDialog } from "@/components/flow/BundleForm";
+import Film from "@/components/flow/Film";
 import ShowVisuals from "@/components/flow/ShowVisuals";
 import TemplateSetup from "@/components/flow/TemplateSetup";
+import { TriggerChips } from "@/components/flow/TriggerChip";
 import SnowButton from "@/components/SnowButton";
 import ShowsDialog from "@/components/ShowsDialog";
 import { PageTabs } from "@/components/shell/PageHeader";
+import { flowOverlayIds } from "@/lib/flow";
+import { useFlowData } from "@/lib/useFlowData";
 import { newCanvas, useBranded, useBranding } from "@/lib/branding";
 import { createForShows, createFromTemplate, designIn, withShows } from "@/lib/nowNext";
 import { GUIDE_PRESETS, NEXT_PRESETS, SHOW_PRESETS, withPhoto } from "@/lib/nowPlaying";
@@ -111,25 +116,22 @@ function NewOverlay({ workspace, onClose, onMade }) {
 export default function Pancartes() {
   const nav = useNavigate();
   const { current } = useWorkspace();
-  const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const [designs, setDesigns] = useState([]);
   const [editing, setEditing] = useState(null);
   const [liveItem, setLiveItem] = useState(null);
-  const [sourceValues, setSourceValues] = useState({});
+  const { pancartes: items, flows, scenes, panById, ctx, sourceValues, loaded, reload } = useFlowData(current);
+  const [ticked, setTicked] = useState([]); // in the order in which they will play
+  const [bundling, setBundling] = useState(false);
+  const chosen = ticked.filter((id) => panById[id]);
+  const bundles = flows.filter((f) => flowOverlayIds(f).length > 1);
+  const tick = (id) => setTicked((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
 
   const loadDesigns = () => { if (current) api.get(`/now-playing?workspace_id=${current}`).then(({ data }) => setDesigns(data)).catch(() => {}); };
   // The design with the programme on an overlay, when it has one.
   const guideOf = (p) => designs.find((d) => d.id === designIn(p) && (d.style?.content === "schedule" || (d.style?.content === "presenter" && d.style.ofShow)));
-  const load = () => { if (current) api.get(`/pancartes?workspace_id=${current}`).then(({ data }) => setItems(data)).catch(() => {}); loadDesigns(); };
-  useEffect(() => { load(); }, [current]);
-  useEffect(() => {
-    if (!current) return;
-    const fetchVals = () => api.get(`/sources/values?workspace_id=${current}`).then(({ data }) => setSourceValues(data)).catch(() => {});
-    fetchVals();
-    const t = setInterval(fetchVals, 5000);
-    return () => clearInterval(t);
-  }, [current]);
+  const load = () => { reload(); loadDesigns(); };
+  useEffect(() => { loadDesigns(); setTicked([]); }, [current]);
 
   const duplicate = async (p) => {
     const { data } = await api.post("/pancartes", { name: `${p.name} copy`, width: p.width, height: p.height, background: p.background, elements: p.elements, workspace_id: current });
@@ -138,13 +140,35 @@ export default function Pancartes() {
   const remove = async (id) => { await api.delete(`/pancartes/${id}`); toast.success("Overlay deleted"); load(); };
   const copyLink = (p) => { try { navigator.clipboard.writeText(`${BACKEND}/api/public/overlay/${p.public_token}/overlay`); toast.success("vMix overlay link copied"); } catch (e) { toast.error("Could not copy"); } };
 
+  if (!loaded) return <AppLayout loading />;
   return (
     <AppLayout title="Overlays" subtitle={`${items.length} overlay design(s) · each with its own vMix link, reusable across flows & scenes`}
       actions={<div className="flex items-center gap-2">
         <SnowButton workspaceId={current} values={sourceValues} />
         <SecondaryButton icon={Music} data-testid="np-template-btn" onClick={() => nav("/now-playing")}>Now playing designs</SecondaryButton>
+        {items.length > 0 && <SecondaryButton icon={Layers} data-testid="bundle-btn" onClick={() => setBundling(true)}>Bundle</SecondaryButton>}
         <PrimaryButton icon={Plus} data-testid="new-pancarte-btn" onClick={() => setOpen(true)}>New overlay</PrimaryButton>
       </div>}>
+
+      {bundles.length > 0 && (
+        <div className="mb-7"><Section title="Bundles" hint="Overlays that play together in a flow, and when.">
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            {bundles.map((f) => {
+              const inScenes = scenes.filter((s) => (s.flows || []).some((p) => p.flow_id === f.id));
+              return (
+                <button key={f.id} type="button" onClick={() => nav(`/flows/${f.id}`)} data-testid={`bundle-card-${f.id}`} className="clara-card grid grid-cols-1 items-center gap-3 p-4 text-left sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+                  <span className="min-w-0 space-y-1.5">
+                    <span className="block truncate text-sm font-semibold text-zinc-900">{f.name}</span>
+                    <span className={`block truncate text-xs ${inScenes.length ? "text-zinc-500" : "text-amber-700"}`}>{inScenes.length ? `In ${inScenes.map((s) => s.name).join(", ")}` : "Not in a scene yet"}</span>
+                    <TriggerChips flow={f} ctx={ctx} max={2} />
+                  </span>
+                  <Film flow={f} panById={panById} sourceValues={sourceValues} />
+                </button>
+              );
+            })}
+          </div>
+        </Section></div>
+      )}
 
       {items.length === 0 ? (
         <EmptyState title="No overlays yet" hint="Choose a template with the shows from Clara, or design one with your own background, images and texts." />
@@ -153,10 +177,14 @@ export default function Pancartes() {
           {items.map((p, i) => (
             <motion.div key={p.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
               data-testid={`pancarte-card-${p.id}`}
-              className="clara-card clara-lift overflow-hidden">
+              className={`clara-card clara-lift overflow-hidden ${chosen.includes(p.id) ? "ring-2 ring-brand-500" : ""}`}>
               <div className="p-3 bg-zinc-100">
                 <div className="relative w-full rounded-2xl overflow-hidden ring-1 ring-zinc-200" style={{ aspectRatio: `${p.width || 1920} / ${p.height || 1080}` }}>
                   <PancarteView pancarte={p} sourceValues={sourceValues} />
+                  <button type="button" role="checkbox" aria-checked={chosen.includes(p.id)} aria-label={`Choose ${p.name} for a bundle`} title="Choose for a bundle" onClick={() => tick(p.id)} data-testid={`tick-pancarte-${p.id}`}
+                    className={`absolute left-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-semibold text-white ${chosen.includes(p.id) ? "border-brand-600 bg-brand-600" : "bg-black/40 hover:bg-black/60"}`} style={chosen.includes(p.id) ? undefined : { borderColor: "#fff" }}>
+                    {chosen.includes(p.id) ? (chosen.length > 1 ? chosen.indexOf(p.id) + 1 : <Check className="h-4 w-4" />) : null}
+                  </button>
                 </div>
               </div>
               <div className="p-4 flex flex-wrap items-center gap-x-1.5 gap-y-2">
@@ -176,6 +204,16 @@ export default function Pancartes() {
         </div>
       )}
 
+      {chosen.length > 0 && (
+        <div className="sticky bottom-5 z-20 mt-5 flex justify-center">
+          <div className="clara-card flex flex-wrap items-center gap-2 px-4 py-3 shadow-lg" data-testid="bundle-bar">
+            <span className="mr-2 text-sm font-medium text-zinc-900">{chosen.length === 1 ? "1 overlay chosen" : `${chosen.length} overlays chosen`}</span>
+            <SecondaryButton onClick={() => setTicked([])}>Clear</SecondaryButton>
+            <PrimaryButton icon={Layers} data-testid="bundle-chosen" onClick={() => setBundling(true)}>{chosen.length === 1 ? "Make a flow" : "Bundle in a flow"}</PrimaryButton>
+          </div>
+        </div>
+      )}
+      {bundling && <BundleDialog workspace={current} start={chosen} onClose={() => setBundling(false)} onDone={() => { toast.success("Flow made. Click it to change anything."); setBundling(false); setTicked([]); load(); }} />}
       {open && <NewOverlay workspace={current} onClose={() => setOpen(false)} onMade={load} />}
       {editing && <ShowsDialog design={editing} onClose={() => { setEditing(null); loadDesigns(); }} />}
 
