@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 FIRST_PORT = 47810
@@ -86,7 +87,14 @@ def write(path: Path, value, safe=True):
             if safe:
                 f.flush()
                 os.fsync(f.fileno())
-        os.replace(tmp, path)
+        for again in range(40, -1, -1):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:     # Windows: something, like a virus scanner, reads the old file at this moment
+                if not again:
+                    raise
+                time.sleep(0.05)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

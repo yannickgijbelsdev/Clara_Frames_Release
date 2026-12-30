@@ -47,3 +47,16 @@ def test_a_folder_with_music(studio, home, tmp_path):  # noqa: F811
     for wrong in ("music", str(tmp_path / "gone"), os.path.abspath(os.sep)):
         with pytest.raises(Problem):
             folders.playable(wrong)
+
+
+def test_a_file_that_is_read_right_now_is_still_saved(home, monkeypatch):
+    real, tries = config.os.replace, []
+
+    def busy(a, b):
+        tries.append(b)
+        if len(tries) < 3:
+            raise PermissionError("Access is denied")
+        real(a, b)
+    monkeypatch.setattr(config.os, "replace", busy)
+    config.write(home / "x.json", {"a": 1})
+    assert len(tries) == 3 and config.read(home / "x.json", {}) == {"a": 1} and len(list(home.glob("x.json*"))) == 1

@@ -54,6 +54,7 @@ class Engine:
         self.routing = Routing(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
+        self._saving = threading.Lock()
         self._letter = "D"          # the player that got the last item
         self._action = None
         self._dirty = self._unsaved = True
@@ -194,6 +195,10 @@ class Engine:
                     log.warning("The playlist is not saved: %s", e)
 
     def _save(self):
+        with self._saving:      # one at a time, so that an older playlist never replaces a newer one
+            self._write_state()
+
+    def _write_state(self):
         with self.lock:
             self._unsaved = False
             state = copy.deepcopy({"items": self.items, "follows": self.follows, "emergency": self.emergency,

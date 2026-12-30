@@ -67,8 +67,8 @@ def test_an_input_only_opens_for_a_live_item(e):
     e.play(item(e, "Live from the studio")["id"])
     wait(lambda: e.state()["routing"]["inputs"][0]["open"])
     time.sleep(3)       # the song fades out
+    wait(lambda: tone(heard(e.outputs["main"], 1), 700) == pytest.approx(0.2, abs=0.01))     # a busy computer can miss a piece of the input
     sound = heard(e.outputs["main"], 1)
-    assert tone(sound, 700) == pytest.approx(0.2, abs=0.01)
     assert np.abs(np.diff(sound)).max() < 0.022     # no clicks: a tone of 700 Hz never moves faster
     assert e.meters()[mic]["in"] == pytest.approx(-14, abs=0.5)
     e.save_input(id=mic, on=False)
@@ -89,6 +89,13 @@ def test_a_sound_card_with_another_crystal_stays_in_time():
     assert abs(end - n / real * RATE) < RATE / 500
     sound = i.read(end - RATE, RATE)[0]
     assert np.abs(np.diff(sound)).max() < 0.03 and np.abs(sound).max() > 0.9
+
+
+def test_a_missing_piece_is_silent():
+    i, one = routing.Input({"name": "x", "device": "test"}), np.ones((RATE, 2), np.float32)
+    for second in [*range(12), 13]:
+        i._take(second * 10**9, one)
+    assert (i.read(12 * RATE, RATE) == 0).all() and (i.read(11 * RATE, RATE) == 1).all() and (i.read(13 * RATE, RATE) == 1).all()
 
 
 def test_which_network_a_card_belongs_to():

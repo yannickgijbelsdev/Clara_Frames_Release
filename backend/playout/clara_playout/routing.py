@@ -90,6 +90,8 @@ class Input:
     def _take(self, pts, data):
         at = pts / Gst.SECOND * RATE
         if self._end is None or abs(at - self._end) > RATE // 20:
+            gap = min(KEEP, max(0, round(at) - self._end)) if self._end is not None else KEEP
+            self._ring[np.arange(round(at) - gap, round(at)) % KEEP] = 0      # what is missing is silent, not the sound of ten seconds ago
             self._end, self._drift = round(at), 0.0
         self._drift += (at - self._end - self._drift) * 0.02
         if abs(self._drift) > RATE / 1000 and len(data) > 100:
