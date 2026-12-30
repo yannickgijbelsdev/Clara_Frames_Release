@@ -9,7 +9,7 @@ from collections import deque
 
 from clara_studio import processing
 
-from . import config, plan as planning
+from . import config, folders, plan as planning
 from .clock import RATE, Clock
 from .config import Problem
 from .editions import Editions
@@ -25,7 +25,7 @@ LETTERS = "ABCD"
 WARM = 15 * 60          # seconds ahead that sound is put in memory
 WARM_ITEMS = 6
 NEAR = 0.05             # an item is fixed this long before it starts
-FROM_MEDIA = ("title", "artist", "kind", "cue_in", "cue_out", "next", "intro", "gain")
+FROM_MEDIA = ("title", "artist", "kind", "cue_in", "cue_out", "next", "intro", "gain", "trim")
 
 
 class Engine:
@@ -853,12 +853,39 @@ class Engine:
         except RuntimeError as e:
             raise Problem(str(e)) from e
 
+    def finish_setup(self, name: str, device: str = "", headphones: str = ""):
+        """What has to be right before Clara Studio opens for the first time: the name and the sound card."""
+        self.editions.save_edition(name, id=config.EDITION)
+        if not any(o["kind"] == "soundcard" for o in self.conf["outputs"]):
+            self.save_output(name="Radio", kind="soundcard", device=device)
+        self.set_headphones(headphones)
+        self.conf["ready"] = True
+        config.save(self.conf)
+        self._changed()
+
     # -- the database
+    def folders(self, path: str = "") -> dict:
+        return folders.look(path)
+
+    def add_folder(self, path: str, kind: str = "song") -> dict:
+        found = folders.playable(path)
+        return {"found": len(found), "new": self.library.add_all(found, kind)}
+
     def search(self, **args):
         return self.library.search(**args)
 
     def update_media(self, media: str, **changes):
         return self.library.update(media, **changes)
+
+    def set_trim(self, media: str, trim: float) -> float:
+        """Heard at once, also when it plays now."""
+        row = self.library.set_trim(media, trim)
+        with self.lock:
+            for item in self.items:
+                if item.get("media") == media:
+                    item.update(gain=row["gain"], trim=row["trim"])
+            self._changed()
+        return row["trim"]
 
     def remove_media(self, media: str):
         with self.lock:
@@ -905,12 +932,12 @@ class Engine:
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
                 items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
-                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0,
+                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),

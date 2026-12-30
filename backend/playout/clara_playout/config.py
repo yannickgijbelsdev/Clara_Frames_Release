@@ -10,6 +10,7 @@ MAIN = "main"
 EDITION = os.environ.get("CLARA_PLAYOUT_EDITION") or MAIN      # several can run on one computer, see editions.py
 OUTPUT_KINDS = ("soundcard", "icecast")
 DEFAULTS = {
+    "ready": False,     # the first settings are made, see finish_setup
     "mode": "auto",
     "outputs": [],
     "inputs": [],      # see routing.py
@@ -104,6 +105,7 @@ def load() -> dict:
     saved = read(home() / "config.json", {})
     conf = {**json.loads(json.dumps(DEFAULTS)), **{k: v for k, v in saved.items() if k in DEFAULTS}}
     conf["watchdog"] = {**DEFAULTS["watchdog"], **conf["watchdog"], "on": {**DEFAULTS["watchdog"]["on"], **conf["watchdog"].get("on", {})}}
+    conf["ready"] = bool(conf["ready"] or conf["outputs"])
     if EDITION != MAIN and "schedule" not in saved:
         conf["schedule"] = ""      # the programme on the website is that of the first one
     return conf

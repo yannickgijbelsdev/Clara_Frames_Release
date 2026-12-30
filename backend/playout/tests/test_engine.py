@@ -233,3 +233,19 @@ def test_measure(studio, home):
     assert late == pytest.approx(1.234, abs=0.001)
     with pytest.raises(Problem):
         measure.measure(e, e.outputs["main"], "", 8, lambda *a: (e.clock.now(), rng.normal(0, 0.1, 48000)))
+
+
+def test_louder_or_softer(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 5), ("two", "song", 5)])
+    e.add([ids["one"], ids["two"], ids["one"]])
+    warm(e)
+    e.play()
+    before = e.library.get(ids["one"])["gain"]
+    assert e.set_trim(ids["one"], -3) == -3
+    assert [i["gain"] for i in e.items] == [pytest.approx(before - 3, abs=0.02), e.items[1]["gain"], pytest.approx(before - 3, abs=0.02)]
+    assert [i["trim"] for i in e.state()["items"]] == [-3, 0, -3]
+    e.set_trim(ids["one"], 99)
+    assert e.search(text="one")["rows"][0]["trim"] == 12
+    e.set_trim(ids["one"], 0)
+    assert e.library.get(ids["one"])["gain"] == pytest.approx(before, abs=0.02)

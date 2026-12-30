@@ -177,6 +177,14 @@ def test_a_change_does_not_click():
     assert np.abs(np.diff(out)).max() < 0.01
 
 
+def test_louder_while_it_plays_does_not_click():
+    sound = {"a": tone(200, 0.2)}
+    head = Head(sound.get)
+    run(head, P.make([on("a")], S(5)), S(5), 0.1, 0)
+    out = run(head, P.make([on("a", gain=12)], S(5)), S(5.1), 0.1, 0)
+    assert np.abs(np.diff(out)).max() < 0.01 and abs(out[-1] - 0.8) < 0.01
+
+
 def test_a_join_between_blocks_is_exact():
     sound = {"a": np.zeros((RATE * 200, 2), np.int16), "b": tone(100)}
     plan = P.make([on("a", 0.0001, next=100.0), item("b")], S(5))

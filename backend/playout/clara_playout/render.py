@@ -40,8 +40,11 @@ def render(voices, first: int, count: int, pcm) -> np.ndarray:
     return out
 
 
-def _same(one, two):
-    return [(v.key, v.start, v.offset) for v in one] == [(v.key, v.start, v.offset) for v in two]
+def _same(one, two, here):
+    """The same sound as loud as before."""
+    def heard(voices):
+        return [(v.key, v.start, v.offset, round(float(np.ravel(v.gain(here, 1))[0]), 4)) for v in voices]
+    return heard(one) == heard(two)
 
 
 class Head:
@@ -95,7 +98,7 @@ class Head:
             # listeners still hear the start of the song, and catches up where the next item starts.
             self._leave(SWITCH)
             self.lead = acted[1] - wall
-        elif not _same(old.at(here, count), plan.at(here, count)):
+        elif not _same(old.at(here, count), plan.at(here, count), here):
             self._leave(SWITCH)
         self.plan = plan
 

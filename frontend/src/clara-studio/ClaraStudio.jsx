@@ -12,6 +12,7 @@ import Settings from "./Settings";
 import MixEditor from "./MixEditor";
 import Outputs from "./Outputs";
 import Editions from "./Editions";
+import Setup from "./Setup";
 import mark from "./mark.png";
 import "./style.css";
 
@@ -58,7 +59,7 @@ export default function ClaraStudio({ back, download }) {
   }, []);
   return (
     <div className="cs">
-      {state ? <Studio key={state.edition} back={back} /> : slow && (
+      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} /> : slow && (
         <div className="hello"><img src={mark} alt="" /><h1>{download ? "Clara Studio runs on your computer" : "Clara Studio starts"}</h1>
           {download && <><p className="dim">Open the program on this computer. This page then connects by itself. It plays on when you close the browser.</p>
             <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn pri" href={download}><Download size={17} />Download for Windows</a></div></>}</div>)}

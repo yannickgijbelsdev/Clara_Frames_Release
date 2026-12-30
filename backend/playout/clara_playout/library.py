@@ -18,10 +18,11 @@ from .config import EDITION, Problem, home, music
 log = logging.getLogger("playout")
 
 KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency", "news")
-FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "lufs",
+FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs",
           "added", "played", "state", "error")
 CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
           "intro": float, "gain": float}
+TRIM = 12               # dB louder or softer at most
 KEEP = 40 * 2**30       # bytes of decoded sound at most
 IN_MEMORY = 20 * 60     # seconds. Longer files are read from the disk while they play
 
@@ -52,7 +53,7 @@ class Library:
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA {self.shared}.journal_mode=WAL; PRAGMA {self.shared}.synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
-              gain REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '');
+              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
             CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
@@ -139,15 +140,38 @@ class Library:
         if kind == "song" and path.suffix.lower() in sound.VIDEO:
             kind = "video"
         media = uuid.uuid4().hex[:12]
-        stem = Path(name).stem.replace("_", " ").strip()
-        if not title:   # the name of the file, until the tags are read
-            left, dash, right = stem.partition(" - ")
-            artist, title = (artist or re.sub(r"^\d+\s+", "", left), right) if dash else (artist, stem)
+        if not title:
+            title, artist = self._named(name, artist)
         self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner) VALUES (?,?,?,?,?,?,?,'new',?)",
                  media, str(path), title[:200], artist[:200], kind, str(category)[:60], time.time(), EDITION)
         self.prepare(media, 5)
         self._changed()
         return media
+
+    @staticmethod
+    def _named(name: str, artist="") -> tuple:
+        """Title and artist from the name of the file, until the tags are read."""
+        stem = Path(name).stem.replace("_", " ").strip()
+        left, dash, right = stem.partition(" - ")
+        return (right, artist or re.sub(r"^\d+\s+", "", left)) if dash else (stem, artist)
+
+    def add_all(self, paths: list, kind="song") -> int:
+        """Files that stay where they are. What is in the database already is skipped."""
+        kind = kind if kind in KINDS else "song"
+        known = {r["path"] for r in self._all("SELECT path FROM media")}
+        rows = []
+        for path in paths:
+            if str(path) not in known:
+                title, artist = self._named(path.name)
+                rows.append((uuid.uuid4().hex[:12], str(path), title[:200], artist[:200], "video" if kind == "song" and path.suffix.lower() in sound.VIDEO else kind,
+                             time.time(), EDITION))
+        with self._lock, self._db:
+            self._db.executemany("INSERT INTO media (id,path,title,artist,kind,added,state,owner) VALUES (?,?,?,?,?,?,'new',?)", rows)
+        for row in rows:
+            self.prepare(row[0], 5)
+        if rows:
+            self._changed()
+        return len(rows)
 
     def update(self, media: str, **changes):
         old = self.get(media)
@@ -160,6 +184,15 @@ class Library:
         if new:
             self._do(f"UPDATE media SET {','.join(k + '=?' for k in new)} WHERE id=?", *new.values(), media)
             self._changed()
+        return self.get(media)
+
+    def set_trim(self, media: str, trim: float) -> dict:
+        """Louder or softer than it was made by itself, in dB. The file does not change. `gain` is both together."""
+        row, trim = self.get(media), round(max(-TRIM, min(TRIM, float(trim))) * 2) / 2
+        if row["state"] != "ok":
+            raise Problem("Wait until this file is read")
+        self._do("UPDATE media SET gain=round(gain-trim+?,2), trim=? WHERE id=?", trim, trim, media)
+        self._changed()
         return self.get(media)
 
     def remove(self, media: str):

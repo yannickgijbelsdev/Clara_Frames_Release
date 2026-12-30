@@ -4,6 +4,7 @@ import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, kindName, left, length } from "./parts";
 import StartDialog from "./StartDialog";
 import Library from "./Library";
+import Trim from "./Trim";
 
 const LETTERS = ["A", "B", "C", "D"];
 
@@ -34,6 +35,7 @@ function Player({ letter, item, time, onStart, onMix, target }) {
           ? <button type="button" className="play" aria-label={`Pause ${item.title}`} disabled={emergency || live || item.state === "stopping"} onClick={() => act("pause", { id: item.id })}><Pause size={19} fill="currentColor" /></button>
           : <button type="button" className="play" aria-label={`Play ${item.title}`} onClick={() => act("play", { id: item.id })}><Play size={19} fill="currentColor" /></button>}
         <button type="button" className="stop" aria-label={`Stop ${item.title}`} disabled={!playing && item.state !== "paused"} onClick={() => act("stop_item", { id: item.id })}><Square size={15} fill="currentColor" /></button>
+        {item.media && !emergency && <Trim media={item.media} trim={item.trim} title={item.title} />}
       </div>
     </div>
   );
@@ -168,6 +170,7 @@ export default function OnAir({ go }) {
                   <Badge item={i} fixed={!!i.ad && items[n + 1]?.ad === i.ad} onLink={n < items.length - 1 && i.kind !== "emergency" ? (on) => act("link", { id: i.id, on }) : null} />
                   <span className="el two-lines"><b className="el">{i.title}</b><span className="el dim">{i.part && i.part !== "spot" ? PARTS[i.part] : i.artist || kindName[i.kind]}</span></span>
                   {(i.hard || i.ends) && i.state === "waiting" && i.note !== "missed" ? <span className="hs"><Lock size={14} />{i.ends ? `Ends ${clock(i.ends)}` : "Hard start"}</span> : <span className="dim el">{note(i) || (waits(i, n) ? "Waits for start" : "")}</span>}
+                  {i.media && i.kind !== "news" ? <Trim calm media={i.media} trim={i.trim} title={i.title} /> : <span />}
                   <span className="n ra">{i.kind === "live" ? "" : length(i.seconds - i.offset)}</span>
                 </div>
               );

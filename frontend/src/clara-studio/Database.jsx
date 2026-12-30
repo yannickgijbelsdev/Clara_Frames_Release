@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
-import { Headphones, Plus, Search, TriangleAlert } from "lucide-react";
+import { FolderPlus, Headphones, Plus, Search, TriangleAlert } from "lucide-react";
 import { act, say, upload, useAnswer, useStudio } from "./connection";
 import { Btn, Dialog, Field, Head, KINDS, Picker, Tabs, Wave, length } from "./parts";
 import { useSearch } from "./AddDialog";
+import Trim from "./Trim";
+import { FolderPicker } from "./Folders";
 
 const seconds = (v) => v.toFixed(2);
 
@@ -22,7 +24,7 @@ function MediaDialog({ media, onClose }) {
     setForm({ ...form, [point]: point === "intro" ? Math.max(0, t - form.cue_in) : t });
   };
   const save = async () => {
-    const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro", "gain"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
+    const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
     if (await act("update_media", { media: media.id, ...changes })) onClose();
   };
   const remove = async () => { if (window.confirm(`Remove "${media.title}" from the database?${shared ? " Other editions that share it lose it too." : ""}`) && (await act("remove_media", { media: media.id })) !== undefined) onClose(); };
@@ -39,6 +41,7 @@ function MediaDialog({ media, onClose }) {
         <Field label="Title"><input value={form.title} maxLength={200} onChange={set("title")} /></Field><Field label="Artist"><input value={form.artist} maxLength={200} onChange={set("artist")} /></Field>
         <Field label="Kind"><Picker value={form.kind} options={KINDS} onChange={(kind) => setForm({ ...form, kind })} /></Field><Field label="Category"><input value={form.category} maxLength={60} placeholder="Hits, Flemish, Party" onChange={set("category")} /></Field>
       </div>
+      {media.state === "ok" && <div className="fld lvls"><span className="dim lvl">Level<br /><small>{media.lufs != null ? `Brought to ${(media.lufs + media.gain - media.trim).toFixed(1)} LUFS by itself` : ""}</small></span><span className="r" /><Trim media={media.id} trim={media.trim} title={media.title} /></div>}
       <div className="row g10 end"><Btn onClick={remove}>Remove</Btn><Btn onClick={() => act("preview", { media: media.id, at: point === "intro" ? 0 : Math.max(0, at(point) - (point === "cue_in" ? 0 : 5)) })}><Headphones size={17} />Listen</Btn><span className="r" />
         <Btn onClick={async () => { if ((await act("add", { media: [media.id] })) !== undefined) say(`${media.title} is in the playlist`); }}>Add to the playlist</Btn><Btn primary onClick={save}>Save</Btn></div>
     </Dialog>
@@ -51,6 +54,7 @@ export default function Database() {
   const { kind, setKind, text, setText, found } = search;
   const [open, setOpen] = useState(null);
   const [copying, setCopying] = useState(null);
+  const [folder, setFolder] = useState(false);
   const input = useRef(null);
   const chosen = found?.rows.find((m) => m.id === open);
   const take = async (files) => {
@@ -69,6 +73,7 @@ export default function Database() {
       <Head title="Database" sub={copying ? `Copying ${copying.n} of ${copying.of}, ${Math.round(copying.part * 100)}%` : library.busy ? `Reading ${library.busy} files` : ""}>
         <div className="srch"><Search size={17} /><input placeholder="Search title or artist" aria-label="Search title or artist" value={text} onChange={(e) => setText(e.target.value)} /></div>
         <Btn primary disabled={!!copying} onClick={() => input.current.click()}><Plus size={17} />Import files</Btn>
+        <Btn onClick={() => setFolder(true)}><FolderPlus size={17} />Add folder</Btn>
         <input ref={input} type="file" multiple hidden accept="audio/*,video/*,.flac,.opus,.wma,.mkv" data-testid="files" onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       </Head>
       <Tabs value={kind} onChange={setKind} options={KINDS} />
@@ -76,6 +81,7 @@ export default function Database() {
         {found?.rows.map((m) => (
           <div key={m.id} role="button" tabIndex={0} className="R db" onClick={() => setOpen(m.id)} onKeyDown={(e) => e.key === "Enter" && setOpen(m.id)}>
             <b className="el">{m.title}</b><span className="dim el">{m.artist}</span><span className="dim el">{m.state === "error" ? <span className="row g8"><TriangleAlert size={15} />{m.error}</span> : m.state === "new" ? "Reading" : m.category}</span>
+            {m.state === "ok" ? <Trim calm media={m.id} trim={m.trim} title={m.title} /> : <span />}
             <span className="n ra">{m.seconds ? length(m.cue_out - m.cue_in) : ""}</span>
             <button type="button" className="more" aria-label={`Listen to ${m.title}`} onClick={(e) => { e.stopPropagation(); act("preview", { media: m.id }); }}><Headphones size={17} /></button>
           </div>
@@ -83,6 +89,7 @@ export default function Database() {
         {found && !found.rows.length && <p className="hint">{text ? "Nothing found." : "Nothing here yet. Import files, or drop them on this page."}</p>}
         {found && found.total > found.rows.length && <p className="hint">{found.total - found.rows.length} more. Search to find them.</p>}
       </div>
+      {folder && <FolderPicker kind={kind} onClose={() => setFolder(false)} />}
       {chosen && <MediaDialog key={chosen.id} media={chosen} onClose={() => setOpen(null)} />}
     </div>
   );
