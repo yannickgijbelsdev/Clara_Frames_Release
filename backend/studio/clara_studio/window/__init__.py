@@ -14,6 +14,7 @@ log = logging.getLogger("studio")
 
 FOLDER = Path(__file__).parent
 TITLE = "Clara Frames Studio"
+PATIENCE = 5
 ADDRESS = f"http://127.0.0.1:{PORT}"
 WAIT = """<body style="margin:0;height:100vh;display:grid;place-items:center;background:#f3f4f7;color:#63636e;
 font:15px 'Segoe UI',sans-serif;text-align:center;padding:24px;box-sizing:border-box"><div>%s</div></body>"""
@@ -27,8 +28,10 @@ def show_running() -> bool:
     """A second start brings the window of the first one to the front."""
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-                urllib.request.Request(ADDRESS + "/show", b"", headers={"X-Studio": "1"}), timeout=3) as answer:
+                urllib.request.Request(ADDRESS + "/show", b"", headers={"X-Studio": "1"}), timeout=PATIENCE) as answer:
             return answer.status == 200
+    except TimeoutError:    # it took the call but is too busy to answer: a second one next to it helps nobody
+        return True
     except OSError:
         return False
 

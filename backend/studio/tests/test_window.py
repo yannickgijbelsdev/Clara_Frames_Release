@@ -3,6 +3,7 @@ import asyncio
 import ctypes
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 from PIL import ImageGrab
 
+from clara_studio import window
 from clara_studio.config import PORT
 from clara_studio.problem import Problem
 from clara_studio.window import shortcuts
@@ -172,3 +174,11 @@ def test_the_window_on_windows(tmp_path):
     finally:
         if window:
             user32.PostMessageW(window, 0x10, 0, 0)
+
+
+def test_a_second_start_next_to_a_busy_one(monkeypatch):
+    monkeypatch.setattr(window, "PATIENCE", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as busy:    # it takes the call and does not answer
+        monkeypatch.setattr(window, "ADDRESS", f"http://127.0.0.1:{busy.getsockname()[1]}")
+        assert window.show_running()
+    assert not window.show_running()    # nobody there

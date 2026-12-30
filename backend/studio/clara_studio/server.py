@@ -3,6 +3,7 @@ browser only the Clara Frames website."""
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 
 from aiohttp import WSCloseCode, WSMsgType, web
@@ -91,7 +92,7 @@ class Server:
     async def show(self, request):
         self._check_change(request)
         if self.on_show:
-            await asyncio.to_thread(self.on_show)
+            threading.Thread(target=self.on_show, daemon=True).start()     # the answer does not wait for the window
         return web.Response()
 
     async def shortcut(self, request):
