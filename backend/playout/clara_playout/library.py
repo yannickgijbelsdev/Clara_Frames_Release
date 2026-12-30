@@ -44,6 +44,7 @@ class Library:
               gain REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB);
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
+            CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
             CREATE TABLE IF NOT EXISTS shows (id TEXT PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
         """)
@@ -227,10 +228,10 @@ class Library:
             raise RuntimeError("The disk is full")
 
     # -- choices
-    def pick(self, kind: str, category: str = "", artist_since: float = 0, song_since: float = 0, avoid=(), avoid_artists=(), longest=None):
+    def pick(self, kind: str, category: str = "", artist_since: float = 0, song_since: float = 0, avoid=(), avoid_artists=(), longest=None, never=()):
         """The one that was not heard for the longest time, with some luck, and that follows the rules. The rules give way when nothing is left."""
         rows = self._all("SELECT id,title,artist,seconds,played FROM media WHERE kind=? AND state='ok' AND (?='' OR category=?)", kind, category, category)
-        rows = [r for r in rows if longest is None or r["seconds"] <= longest]
+        rows = [r for r in rows if (longest is None or r["seconds"] <= longest) and r["id"] not in never]
         if not rows:
             return None
         recent = {r["artist"].lower() for r in self._all("SELECT DISTINCT artist FROM log WHERE at>? AND artist<>''", artist_since)}
@@ -245,6 +246,9 @@ class Library:
     def was_played(self, item: dict, at: float, seconds: float, note: str = ""):
         self._do("INSERT INTO log VALUES (?,?,?,?,?,?,?)", at, item.get("media"), item["title"], item["artist"], item["kind"], seconds, note)
         self._do("UPDATE media SET played=? WHERE id=?", at, item.get("media"))
+
+    def times_played(self, media: str, since: float) -> int:
+        return self._all("SELECT COUNT(*) n FROM log WHERE media=? AND at>=? AND seconds>0 AND note<>'skipped'", media, since)[0]["n"]
 
     def history(self, limit=50):
         return self._all("SELECT * FROM log ORDER BY at DESC LIMIT ?", min(500, int(limit)))

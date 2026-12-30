@@ -1,0 +1,191 @@
+import { useEffect, useState } from "react";
+import { ArrowRight, Check, Ellipsis, Hand, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert } from "lucide-react";
+import { act, connection, say, useNow, useStudio } from "./connection";
+import { Badge, Btn, Menu, clock, kindName, left, length } from "./parts";
+import StartDialog from "./StartDialog";
+import Library from "./Library";
+
+const LETTERS = ["A", "B", "C", "D"];
+
+function Player({ letter, item, time, onStart, onMix, target }) {
+  if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="pt dim">Empty</div></div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
+  const playing = item.state === "playing" || item.state === "stopping";
+  const emergency = item.kind === "emergency";
+  const total = item.seconds - item.offset;
+  const rest = playing ? Math.max(0, item.end - time) : total;
+  const done = playing ? Math.min(1, Math.max(0, (item.offset + time - item.at) / item.seconds)) : item.offset / item.seconds;
+  const live = item.kind === "live";
+  const intro = playing && item.intro ? item.intro - item.offset - (time - item.at) : 0;
+  const under = emergency ? `Since ${clock(item.at)}` : item.state === "paused" ? "Paused" : item.file === "error" || item.file === "gone" ? "File cannot play" : item.file === "new" ? "Loading" : item.artist || kindName[item.kind];
+  return (
+    <div className={`P ${playing ? "on" : ""} ${emergency ? "em" : ""}`} data-testid={`player-${letter}`} {...target}>
+      <div className="row">
+        <span className="L">{letter}</span>
+        <div className="el name"><div className="el pt">{item.title}</div><div className="el dim">{under}</div></div>
+        {emergency && <span className="eml">Emergency/Watchdog</span>}
+        {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[
+          !playing && ["Start time", onStart], !playing && ["Mix with the one before", onMix], item.media && ["Listen on headphones", () => act("preview", { media: item.media })],
+          !playing && ["Remove", () => act("remove", { id: item.id })]]} />}
+      </div>
+      <div className="time n">{emergency || (live && playing) ? length(time - item.at) : live ? "Live" : left(rest)}{intro > 0 && <span className="intro">Intro {Math.ceil(intro)}</span>}</div>
+      <div className="bar"><i style={{ width: `${(live || emergency ? (playing ? 1 : 0) : done) * 100}%` }} /></div>
+      <div className="row g8">
+        {playing
+          ? <button type="button" className="play" aria-label={`Pause ${item.title}`} disabled={emergency || live || item.state === "stopping"} onClick={() => act("pause", { id: item.id })}><Pause size={19} fill="currentColor" /></button>
+          : <button type="button" className="play" aria-label={`Play ${item.title}`} onClick={() => act("play", { id: item.id })}><Play size={19} fill="currentColor" /></button>}
+        <button type="button" className="stop" aria-label={`Stop ${item.title}`} disabled={!playing && item.state !== "paused"} onClick={() => act("stop_item", { id: item.id })}><Square size={15} fill="currentColor" /></button>
+      </div>
+    </div>
+  );
+}
+
+/** The one thing that matters next: a hard start, the end of a countdown, or where the music stops. */
+function Count({ state, time }) {
+  const { items, emergency } = state;
+  if (emergency) {
+    return (
+      <div className="count"><ShieldAlert size={40} color="#e5453a" />
+        <div><div className="pt">{emergency.test ? "This is a test of the watchdog" : `No sound${emergency.letter ? ` from player ${emergency.letter}` : ""} since ${clock(emergency.since)}`}</div>
+          <div className="dim">{emergency.title ? `${emergency.title} was silent. ` : ""}Emergency music started at {clock(emergency.started)}</div></div>
+        <Btn primary className="r" onClick={() => act("back_to_playlist")}>Back to playlist<ArrowRight size={17} /></Btn></div>
+    );
+  }
+  const counting = items.find((i) => i.ends && i.end > time);
+  const hard = items.find((i) => i.hard && i.state === "waiting" && i.note !== "missed" && i.at > time);
+  const first = counting && (!hard || counting.at < hard.at) ? counting : hard;
+  if (first) {
+    const to = first.ends ? first.end : first.at;
+    const before = items[items.indexOf(first) - 1];
+    const text = before?.short > 1 && before.state !== "stopping" ? `${before.title} fades out ${left(before.short)} early` : before?.note === "skipped" ? `${before.title} is skipped` : "On time";
+    return (
+      <div className="count"><span className="cn n">{left(to - time)}</span>
+        <div className="el"><div className="pt el">until {first.ends ? clock(first.end) : first.ad ? "the commercials" : first.title}</div>
+          <div className="dim">{first.ends ? (first.state === "playing" ? `${first.title} is counting` : `${first.title} starts at ${clock(first.at)}`) : `Hard start at ${clock(first.at)}`}</div></div>
+        <span className="r ok"><Check size={17} />{text}</span></div>
+    );
+  }
+  const sure = items.filter((i) => i.sure && i.kind !== "live");
+  const last = sure[sure.length - 1];
+  if (!last) {
+    return <div className="count"><span className="cn n dim">00:00</span><div><div className="pt">Nothing is playing</div><div className="dim">{items.length ? "Press play on a player" : "Add music to the playlist"}</div></div>
+      {items.length > 0 && <Btn primary className="r" onClick={() => act("play")}><Play size={16} fill="currentColor" />Start</Btn>}</div>;
+  }
+  const next = items[items.indexOf(last) + 1];
+  const soon = last.end - time < 60 && !next;
+  return (
+    <div className="count"><span className="cn n">{left(last.end - time)}</span>
+      <div className="el"><div className="pt el">{next ? `until it stops after ${last.title}` : "until the playlist is empty"}</div><div className="dim">{next ? `${next.title} waits for start` : `Plays until ${clock(last.end)}`}</div></div>
+      {soon && <span className="r ok"><TriangleAlert size={17} />Add more music</span>}
+      <Btn className={soon ? "" : "r"} disabled={!items.some((i) => i.state === "waiting")} onClick={() => act("play")}>Next<ArrowRight size={17} /></Btn></div>
+  );
+}
+
+export const note = (i) => (i.note === "skipped" ? "Skipped, no time" : i.note === "missed" ? "Hard start was missed" : i.short > 1 && i.kind !== "emergency" && i.state !== "stopping" ? `Fades out ${left(i.short)} early`
+  : i.state === "paused" ? "Paused" : i.file === "error" || i.file === "gone" ? "File cannot play" : i.note === "filled" ? "Gap is filled" : i.note === "after ads" ? "After the commercials" : i.ends ? `Ends ${clock(i.ends)}` : "");
+
+const PARTS = { in: "Pub in", between: "In between", out: "Pub out" };
+const OPEN = "clara-studio-database";
+
+export default function OnAir({ go }) {
+  const state = useStudio();
+  const time = useNow();
+  const [start, setStart] = useState(null);
+  const [library, setLibrary] = useState(() => localStorage.getItem(OPEN) !== "closed");
+  const [drag, setDrag] = useState(null); // {id} of the playlist or {media} of the database
+  const [over, setOver] = useState(null);
+  const [picked, setPicked] = useState([]); // ids of the playlist
+  const [menu, setMenu] = useState(null); // {x, y, item}
+  const { items } = state;
+  const chosenIds = picked.filter((id) => items.some((i) => i.id === id && i.state !== "playing" && i.state !== "stopping"));
+  const removeItems = (ids) => {
+    if (!ids.length) return;
+    connection.send("remove", { ids }).then(() => { setPicked([]); say(`${ids.length > 1 ? `${ids.length} items are` : `${items.find((i) => i.id === ids[0])?.title} is`} out of the playlist. Ctrl+Z brings it back`); }, (e) => say(e.message, true));
+  };
+  const together = (item) => (item.ad ? items.filter((i) => i.ad === item.ad && i.state === "waiting").map((i) => i.id) : [item.id]); // commercials are one block
+  const pick = (e, item, n) => {
+    if (e.shiftKey && picked.length) {
+      const from = items.findIndex((i) => i.id === picked[picked.length - 1]);
+      setPicked([...items.slice(Math.min(from, n), Math.max(from, n) + 1).map((i) => i.id).filter((id) => id !== items[from]?.id), ...(items[from] ? [items[from].id] : [])]);
+    } else if (e.ctrlKey || e.metaKey) setPicked((l) => (l.includes(item.id) ? l.filter((x) => !together(item).includes(x)) : [...l, ...together(item)]));
+    else setPicked(together(item));
+  };
+  useEffect(() => {
+    const key = (e) => {
+      if (e.target.closest?.("input, textarea, select, [role=dialog]") || start) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && chosenIds.length) { e.preventDefault(); removeItems(chosenIds); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && state.undo) { e.preventDefault(); act("undo"); }
+      else if (e.key === "Escape") { setPicked([]); setMenu(null); }
+    };
+    const close = () => setMenu(null);
+    window.addEventListener("keydown", key); window.addEventListener("click", close); window.addEventListener("blur", close);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("click", close); window.removeEventListener("blur", close); };
+  });
+  const shown = items.slice(0, 4);
+  const chosen = items.find((i) => i.id === start);
+  const firstFree = items.find((i) => i.state === "waiting")?.id || null;
+  const waits = (i, n) => n > 0 && i.state === "waiting" && !i.sure && !items[n - 1].linked;
+  const show = (open) => { setLibrary(open); localStorage.setItem(OPEN, open ? "open" : "closed"); };
+  const drop = (before) => {
+    if (drag?.media) act("add", { media: [drag.media], before });
+    else if (drag && drag.id !== before) act("move", { id: drag.id, before });
+    setDrag(null); setOver(null);
+  };
+  const onMenu = items.find((i) => i.id === menu?.id);
+  const free = onMenu && onMenu.state !== "playing" && onMenu.state !== "stopping";
+  // Something that is dragged goes before this item. What plays stays first.
+  const target = (item, name) => {
+    const before = !item ? null : item.state === "waiting" ? item.id : firstFree;
+    return {
+      onDragOver: (e) => { if (!drag) return; e.preventDefault(); e.stopPropagation(); if (over !== name) setOver(name); },
+      onDrop: (e) => { if (!drag) return; e.preventDefault(); e.stopPropagation(); drop(before); },
+      ...(over === name && drag ? { "data-over": true } : {}),
+    };
+  };
+  return (
+    <>
+      <div className="four">{LETTERS.map((l) => {
+        const item = shown.find((i) => i.letter === l);
+        return <Player key={l} letter={l} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
+      })}</div>
+      <Count state={state} time={time} />
+      <div className={`duo ${library ? "with" : ""}`}>
+        <section className="pane" aria-label="Playlist">
+          <div className="H"><h1>Playlist</h1><span className="r" />
+            {chosenIds.length > 0 && <Btn data-testid="remove" onClick={() => removeItems(chosenIds)}><Trash2 size={16} />{chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove"}</Btn>}
+            <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>
+            {!library && <Btn data-testid="open-database" onClick={() => show(true)}><Books size={17} />Database</Btn>}</div>
+          <div className="rows" data-testid="playlist" {...target(null, "end")}>
+            {!items.length && <p className="hint">The playlist is empty. Drag music here from the database, or plan shows in the scheduler.</p>}
+            {items.map((i, n) => {
+              const can = i.state === "waiting";
+              const open = () => can && i.media && setStart(i.id);
+              return (
+                <div key={i.id} role="button" tabIndex={0} data-testid={`item-${n}`} draggable={can} className={`R air ${i.state === "playing" ? "now" : ""} ${i.kind === "emergency" ? "emr" : ""} ${picked.includes(i.id) ? "picked" : ""} ${i.note === "skipped" ? "skip" : ""} ${i.ad ? "ad" : ""} ${i.ad && items[n - 1]?.ad !== i.ad ? "first" : ""} ${i.ad && items[n + 1]?.ad !== i.ad ? "last" : ""}`}
+                  aria-pressed={picked.includes(i.id)} onClick={(e) => pick(e, i, n)} onDoubleClick={open} onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === "Enter") open(); if (e.target === e.currentTarget && e.key === " ") { e.preventDefault(); pick(e, i, n); } }}
+                  onContextMenu={(e) => { e.preventDefault(); if (!picked.includes(i.id)) setPicked(together(i)); setMenu({ x: Math.min(e.clientX, window.innerWidth - 230), y: Math.min(e.clientY, window.innerHeight - 260), id: i.id }); }}
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", i.title); setDrag({ id: i.id }); }} onDragEnd={() => { setDrag(null); setOver(null); }} {...target(i, i.id)}>
+                  <span className={`n ${i.hard || i.ends ? "strong" : i.sure ? "dim" : "faint"}`}>{clock(i.at)}</span>
+                  <Badge item={i} fixed={!!i.ad && items[n + 1]?.ad === i.ad} onLink={n < items.length - 1 && i.kind !== "emergency" ? (on) => act("link", { id: i.id, on }) : null} />
+                  <span className="el two-lines"><b className="el">{i.title}</b><span className="el dim">{i.part && i.part !== "spot" ? PARTS[i.part] : i.artist || kindName[i.kind]}</span></span>
+                  {(i.hard || i.ends) && i.state === "waiting" && i.note !== "missed" ? <span className="hs"><Lock size={14} />{i.ends ? `Ends ${clock(i.ends)}` : "Hard start"}</span> : <span className="dim el">{note(i) || (waits(i, n) ? "Waits for start" : "")}</span>}
+                  <span className="n ra">{i.kind === "live" ? "" : length(i.seconds - i.offset)}</span>
+                </div>
+              );
+            })}
+            {state.more > 0 && <p className="hint">{state.more} more</p>}
+          </div>
+        </section>
+        {library && <Library onDrag={(what) => { setDrag(what); if (!what) setOver(null); }} onClose={() => show(false)} />}
+      </div>
+      {onMenu && <div className="pop at" role="menu" style={{ left: menu.x, top: menu.y }}>{[
+        onMenu.state === "waiting" && onMenu.media && ["Start time", () => setStart(onMenu.id)],
+        onMenu.state === "waiting" && onMenu.id !== firstFree && ["Play next", () => act("move", { id: onMenu.id, before: firstFree })],
+        free && items.indexOf(onMenu) > 0 && onMenu.media && ["Mix with the one before", () => go("mix", onMenu.id)],
+        onMenu.media && ["Listen on headphones", () => act("preview", { media: onMenu.media })],
+        free && onMenu.part === "spot" && ["Remove only this commercial", () => act("save_ad_block", { key: onMenu.ad, spots: items.filter((i) => i.ad === onMenu.ad && i.part === "spot" && i.id !== onMenu.id).map((i) => i.media) })],
+        free && onMenu.ad ? ["Remove the block", () => removeItems(chosenIds.length ? chosenIds : together(onMenu))] : free && [chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove", () => removeItems(chosenIds.length ? chosenIds : [onMenu.id])],
+      ].filter(Boolean).map(([label, run]) => <button type="button" role="menuitem" key={label} onClick={run}>{label}</button>)}</div>}
+      {chosen && <StartDialog key={chosen.id} item={chosen} before={items[items.indexOf(chosen) - 1]} onClose={() => setStart(null)} />}
+    </>
+  );
+}

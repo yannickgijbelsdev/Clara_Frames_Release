@@ -86,3 +86,4 @@ credentials.json
 /backend/studio/installer/uv/
 /backend/studio/installer/uv.zip
 /backend/studio/installer/pythons/
+/backend/playout/clara_playout/web/

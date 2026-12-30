@@ -47,7 +47,8 @@ class Engine:
         self.outputs = {}
         self.headphones = None
         self.fed = saved.get("fed", 0)      # until when shows of the scheduler are in the playlist
-        self.scheduler = None
+        self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
+        self.scheduler = self.planner = None
         self._letter = "D"          # the player that got the last item
         self._action = None
         self._dirty = self._unsaved = True
@@ -55,6 +56,7 @@ class Engine:
         self._stop = threading.Event()
         self.beat = time.monotonic()
         self.started_at = time.time()
+        self.removed = deque(maxlen=50)
         self.on_change = lambda: None
         self.library.on_change = self._library_changed
         if outputs is not None:
@@ -62,10 +64,11 @@ class Engine:
 
     # -- life
     def start(self):
+        from .ads import Ads
         from .scheduler import Scheduler
         self.clock.start()
         self.library.start()
-        self.scheduler = Scheduler(self)
+        self.scheduler, self.planner = Scheduler(self), Ads(self)
         if any(i.get("started") for i in self.items):
             self.event("crash", "Clara Studio started again", "It went on where the programme should be")
         self._warm()
@@ -158,6 +161,7 @@ class Engine:
                 self._warm()
                 if self.scheduler:
                     self.scheduler.feed()
+                    self.planner.feed()
             except Exception:  # noqa: BLE001
                 log.exception("Preparing failed")
 
@@ -175,7 +179,7 @@ class Engine:
         with self.lock:
             self._unsaved = False
             state = copy.deepcopy({"items": self.items, "follows": self.follows, "emergency": self.emergency,
-                                   "events": list(self.events), "count": self.count, "fed": self.fed})
+                                   "events": list(self.events), "count": self.count, "fed": self.fed, "ads_fed": self.ads_fed})
         config.write(config.home() / "state.json", state)
 
     def _changed(self):
@@ -288,7 +292,7 @@ class Engine:
             self._filled = time.monotonic()
             self._fill = {}
             for name, kind in (("music", "filler"), ("jingle", "jingle")):
-                rows = [r for r in self.library.search(kind=kind, limit=30)["rows"] if r["state"] == "ok"]
+                rows = [r for r in self.library.search(kind=kind, limit=30)["rows"] if r["state"] == "ok" and r["id"] not in self.conf["ads"]["sounds"].values()]
                 rows.sort(key=lambda r: (r["played"] or 0, r["id"]))
                 self._fill[name] = [(r["id"], r["cue_in"], r["cue_out"] - r["cue_in"], r["gain"]) for r in rows]
         return getattr(self, "_fill", {})
@@ -405,39 +409,78 @@ class Engine:
             raise Problem("This is already on air")
         return item
 
+    def _block(self, item) -> list:
+        """The item, or the whole block of commercials that it is in, without what was already on air."""
+        return [i for i in self.items if i.get("ad") == item["ad"] and i.get("started") is None] if item.get("ad") and item.get("started") is None else [item]
+
+    def _before(self, id: str) -> int:
+        """Where something goes that is put before this item: never inside a block of commercials."""
+        if not id:
+            return len(self.items)
+        item = self._waiting(self._item(id))
+        at = self.items.index(item)
+        if item.get("ad") and at and self.items[at - 1].get("ad") == item["ad"]:
+            at = self.items.index(self._block(item)[0])
+            if self.items[at - 1].get("ad") == item["ad"]:      # the block is on air: after it
+                at += len(self._block(item))
+        return at
+
     def add(self, media: list, before: str = None, **more):
         with self.lock:
             rows = [self.library.get(m) for m in media[:500]]
             for row in rows:
                 if row["state"] == "error":
                     raise Problem(f"{row['title']}: {row['error']}")
-            i = self.items.index(self._waiting(self._item(before))) if before else len(self.items)
+            i = self._before(before)
             self.items[i:i] = [self._new(r, **more) for r in rows]
             self._changed()
 
     def add_live(self, title: str = "Live from the studio", before: str = None):
         """A place where the sound comes from the studio itself: Clara Studio is quiet and waits."""
         with self.lock:
-            i = self.items.index(self._waiting(self._item(before))) if before else len(self.items)
+            i = self._before(before)
             self.items.insert(i, {"id": uuid.uuid4().hex[:10], "media": None, "title": str(title)[:200], "artist": "", "kind": "live", "cue_in": 0.0,
                                   "cue_out": 60.0, "next": 60.0, "intro": 0, "gain": 0, "linked": False})
             self._changed()
 
     def move(self, id: str, before: str = None):
         with self.lock:
-            item = self._waiting(self._item(id))
-            if before == id:
+            block = self._block(self._waiting(self._item(id)))
+            if any(i.get("ad") and i.get("started") is not None and i["ad"] == block[0].get("ad") for i in self.items):
+                raise Problem("These commercials are already on air")
+            if before in [i["id"] for i in block]:
                 return
-            if before:
-                self._waiting(self._item(before))
-            self.items.remove(item)
-            self.items.insert(self.items.index(self._item(before)) if before else len(self.items), item)
+            at = self._before(before)
+            at -= sum(1 for i in block if self.items.index(i) < at)
+            self.items = [i for i in self.items if i not in block]
+            self.items[at:at] = block
+            block[0].pop("near", None)      # it stays where somebody put it
             self._changed()
 
-    def remove(self, id: str):
+    def remove(self, id: str = None, ids: list = None):
+        """Out of the playlist, not out of the database. What is on air stays. `undo` brings it back."""
         with self.lock:
-            self.items.remove(self._waiting(self._item(id)))
+            chosen = {i["id"] for x in ids or [id] for i in self._block(self._item(x))}
+            gone = [i for i in self.items if i["id"] in chosen and i.get("started") is None]
+            if not gone:
+                self._waiting(self._item(next(iter(chosen))))
+                return
+            after = {i["id"]: n["id"] if n else None for i, n in zip(self.items, self.items[1:] + [None])}
+            self.removed.append([(i, after[i["id"]]) for i in gone])
+            self.items = [i for i in self.items if i not in gone]
             self._changed()
+
+    def undo(self):
+        """Brings back what was removed last, at the same place."""
+        with self.lock:
+            if not self.removed:
+                raise Problem("There is nothing to bring back")
+            back = self.removed.pop()
+            for item, after in reversed(back):
+                at = next((n for n, i in enumerate(self.items) if i["id"] == after and i.get("started") is None), len(self.items))
+                self.items.insert(at, item)
+            self._changed()
+            return len(back)
 
     def clear(self):
         with self.lock:
@@ -446,7 +489,11 @@ class Engine:
 
     def link(self, id: str, on: bool):
         with self.lock:
-            self._item(id)["linked"] = bool(on)
+            item = self._item(id)
+            after = self.items[self.items.index(item) + 1:][:1]
+            if not on and item.get("ad") and after and after[0].get("ad") == item["ad"]:
+                raise Problem("A block of commercials always stays together")
+            item["linked"] = bool(on)
             self._changed()
 
     def set_start(self, id: str, hard: float = None, ends: float = None, over: str = "fade", gap: str = "music"):
@@ -479,6 +526,8 @@ class Engine:
             if not item:
                 raise Problem("The playlist is empty")
             self._waiting(item)
+            block = self._block(item)
+            item = block[0]
             state = self._state(item)
             if state in ("error", "gone"):
                 raise Problem(f"{item['title']} cannot play: the file is missing or damaged")
@@ -490,8 +539,7 @@ class Engine:
             for old in playing:
                 if not old.get("cut"):
                     old["cut"] = {"at": at, "fade": planning.FADE}
-            self.items.remove(item)
-            self.items.insert(len(playing), item)
+            self.items = [*playing, *block, *[i for i in self.items if i not in playing and i not in block]]
             self._begin(item, at)
             self._replan()
 
@@ -786,6 +834,8 @@ class Engine:
                 bank["slots"] = [None if s and s["media"] == media else s for s in bank["slots"]]
             config.save(self.conf)
             self.items = [i for i in self.items if i.get("media") != media]
+            self.planner.forget(media)
+            config.save(self.conf)
             self.library.remove(media)
             self._changed()
 
@@ -799,6 +849,8 @@ class Engine:
     def __getattr__(self, name):
         if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour") and self.__dict__.get("scheduler"):
             return getattr(self.scheduler, name)
+        if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block") and self.__dict__.get("planner"):
+            return getattr(self.planner, name)
         raise AttributeError(name)
 
     # -- what the page shows
@@ -810,19 +862,19 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "ad": i.get("ad"), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
-                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"),
+                              "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "emergency": self.emergency,
+            return {"mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

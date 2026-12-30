@@ -1,0 +1,8 @@
+{
+  "name": "clara-studio-window",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "lucide-react": "0.516.0", "react": "19.0.0", "react-dom": "19.0.0" },
+  "devDependencies": { "esbuild": "0.25.5" }
+}

@@ -92,7 +92,8 @@ class Scheduler:
     def week(self, first: str = None) -> dict:
         if time.monotonic() - self.asked > REFRESH or not self.asked:
             self.asked = time.monotonic()
-            self.refresh(first)
+            # In the background: without internet the page does not have to wait.
+            threading.Thread(target=self.refresh, args=(first,), daemon=True).start()
         day = _day(first) if first else date.today()
         planned = {p["key"]: p for p in self.library.planned(_at(day, 0), _at(day + timedelta(days=8), 0))}
         days = []
@@ -217,7 +218,8 @@ class Scheduler:
             n += 1
             media = self.library.pick(slot["kind"], slot["category"], now - rules["artist_minutes"] * 60, now - rules["song_hours"] * 3600,
                                       [m for at, m, _ in heard if at > now - (rules["song_hours"] * 3600 if slot["kind"] == "song" else 600)],
-                                      [a for at, _, a in heard if at > now - rules["artist_minutes"] * 60] if slot["kind"] == "song" else ())
+                                      [a for at, _, a in heard if at > now - rules["artist_minutes"] * 60] if slot["kind"] == "song" else (),
+                                      never=self.engine.conf["ads"]["sounds"].values())      # pub in and out only belong to commercials
             if not media:
                 misses += 1
                 continue

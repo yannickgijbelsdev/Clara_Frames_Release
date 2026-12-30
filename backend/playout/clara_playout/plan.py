@@ -153,6 +153,11 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
         started, hard = item.get("started"), hard_time(item, mode)
         prev = next((r for r in reversed(rows) if not r.skipped), None)
         note = ""
+        block = bool(prev and item.get("ad") and prev.item.get("ad") == item["ad"])     # commercials of one block are never split
+        after_ads = bool(hard is not None and started is None and item.get("show") and prev and prev.item.get("ad") and prev.known
+                         and prev.at <= hard < prev.end and mode != "manual")
+        if after_ads:       # a show does not cut off the commercials: it starts right after them
+            note, hard = "after ads", None
         if hard is not None and started is None and (hard < now - samples(MISSED) or hard <= last_hard):
             note, hard = "missed", None
         if started is not None:
@@ -167,7 +172,7 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
             start, known = free, False
         elif item.get("paused"):
             start, known = max(free, now), False
-        elif known and prev.item["linked"] and mode == "auto" and prev.item["kind"] not in ("emergency", "live"):
+        elif known and (block or after_ads or (prev.item["linked"] and mode == "auto")) and prev.item["kind"] not in ("emergency", "live"):
             start = _join(prev, item)
             joins.append(start)
         else:

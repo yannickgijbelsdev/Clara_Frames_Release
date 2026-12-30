@@ -18,10 +18,11 @@ log = logging.getLogger("playout")
 
 WEB = Path(__file__).parent / "web"
 COMMANDS = {
-    "add", "add_live", "move", "remove", "clear", "link", "set_start", "set_mix", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
+    "add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
     "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output",
     "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media",
-    "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour"}
+    "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
+    "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block"}
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}

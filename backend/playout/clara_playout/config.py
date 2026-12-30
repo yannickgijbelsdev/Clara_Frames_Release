@@ -15,6 +15,7 @@ DEFAULTS = {
     "watchdog": {"silence": 5, "on": {"silence": True, "player": True, "stream": True, "file": True, "device": False}, "backup": ""},
     "templates": {"": [{"kind": "jingle", "category": ""}] + [{"kind": "song", "category": ""}] * 4},    # title of a show -> what it is filled with
     "schedule": "https://clr.koodh.com/api/public/schedule/grk/grk",
+    "ads": {"sounds": {"in": "", "between": "", "out": ""}, "times": [], "spots": []},      # commercials, see ads.py
     "presets": {},      # own sound processing: name -> settings
     "rules": {"artist_minutes": 90, "song_hours": 4},
 }
