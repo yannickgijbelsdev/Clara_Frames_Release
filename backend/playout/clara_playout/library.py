@@ -54,6 +54,7 @@ class Library:
             CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
               gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS {self.shared}.categories (kind TEXT, name TEXT COLLATE NOCASE, moved TEXT, PRIMARY KEY (kind, name));
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
             CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
@@ -115,7 +116,7 @@ class Library:
             raise Problem("This file is no longer in the database")
         return found[0]
 
-    def search(self, text="", kind="", category="", offset=0, limit=100) -> dict:
+    def search(self, text="", kind="", category="", loose=False, offset=0, limit=100) -> dict:
         where, args = ["1" if kind == "news" else "kind<>'news'"], []       # finished bulletins come and go by themselves
         for word in str(text).split()[:8]:
             where.append("(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')")
@@ -124,11 +125,80 @@ class Library:
             if value:
                 where.append(f"{name}=?")
                 args.append(value)
+        if loose:       # without a category
+            where.append("category=''")
         where = " AND ".join(where)
         rows = self._all(f"SELECT {','.join(FIELDS)} FROM media WHERE {where} ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?",
                          *args, min(500, int(limit)), int(offset))
         return {"rows": rows, "total": self._all(f"SELECT COUNT(*) n FROM media WHERE {where}", *args)[0]["n"],
-                "categories": [r["category"] for r in self._all("SELECT DISTINCT category FROM media WHERE kind=? AND category<>'' ORDER BY 1", kind or "song")]}
+                "categories": self.categories(kind or "song")}
+
+    # -- categories: own names per kind, also without a file in them. `moved`: what became of an old name, NULL for one that is there.
+    def categories(self, kind: str) -> list:
+        """With how many files are in each. A category that only the files know, from another location or a first version, counts as well."""
+        found = {r["name"]: 0 for r in self._all("SELECT name FROM categories WHERE kind=? AND moved IS NULL", kind)}
+        found.update({r["category"]: r["n"] for r in self._all("SELECT category, COUNT(*) n FROM media WHERE kind=? AND category<>'' GROUP BY category", kind)})
+        return [{"name": name, "count": found[name]} for name in sorted(found, key=str.lower)]
+
+    def _known(self, kind: str, name: str) -> str:
+        """The name as it is written already, or empty."""
+        return next((c["name"] for c in self.categories(kind) if c["name"].lower() == name.lower()), "")
+
+    def save_category(self, kind: str, name: str, old: str = "") -> str:
+        """Makes one, or gives `old` another name. Its files go along."""
+        name = " ".join(str(name).split())[:60]
+        if kind not in KINDS:
+            raise Problem("Unknown kind")
+        if not name:
+            raise Problem("Give the category a name")
+        if old and not self._known(kind, old):
+            raise Problem("This category no longer exists")
+        there = self._known(kind, name)
+        if there and there.lower() != str(old).lower():
+            raise Problem(f"{there} already exists")
+        with self._lock, self._db:
+            if old:
+                self._db.execute("UPDATE media SET category=? WHERE kind=? AND category=? COLLATE NOCASE", (name, kind, old))
+                self._db.execute("INSERT OR REPLACE INTO categories VALUES (?,?,?)", (kind, old, name))
+            self._db.execute("INSERT OR REPLACE INTO categories VALUES (?,?,NULL)", (kind, name))
+        self._changed()
+        return name
+
+    def remove_category(self, kind: str, name: str):
+        """Only the category. Its files stay in the database, without a category."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE media SET category='' WHERE kind=? AND category=? COLLATE NOCASE", (kind, name))
+            self._db.execute("INSERT OR REPLACE INTO categories VALUES (?,?,'')", (kind, name))
+        self._changed()
+
+    def set_category(self, media: list, category: str = "") -> int:
+        """Puts files in a category, or takes them out of it."""
+        done = 0
+        with self._lock:
+            kinds = {}
+            for id in list(media)[:5000]:
+                for row in self._all("SELECT kind FROM media WHERE id=?", id):
+                    kinds.setdefault(row["kind"], []).append(id)
+            for kind, ids in kinds.items():
+                name = category and self._known(kind, category)
+                if category and not name:
+                    raise Problem("This category no longer exists")
+                with self._db:
+                    self._db.executemany("UPDATE media SET category=? WHERE id=?", [(name, id) for id in ids])
+                done += len(ids)
+        self._changed()
+        return done
+
+    def category_now(self, kind: str, name: str) -> str:
+        """What a template that still has an old name means: another edition or location can have changed it."""
+        for _ in range(20):
+            row = name and self._all("SELECT name,moved FROM categories WHERE kind=? AND name=?", kind, name)
+            if not row:
+                break
+            if row[0]["moved"] is None:
+                return row[0]["name"]
+            name = row[0]["moved"]
+        return name
 
     def of_kind(self, kind: str, owner: str = EDITION) -> list:
         """What one edition made itself."""
@@ -159,7 +229,7 @@ class Library:
         left, dash, right = stem.partition(" - ")
         return (right, artist or re.sub(r"^\d+\s+", "", left)) if dash else (stem, artist)
 
-    def add_all(self, paths: list, kind="song") -> int:
+    def add_all(self, paths: list, kind="song", category="") -> int:
         """Files that stay where they are. What is in the database already is skipped."""
         kind = kind if kind in KINDS else "song"
         known = {r["path"] for r in self._all("SELECT path FROM media")}
@@ -168,9 +238,9 @@ class Library:
             if str(path) not in known:
                 title, artist = self._named(path.name)
                 rows.append((uuid.uuid4().hex[:12], str(path), title[:200], artist[:200], "video" if kind == "song" and path.suffix.lower() in sound.VIDEO else kind,
-                             time.time(), EDITION))
+                             str(category)[:60], time.time(), EDITION))
         with self._lock, self._db:
-            self._db.executemany("INSERT INTO media (id,path,title,artist,kind,added,state,owner) VALUES (?,?,?,?,?,?,'new',?)", rows)
+            self._db.executemany("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner) VALUES (?,?,?,?,?,?,?,'new',?)", rows)
         for row in rows:
             self.prepare(row[0], 5)
         if rows:
@@ -183,6 +253,8 @@ class Library:
         if new.get("kind", "song") not in KINDS:
             raise Problem("Unknown kind")
         both = {**old, **new}
+        if new.get("category"):
+            new["category"] = self._known(both["kind"], new["category"]) or new["category"][:60]
         if old["seconds"] and not 0 <= both["cue_in"] < both["next"] <= both["cue_out"] <= old["seconds"] + 0.01:
             raise Problem("The points have to be in this order: start, next, end")
         if new:
@@ -339,7 +411,7 @@ class Library:
             pass    # it is made again
 
     def planning(self, since: float) -> dict:
-        return {"shows": self._all("SELECT * FROM shows"), "hours": self._all("SELECT * FROM hours WHERE start>=?", since)}
+        return {"shows": self._all("SELECT * FROM shows"), "hours": self._all("SELECT * FROM hours WHERE start>=?", since), "categories": self._all("SELECT kind,name,moved FROM categories")}
 
     def set_planning(self, planning: dict, since: float):
         with self._lock, self._db:
@@ -347,6 +419,9 @@ class Library:
             self._db.execute("DELETE FROM hours WHERE start>=?", (since,))
             self._db.executemany("INSERT OR REPLACE INTO shows VALUES (?,?)", [(r["id"], r["data"]) for r in planning["shows"]])
             self._db.executemany("INSERT OR REPLACE INTO hours VALUES (?,?,?)", [(r["key"], r["start"], r["data"]) for r in planning["hours"]])
+            if "categories" in planning:
+                self._db.execute("DELETE FROM categories")
+                self._db.executemany("INSERT OR REPLACE INTO categories VALUES (?,?,?)", [(r["kind"], r["name"], r["moved"]) for r in planning["categories"]])
 
     # -- choices
     def pick(self, kind: str, category: str = "", artist_since: float = 0, song_since: float = 0, avoid=(), avoid_artists=(), longest=None, never=()):

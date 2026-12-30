@@ -216,7 +216,7 @@ class Scheduler:
         while seconds < wanted and len(items) < 500 and misses < len(slots):
             slot, now = slots[n % len(slots)], block["start"] + seconds
             n += 1
-            media = self.library.pick(slot["kind"], slot["category"], now - rules["artist_minutes"] * 60, now - rules["song_hours"] * 3600,
+            media = self.library.pick(slot["kind"], self.library.category_now(slot["kind"], slot["category"]), now - rules["artist_minutes"] * 60, now - rules["song_hours"] * 3600,
                                       [m for at, m, _ in heard if at > now - (rules["song_hours"] * 3600 if slot["kind"] == "song" else 600)],
                                       [a for at, _, a in heard if at > now - rules["artist_minutes"] * 60] if slot["kind"] == "song" else (),
                                       never=self.engine.never())      # pub in and out, and the sounds of the news

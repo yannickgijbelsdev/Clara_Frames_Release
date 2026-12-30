@@ -90,3 +90,40 @@ def test_rules(library, tmp_path):
     assert library.pick("song", artist_since=since, song_since=since, avoid=[ids["3"]]) == ids["2"]     # the artist gives way first
     assert library.pick("song", artist_since=since, song_since=since, avoid=list(ids.values()))
     assert library.pick("jingle") is None
+
+
+def test_own_categories(tmp_path):
+    one = Library(tmp_path)
+    two = Library(tmp_path, tmp_path / "editions" / "two")
+    ids = []
+    for n in range(3):
+        write_wav(tmp_path / f"{n}.wav", np.zeros((RATE, 2)))
+        ids.append(one.add(tmp_path / f"{n}.wav", f"{n}.wav"))
+    jingle = one.add(tmp_path / "0.wav", "j.wav", kind="jingle")
+    look = lambda lib=one, kind="song": {c["name"]: c["count"] for c in lib.search(kind=kind)["categories"]}     # noqa: E731
+    assert one.save_category("song", "  Top  40 ") == "Top 40" and look() == {"Top 40": 0} and not look(kind="jingle")
+    one.save_category("song", "Vlaams")
+    for kind, name, old in (("song", "top 40", ""), ("song", "", ""), ("nothing", "x", ""), ("song", "vlaams", "Top 40"), ("song", "x", "unknown")):
+        with pytest.raises(Problem):
+            one.save_category(kind, name, old)
+    assert one.set_category(ids[:2], "top 40") == 2 and look() == {"Top 40": 2, "Vlaams": 0}
+    with pytest.raises(Problem):
+        one.set_category([jingle], "Top 40")        # that one is for songs
+    assert one.search(kind="song", category="Top 40")["total"] == 2 and [r["id"] for r in one.search(kind="song", loose=True)["rows"]] == ids[2:]
+    # Another name: the files go along, and a template of another edition still finds it.
+    one.save_category("song", "Hits", "Top 40")
+    one.save_category("song", "HITS", "Hits")
+    assert look(two) == {"HITS": 2, "Vlaams": 0} and two.category_now("song", "Top 40") == "HITS" and two.category_now("jingle", "Top 40") == "Top 40"
+    assert one.save_category("song", "Top 40") and two.category_now("song", "Top 40") == "Top 40"
+    # Another location gets the same.
+    other = Library(tmp_path / "other")
+    other.save_category("song", "Old")
+    other.set_planning(one.planning(0), 0)
+    assert set(look(other)) == {"HITS", "Vlaams", "Top 40"}
+    # Without the category the files are still there.
+    one.remove_category("song", "HITS")
+    assert look() == {"Top 40": 0, "Vlaams": 0} and one.search(kind="song")["total"] == 3 and all((tmp_path / f"{n}.wav").exists() for n in range(3))
+    assert one.category_now("song", "HITS") == ""
+    one.set_category(ids, "Vlaams")
+    one.set_category(ids[:1])
+    assert look()["Vlaams"] == 2

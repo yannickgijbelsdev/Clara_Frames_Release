@@ -53,7 +53,7 @@ function TemplateDialog({ title, onClose }) {
 }
 function Category({ slot, onChange }) {
   const [found] = useAnswer("search", { kind: slot.kind, limit: 1 }, [slot.kind]);
-  const names = [...new Set([...(found?.categories || []), ...(slot.category ? [slot.category] : [])])];
+  const names = [...new Set([...(found?.categories || []).map((c) => c.name), ...(slot.category ? [slot.category] : [])])];
   return <Picker label="Category" value={slot.category} options={[["", "Every category"], ...names.map((c) => [c, c])]} onChange={onChange} />;
 }
 

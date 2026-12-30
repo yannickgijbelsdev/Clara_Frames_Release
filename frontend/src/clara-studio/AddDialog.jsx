@@ -1,21 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Search } from "lucide-react";
 import { useAnswer, useStudio } from "./connection";
-import { Btn, Dialog, KINDS, Tabs, length } from "./parts";
+import { Btn, Dialog, KINDS, Picker, Tabs, length } from "./parts";
 
-export function Finder({ kind, setKind, text, setText, calm, only }) {
+/** In `loose`: files without a category. */
+export const LOOSE = "\0";
+export function Finder({ kind, setKind, text, setText, category, setCategory, found, calm, only }) {
+  const names = found?.categories || [];
   return <div className="finder"><div className="srch"><Search size={17} /><input autoFocus={!calm} placeholder="Search title or artist" aria-label="Search title or artist" value={text} onChange={(e) => setText(e.target.value)} /></div>
-    {!only && <Tabs value={kind} onChange={setKind} options={KINDS.slice(0, 6)} />}</div>;
+    {!only && <Tabs value={kind} onChange={setKind} options={KINDS.slice(0, 6)} />}
+    {names.length > 0 && <Picker label="Category" className="cat" value={category} options={[["", "Every category"], ...names.map((c) => [c.name, c.name])]} onChange={setCategory} />}</div>;
 }
 
 export function useSearch(first = "song", limit = 200) {
   const { library } = useStudio();
-  const [kind, setKind] = useState(first);
+  const [kind, choose] = useState(first);
+  const [category, setCategory] = useState("");
+  const setKind = (k) => { choose(k); setCategory(""); };
   const [text, setText] = useState("");
   const [slow, setSlow] = useState("");
   useEffect(() => { const t = setTimeout(() => setSlow(text), 150); return () => clearTimeout(t); }, [text]);
-  const [found, again] = useAnswer("search", { kind, text: slow, limit }, [kind, slow, limit, library.version]);
-  return { kind, setKind, text, setText, found, again };
+  const [found, again] = useAnswer("search", { kind, text: slow, limit, ...(category === LOOSE ? { loose: true } : category ? { category } : {}) }, [kind, slow, category, limit, library.version]);
+  const seen = useRef("");
+  useEffect(() => { // somebody else removed it, or gave it another name
+    if (found?.categories.some((c) => c.name === category)) seen.current = category;
+    else if (category && seen.current === category) setCategory("");
+  }, [found, category]);
+  return { kind, setKind, text, setText, category, setCategory, found, again };
 }
 
 /** Chooses files from the database: one with `onPick`, several with `onAdd`. */

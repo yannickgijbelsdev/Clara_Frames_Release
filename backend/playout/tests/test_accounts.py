@@ -100,7 +100,7 @@ def test_who_may_do_what(studio, frames):  # noqa: F811
     # Nobody is signed in: the programme goes on, the rest is closed.
     assert do(e, "set_mode", mode="assist")["ok"] and do(e, "search")["ok"]
     for cmd, args in (("set_players", {"count": 2}), ("ads", {"day": "2026-12-30"}), ("save_news", {"title": "x"}), ("sync_key", {}), ("set_remote", {"on": False})):
-        assert "Ctrl + M" in do(e, cmd, **args)["error"]
+        assert "Sign in first" in do(e, cmd, **args)["error"]
     assert not do(e, "accounts")["ok"] and not do(e, "set_account", account="bob", rights=[])["ok"]
     with pytest.raises(Problem, match="Sign in again"):
         sign_in(e, "nobody")
@@ -211,7 +211,7 @@ def test_a_page_only_hears_what_it_may_see(studio, frames):  # noqa: F811
     def seen(session=""):
         return json.loads(asyncio.run(server._states())(session))["state"]
     hidden = set(accounts.SHOWS)
-    assert not hidden & set(seen()) and seen()["claimed"] is False and "items" in seen()
+    assert not hidden & set(seen()) and "items" in seen()
     ann, bob = sign_in(e, "ann")["session"], sign_in(e, "bob")["session"]
-    assert hidden <= set(seen(ann)) and seen()["claimed"] is True
+    assert hidden <= set(seen(ann))
     assert hidden & set(seen(bob)) == {"news"}

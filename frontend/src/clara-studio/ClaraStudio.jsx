@@ -49,7 +49,6 @@ function Studio({ back, cloud }) {
         <nav className="tabs">{PAGES.filter(([id]) => may(id)).map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
         <span className="r" />
         {alone && (may("settings") ? <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{alone}</button> : <span className={sync.following ? "lead" : "lead warn"}>{alone}</span>)}
-        {state.claimed === false && !state.me?.id && <span className="lead dim">Administrator: press Ctrl + M to sign in</span>}
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
         <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <Clock />

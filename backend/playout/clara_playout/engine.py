@@ -1,5 +1,6 @@
 """The heart of Clara Studio: the playlist, the players, the carts and the watchdog."""
 import copy
+import json
 import logging
 import math
 import threading
@@ -933,12 +934,29 @@ class Engine:
     def folders(self, path: str = "") -> dict:
         return folders.look(path)
 
-    def add_folder(self, path: str, kind: str = "song") -> dict:
+    def add_folder(self, path: str, kind: str = "song", category: str = "") -> dict:
         found = folders.playable(path)
-        return {"found": len(found), "new": self.library.add_all(found, kind)}
+        return {"found": len(found), "new": self.library.add_all(found, kind, category)}
 
     def search(self, **args):
         return self.library.search(**args)
+
+    def save_category(self, kind: str, name: str, old: str = "") -> str:
+        return self.library.save_category(kind, name, old)
+
+    def remove_category(self, kind: str, name: str):
+        self.library.remove_category(kind, name)
+
+    def set_category(self, media: list, category: str = "") -> int:
+        return self.library.set_category(media, category)
+
+    def _templates(self) -> dict:
+        """With the categories as they are called now."""
+        key = (self.library.version, json.dumps(self.conf["templates"]))
+        if getattr(self, "_templates_of", None) != key:
+            self._templates_now = {t: [{**s, "category": self.library.category_now(s["kind"], s["category"])} for s in slots] for t, slots in self.conf["templates"].items()}
+            self._templates_of = key
+        return self._templates_now
 
     def update_media(self, media: str, **changes):
         return self.library.update(media, **changes)
@@ -1007,12 +1025,12 @@ class Engine:
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "ready": self.conf["ready"], "claimed": bool(self.conf["account"]), "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

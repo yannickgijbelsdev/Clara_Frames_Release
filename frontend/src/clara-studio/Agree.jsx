@@ -22,6 +22,6 @@ export default function Agree({ name, port, code, session, onClose }) {
       form.submit();
     } catch (e) { setText(e.message); }
   };
-  return <div className="cs"><div className="hello"><img src={mark} alt="" /><h1>Sign in to Clara Studio</h1><p className="dim">{text || `Clara Studio on this computer asks to sign in as ${name}. Only go on if you pressed Ctrl + M there just now.`}</p>
+  return <div className="cs"><div className="hello"><img src={mark} alt="" /><h1>Sign in to Clara Studio</h1><p className="dim">{text || `Clara Studio on this computer asks to sign in as ${name}. Only go on if you started this there just now.`}</p>
     <div className="row g10"><Btn onClick={onClose}>Cancel</Btn><Btn primary onClick={go}>Go to Clara Studio</Btn></div></div></div>;
 }

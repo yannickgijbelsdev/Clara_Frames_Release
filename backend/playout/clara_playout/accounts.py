@@ -20,7 +20,7 @@ log = logging.getLogger("playout")
 COMMANDS = {
     "add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
     "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output",
-    "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media",
+    "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media", "save_category", "remove_category", "set_category",
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
@@ -41,7 +41,7 @@ AWAY = {"folders": "settings", "add_folder": "settings"}      # what only some m
 EVERY = ("settings", "commercials", "news")
 SHOWS = {"ads": "commercials", "news": "news",      # what else only they see
          **dict.fromkeys(("outputs", "headphones", "watchdog", "events", "routing", "console", "presets", "remote"), "settings")}
-CLOSED = "Sign in first with an account that may do this. Press Ctrl + M"
+CLOSED = "Sign in first with an account that may do this"
 WAITS = 900             # seconds to sign in in the browser
 OWN = {"sign_in_key", "sign_in_browser", "sign_in_done", "sign_out", "resume", "accounts", "set_account"}
 
@@ -184,12 +184,12 @@ class Accounts:
         with self._lock:
             place = self._links.get(str(code))
             if not place or place[0] < time.monotonic() or place[1]:
-                raise Problem("Clara Studio no longer waits for this. Press Ctrl + M there again")
+                raise Problem("Clara Studio no longer waits for this. Start again there")
         found = self.sign_in_key(key)
         with self._lock:
             again, place[1] = place[1], place[1] or found
         if again:
-            raise Problem("Clara Studio no longer waits for this. Press Ctrl + M there again")
+            raise Problem("Clara Studio no longer waits for this. Start again there")
         self.agreed += 1
         return found["who"]["name"]
 
