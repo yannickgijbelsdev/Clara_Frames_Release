@@ -18,6 +18,7 @@ from .config import FORMATS, allowed_origins
 from .devices import Devices, capabilities
 from .frames import Reporter
 from .gst import Gst
+from .local import Local, Programme
 from .outputs import SECRET, Encoder, Output, rtmp_location, srt_location
 from .problem import Problem
 from .processing import BLOCK, LATENCY, RATE, Processor
@@ -31,7 +32,7 @@ log = logging.getLogger("studio")
 MAX_INPUTS, MAX_OVERLAYS = 10, 4
 MOST_DELAY = 3000   # milliseconds that the sound of an input can wait
 MIX_LATENCY = 80 * Gst.MSECOND
-KINDS = ("camera", "audio", "ndi", "sdi", "url", "test")
+KINDS = ("camera", "audio", "ndi", "sdi", "url", "test", "clara")
 OUTPUTS = ("rtmp", "srt", "clara", "record", "ndi", "sdi")
 OVERLAY_PATH = re.compile(r"/api/public/(scene|overlay)/[\w-]+/overlay")
 
@@ -192,6 +193,8 @@ class Engine:
         self.vmix = Vmix(self)
         self.clips = Clips(self)
         self.sharing = Sharing(self)
+        self.local = Local(self)        # the other Clara programs on this computer
+        self.programme = Programme()    # what they get of the broadcast itself
         self.on_thumb = lambda name, jpeg: None
         self.on_change = lambda: None
 
@@ -211,10 +214,14 @@ class Engine:
         self.vmix.start()
         self.clips.start()
         self.sharing.start()
+        self.local.start()
 
     def scan(self):
         self.device_list = self.devices.refresh()
         self.capabilities = capabilities()
+
+    def all_devices(self) -> list:
+        return [*self.device_list, *self.local.devices()]
 
     def _start_mixer(self):
         self.program = Program(self)
@@ -252,6 +259,7 @@ class Engine:
                 self.encoder.start()
 
     def stop(self):
+        self.local.stop()
         self.sharing.stop()
         self.clips.stop()
         with self.lock:
@@ -318,7 +326,7 @@ class Engine:
             spec["device_id"] = device_id
         elif kind == "sdi":
             spec["device"] = int(device)
-        elif kind == "ndi":
+        elif kind in ("ndi", "clara"):
             spec["device"] = text(device)
         elif kind == "url":
             url = text(device, 1000)
@@ -753,6 +761,8 @@ class Engine:
         encoder = self.encoder
         if encoder:
             encoder.push(sample, is_video)
+        for tap in self.programme.taps:
+            tap(is_video, sample, self.base_time)
         for output in self.outputs_running:
             if not output.encoded:
                 output.push(sample, is_video)
@@ -874,7 +884,7 @@ class Engine:
             "frames": conf["frames"] and conf["frames"]["account"], "project": conf["project"],
             "computer": self.reporter.computer, "studios": self.sharing.others,
             "share": self.sharing.on, "sending": self.sharing.sending,
-            "devices": self.device_list, "can": self.capabilities,
+            "devices": self.all_devices(), "can": self.capabilities,
         }
 
     def levels(self) -> dict:

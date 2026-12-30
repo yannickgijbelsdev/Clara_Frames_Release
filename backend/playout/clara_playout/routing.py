@@ -23,6 +23,8 @@ KEEP = 4 * RATE         # sound of an input that is remembered
 
 class Input:
     """Records all the time, so it is there at once when it opens. Kept by the clock of the computer."""
+    AGAIN = 2       # seconds after a mistake
+
     def __init__(self, spec: dict, on_change=lambda: None):
         self.spec, self.on_change = spec, on_change
         self.state, self.error = "starting", ""
@@ -53,7 +55,7 @@ class Input:
                 log.info("%s: %r", self.spec["name"], e)
                 self._set("retrying", str(e) or type(e).__name__)
             self._end, self.level = None, -90.0
-            self._stop.wait(2)
+            self._stop.wait(self.AGAIN)
 
     def _run(self):
         from .devices import element
@@ -87,6 +89,10 @@ class Input:
                     raise RuntimeError("No sound comes in")
         finally:
             pipeline.set_state(Gst.State.NULL)
+
+    def give(self, at: float, data: bytes):
+        """Sound that comes from another program, with its moment in seconds."""
+        self._take(at * Gst.SECOND, np.frombuffer(data, "<f4").reshape(-1, 2))
 
     def _take(self, pts, data):
         at = pts / Gst.SECOND * RATE

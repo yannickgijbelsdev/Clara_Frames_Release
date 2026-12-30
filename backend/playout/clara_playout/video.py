@@ -18,15 +18,17 @@ from . import config
 from .clock import RATE
 from .config import Problem
 from .editions import CLEAN
-from .outputs import AHEAD, BLOCK, LATE, Output
+from .outputs import AHEAD, BLOCK, LATE, LIVE, Output
 from .plan import samples
 from .render import Head
 from .sound import VIDEO
+from .sources import key_of, want
 
 log = logging.getLogger("playout")
 
 SIZES = {"1080": (1920, 1080), "720": (1280, 720)}
 SILENT = 10             # seconds without a sign of life
+LIVE_AFTER = (LIVE + LATE) / RATE      # seconds that live sound takes to go out: the picture waits for it
 LOOKS = 0.15            # seconds between two small pictures
 
 
@@ -43,6 +45,11 @@ def location(url: str, key: str = "") -> str:
     if not key and parts.path.strip("/").count("/") < 1:
         raise Problem("The stream key is missing")
     return url + (f"/{key}" if key else "")
+
+
+def live(source: dict) -> dict:
+    """A source of Clara Frames Studio, as the program of the pictures wants it."""
+    return {"film": f"live:{key_of(source)}", "live": want(source, audio=False), "delay": LIVE_AFTER}
 
 
 def still_of(id: str) -> Path:
@@ -121,6 +128,7 @@ class VideoOutput(Output):
         self.small = b""            # the picture of this moment, as jpeg
         self.shows = None           # the media that is seen
         self.screen = None
+        self.taken = None           # Clara Frames Studio is there (False), and uses this picture (True)
 
     @property
     def stream(self) -> str:
@@ -146,14 +154,20 @@ class VideoOutput(Output):
         first = self.wall + LATE + self.head.lead       # of the programme, in this piece
         seen = [v for v in self.head.plan.at(first, BLOCK) if self._film(v.media)]
         voice = max(seen, key=lambda v: v.start) if seen else None
+        lives = [] if self.engine.sync.following else [x for x in self.head.plan.lives if x[2] < first + BLOCK and x[3] > first and x[1]["picture"]]
+        now, always = max(lives, key=lambda x: x[2], default=None), self.spec.get("shows")
+        if always or (now and voice and voice.start < now[2]):
+            voice = None
         cue = {"film": None}
         if voice:
             cue = {"film": f"{voice.key}@{voice.offset}", "path": self._film(voice.media), "zero": round((voice.start - voice.offset - self.head.lead) / RATE - offset, 5)}
             if voice.loop:
                 cue |= {"loop": voice.loop / RATE, "start": voice.offset / RATE}
+        elif always or now:
+            cue = live(always or now[1])
         if cue != self._cue:
-            self._cue, self.shows = cue, voice and voice.media
-            begin = max(first, voice.start) if voice else first
+            self._cue, self.shows = cue, voice.media if voice else now[0] if now and not always else None
+            begin = max(first, voice.start if voice else now[2] if now and not always else first)
             self._child.tell({"cue": {**cue, "from": (begin - self.head.lead) / RATE - offset}})
         return out
 
@@ -161,14 +175,17 @@ class VideoOutput(Output):
         """Which files are needed soon, so that their first picture is ready."""
         here, soon = self.engine._edge(), []
         with self.engine.lock:
+            soon = [live(i["source"]) for i in self.engine.items[:3] if i.get("source") and i["source"]["picture"]]
             waiting = [i for i in self.engine.items[:8] if i.get("media") and i.get("started") is None and i["kind"] != "live"]
             for i in waiting:
                 if self._film(i["media"]):
                     at = samples(i["cue_in"] + (i.get("offset") or 0.0))
                     soon.append({"film": f"{i['id']}@{at}", "path": self._film(i["media"]), "at": at / RATE})
+        if self.spec.get("shows"):
+            soon.insert(0, live(self.spec["shows"]))
         for v in [v for v in self.head.plan.voices if v.role != "item" and v.start > here and v.start < here + 60 * RATE and self._film(v.media)][:1]:
             soon.insert(0, {"film": f"{v.key}@{v.offset}", "path": self._film(v.media), "at": v.offset / RATE})
-        soon = soon[:2]
+        soon = soon[:3]
         if soon != self._soon:
             self._soon = soon
             self._child.tell({"soon": soon})
@@ -187,13 +204,18 @@ class VideoOutput(Output):
             self.engine.on_test_picture(self, *what["seen"])
         elif "closed" in what:      # somebody closed the window on the main screen
             threading.Thread(target=self.engine.switch_output, args=(self.spec["id"], False), daemon=True).start()
-        elif what.get("running") and self.state != "running":
-            self._works = True
+        elif "running" in what:
+            self._works, self.taken = what["running"], what.get("taken")
 
     # -- one connection
     def _conf(self) -> dict:
         spec, still = self.spec, still_of(self.spec["id"])
         conf = {"goes": spec["goes"], "name": spec["name"], "still": str(still) if spec.get("still") and still.exists() else ""}
+        conf["idle"] = spec.get("idle") and live(spec["idle"])
+        if spec["goes"] == "frames":
+            both = sum(o["kind"] == "video" and o.get("goes") == "frames" for o in self.engine.conf["outputs"]) > 1
+            return conf | {"size": SIZES[spec["size"]], "fps": (int(spec["fps"]), 1),
+                           "give": {"give": "programme", "id": f"{config.EDITION}:{spec['id']}", "name": f"{config.name()}, {spec['name']}" if both else config.name()}}
         if spec["goes"] == "stream":
             return conf | {"size": SIZES[spec["size"]], "fps": (int(spec["fps"]), 1), "bitrate": int(spec["video_bitrate"]), "location": self.stream, "broken": sorted(self._broken)}
         if spec["screen"] == "test":
@@ -210,7 +232,7 @@ class VideoOutput(Output):
         self._cue = self._soon = None
         self._works, self.small = False, b""
         child = self._child = _Child(self._conf(), self._told)
-        sound = self.spec["goes"] == "stream"
+        sound = self.spec["goes"] != "screen"
         try:
             offset = self.engine.clock.offset
             self.head = Head(self._pcm, self.target)
@@ -244,6 +266,7 @@ class VideoOutput(Output):
 
     def status(self) -> dict:
         s = self.spec
-        size = SIZES[s["size"]] if s["goes"] == "stream" else (self.screen["width"], self.screen["height"]) if self.screen else None
+        size = SIZES[s["size"]] if s["goes"] != "screen" else (self.screen["width"], self.screen["height"]) if self.screen else None
         return super().status() | {"goes": s["goes"], "screen": s["screen"], "screen_name": self.screen["name"] if self.screen else "", "size": s["size"], "pixels": size,
-                                   "fps": round(self.screen["rate"]) if self.screen else s["fps"], "video_bitrate": s["video_bitrate"], "still": s.get("still", 0)}
+                                   "fps": round(self.screen["rate"]) if self.screen else s["fps"], "video_bitrate": s["video_bitrate"], "still": s.get("still", 0),
+                                   "idle": s.get("idle"), "shows": s.get("shows"), "taken": self.taken if s["goes"] == "frames" and self.state == "running" else None}

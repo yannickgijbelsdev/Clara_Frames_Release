@@ -59,6 +59,7 @@ class Plan:
     joins: tuple = ()       # times where an item starts by itself: a stream can catch up there
     action: tuple = None    # (number, time): the last thing somebody did by hand
     ends: int = None        # when the sound stops, if it does
+    lives: tuple = ()       # the sources of Clara Frames Studio: (key, source, start, end)
 
     def at(self, first: int, count: int) -> list:
         return [v for v in self.voices if v.start < first + count and v.end > first]
@@ -199,7 +200,8 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
              for r in rows}
     voices.sort(key=lambda v: v.start)
     going = [r for r in rows if r.known and not r.skipped]
-    return Plan(tuple(voices), shown, tuple(sorted(joins)), action, max((r.end for r in going), default=None))
+    lives = tuple((r.item["id"], r.item["source"], r.at, r.end) for r in going if r.item.get("source"))
+    return Plan(tuple(voices), shown, tuple(sorted(joins)), action, max((r.end for r in going), default=None), lives)
 
 
 def _voice(row: _Row) -> Voice:

@@ -74,6 +74,7 @@ def test_screen_with_the_sound(studio, home):  # noqa: F811
     film(home / "clip.mov")
     write_wav(home / "song.wav", beep(4, 440))
     e = studio()
+    e.set_video(True)
     seen, heard = [], []
 
     def on_sound(_sink, buffer, _pad, _output):
@@ -121,6 +122,7 @@ def test_screen_with_the_sound(studio, home):  # noqa: F811
 def test_go_on_after_a_pause_and_a_crash(studio, home):  # noqa: F811
     film(home / "clip.mov", 20)
     e = studio()
+    e.set_video(True)
     seen = []
     e.on_test_picture = lambda _output, at, light: seen.append((at, light))
     clip, = add(e, home / "clip.mov")
@@ -193,6 +195,7 @@ def test_stream(studio, home, server):  # noqa: F811
         pytest.skip("no RTMP server here")
     film(home / "clip.mov", 12)
     e = studio()
+    e.set_video(True)
     clip, = add(e, home / "clip.mov")
     port, got = 48000 + int(time.time()) % 900, home / ("got.ts" if server == "srt" else "got.flv")
     if server == "srt":
@@ -252,6 +255,7 @@ def test_a_real_screen(studio, home):  # noqa: F811
     from clara_playout.screens import screens
     film(home / "clip.mov", 15)
     e = studio()
+    e.set_video(True)
     clip, = add(e, home / "clip.mov")
     screen = next(s for s in screens() if s["main"])
     assert screen["width"] > 100 and e.screens()[0]["name"].startswith("Display ")

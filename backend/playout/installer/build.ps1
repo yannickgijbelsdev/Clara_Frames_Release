@@ -30,7 +30,7 @@ Pop-Location
 Copy-Item ..\clara_playout app\clara_playout -Recurse
 # Only these parts of Clara Frames Studio are used.
 New-Item -ItemType Directory -Force app\clara_studio | Out-Null
-foreach ($file in "__init__.py", "gst.py", "processing.py") { Copy-Item "..\..\studio\clara_studio\$file" app\clara_studio }
+foreach ($file in "__init__.py", "gst.py", "link.py", "processing.py") { Copy-Item "..\..\studio\clara_studio\$file" app\clara_studio }
 Get-ChildItem app -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
