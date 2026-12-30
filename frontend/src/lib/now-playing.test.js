@@ -256,3 +256,21 @@ test("a design of one show has that show, on now or at its next time", () => {
   expect(previewShow({ style: s }, null)).toBe(null);
   expect(chosenName("Morning@1 10:00")).toBe("Morning, Mon 10:00");
 });
+
+test("a show with several hours or presenters is there every time", () => {
+  const at = (h) => Date.parse("2026-12-31T19:00:00Z") + h * 36e5, iso = (h) => new Date(at(h + 1)).toISOString().replace("Z", "+01:00");
+  const row = (h, start, presenter, name = "Countdown") => ({ show: name, presenter, day: h > 3 ? "2027-01-01" : "2026-12-31", start, end: "", start_at: iso(h), end_at: iso(h + 1), startAt: at(h), endAt: at(h + 1) });
+  const shows = [row(-2, "18:00", "M", "News"), row(0, "20:00", "H"), row(1, "21:00", "J"), row(4, "00:00", ""), row(5, "01:00", ""), row(15, "11:00", "M", "News")];
+  const list = showsIn(engine, JSON.stringify({ shows })), [h, j, nobody] = list;
+  expect(list.map((s) => [s.name, s.who, s.times.length, s.split])).toEqual([["Countdown", "H", 1, true], ["Countdown", "J", 1, true], ["Countdown", "", 2, true], ["News", "M", 2, false]]);
+  expect(toggleShow([], h, true)).toEqual([h.times[0].key]);
+  expect(toggleShow([], nobody, true)).toHaveLength(2); // an overlay for each hour
+  expect(toggleShow(["Countdown"], h)).toEqual([j, nobody].flatMap((s) => s.times.map((t) => t.key)));
+  // With an overlay for each choice, a show and one time of it can both be on.
+  const news = list[3], one = toggleTime(["News"], news, news.times[0], true);
+  expect(one).toEqual(["News", news.times[0].key]);
+  expect(toggleShow(one, news, true)).toEqual([news.times[0].key]);
+  const on = (style) => engine.pagesOf(engine.settings({ content: "schedule", gSpan: "mixed", gRows: 9, ...style }), { today: "2026-12-31", shows }, at(-3) / 1000)[0].shows.map((x) => `${x.show} ${x.start}`);
+  expect(on({})).toEqual(["News 18:00", "Countdown 20:00", "Countdown 21:00", "Countdown 00:00", "Countdown 01:00"]);
+  expect(on({ gShows: news.times.map((t) => t.key) })).toEqual(["News 18:00", "News 11:00"]);
+});

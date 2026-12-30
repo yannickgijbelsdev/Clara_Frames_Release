@@ -4,7 +4,7 @@ import api from "@/lib/api";
 import { Pick } from "@/components/fields";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ensureShowSource, useEngine } from "@/lib/nowPlaying";
-import { awayFrom, chosenName, isOn, isTimeOn, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
+import { awayFrom, chosenName, isOn, isTimeOn, keysOf, showsIn, toggleShow, toggleTime } from "@/lib/showChoice";
 
 /** The shows of the coming days from Clara, or null while they are loading, the values that they came with and the id of their source. */
 export function useGuide(workspace, on = true) {
@@ -40,7 +40,9 @@ export function OneShow({ guide, value, onChange, now = true }) {
   const engine = useEngine();
   if (!engine) return null;
   const shows = showsIn(engine, guide);
-  const options = shows.flatMap((s) => [[s.name, s.who ? `${s.name}, ${s.who}` : s.name], ...(s.times.length > 1 ? s.times.map((t) => [t.key, `${s.name}, only ${t.label}`]) : [])]);
+  const options = shows.flatMap((s, i) => (s.split
+    ? [...(shows[i - 1]?.name === s.name ? [] : [[s.name, `${s.name}, the next one that is on`]]), ...s.times.map((t) => [t.key, `${s.name}, ${s.who ? `${s.who}, ` : ""}${t.label}`])]
+    : [[s.name, s.who ? `${s.name}, ${s.who}` : s.name], ...(s.times.length > 1 ? s.times.map((t) => [t.key, `${s.name}, only ${t.label}`]) : [])]));
   if (value && !options.some(([k]) => k === value)) options.unshift([value, `${chosenName(value)} (not in the coming days)`]);
   return <Pick label="Which show" value={value || "@"} onChange={(v) => onChange(v === "@" ? "" : v)} testId="np-ofShow" options={[...(now ? [["@", "Whoever is on now"]] : []), ...options]} />;
 }
@@ -57,7 +59,7 @@ export default function ShowPicker({ guide, chosen, onChange, choose = false, ea
     <div className="space-y-2" data-testid="show-picker">
       {each || during ? <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-medium text-zinc-700">{during ? "During which programmes?" : "For which shows?"}</span>
-        {each && shows.length > 0 && <button type="button" data-testid="shows-every" className="text-xs font-medium text-brand-600" onClick={() => onChange(chosen.length ? [] : shows.map((s) => s.name))}>{chosen.length ? "Untick all" : "Tick all"}</button>}
+        {each && shows.length > 0 && <button type="button" data-testid="shows-every" className="text-xs font-medium text-brand-600" onClick={() => onChange(chosen.length ? [] : shows.flatMap(keysOf))}>{chosen.length ? "Untick all" : "Tick all"}</button>}
       </div> : <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1" role="group" aria-label="Which shows are on it">
         {[[false, "All shows"], [true, "Only the shows I choose"]].map(([v, label]) => (
           <button key={label} type="button" aria-pressed={choosing === v} data-testid={v ? "shows-choose" : "shows-all"} onClick={() => { setOpen(v); if (!v && chosen.length) onChange([]); }}
@@ -69,17 +71,17 @@ export default function ShowPicker({ guide, chosen, onChange, choose = false, ea
           {guide === null && <p className="p-3 text-xs text-zinc-500">Loading the shows from Clara…</p>}
           {guide !== null && !shows.length && <p className="p-3 text-xs text-amber-700">Clara gives no shows at the moment. This list tries again by itself.</p>}
           {shows.map((show) => {
-            const on = isOn(chosen, show);
+            const on = isOn(chosen, show, each);
             return (
-              <div key={show.name} className={`px-3 py-2 ${on ? "bg-brand-50/60" : ""}`}>
+              <div key={show.id} className={`px-3 py-2 ${on ? "bg-brand-50/60" : ""}`}>
                 <label className="flex cursor-pointer items-center gap-2.5">
-                  <Checkbox checked={on} onCheckedChange={() => onChange(toggleShow(chosen, show))} data-testid={`show-${show.name}`} />
+                  <Checkbox checked={on} onCheckedChange={() => onChange(toggleShow(chosen, show, each))} data-testid={`show-${show.split ? show.id : show.name}`} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium text-zinc-900">{show.name}</span>{show.who && <span className="block truncate text-xs text-zinc-500">{show.who}</span>}</span>
-                  {(!on || show.times.length === 1) && <span className="shrink-0 text-xs tabular-nums text-zinc-400">{show.times.length === 1 ? show.times[0].label : `${show.times.length} times`}</span>}
+                  {show.times.length === 1 && <span className="shrink-0 text-xs tabular-nums text-zinc-400">{show.times[0].label}</span>}
                 </label>
-                {on && show.times.length > 1 && <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
-                  {show.times.map((t) => { const at = isTimeOn(chosen, show, t); return (
-                    <button key={t.key} type="button" aria-pressed={at} data-testid={`time-${t.key}`} onClick={() => onChange(toggleTime(chosen, show, t))}
+                {show.times.length > 1 && <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
+                  {show.times.map((t) => { const at = isTimeOn(chosen, show, t, each); return (
+                    <button key={t.key} type="button" aria-pressed={at} data-testid={`time-${t.key}`} onClick={() => onChange(toggleTime(chosen, show, t, each))}
                       className={`rounded-full border px-2 py-0.5 text-xs tabular-nums ${at ? "border-brand-500 bg-brand-600 text-white" : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50"}`}>{t.label}</button>
                   ); })}
                 </div>}

@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '13';
+  var VERSION = '14';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -313,10 +313,13 @@
     });
     var of = function (day) { return left.filter(function (x) { return x.day === day; }); }, days = [], out = [], i;
     if (mixed) {
-      var seen = {};
+      // Every show once, at its next time. Another presenter, a time that somebody chose, or the hour right after it counts apart.
+      var seen = {}, ends = {};
       left = left.filter(function (x) {
-        var key = '=' + showName(x);
-        return x.day <= last && !seen[key] && (seen[key] = true);
+        var name = '=' + showName(x), key = chosen.indexOf(slotOf(x)) >= 0 ? '@' + slotOf(x) + x.day : name + '|' + (x.presenter || '');
+        if (x.day > last || (seen[key] && ends[name] !== x.startAt)) return false;
+        seen[key] = true; ends[name] = x.endAt;
+        return true;
       });
       for (i = 0; i < left.length; i += s.gRows) out.push({ days: [], shows: left.slice(i, i + s.gRows) });
       return out;
