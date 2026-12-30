@@ -21,11 +21,15 @@ jobs:
           node-version: 22
       - name: Build the installer
         run: |
-          try { installer\build.ps1 *>&1 | Tee-Object built.txt } catch {
-            "::error title=Build::$($_ -replace "`r?`n", '%0A')%0A$((Get-Content built.txt -Tail 25) -join '%0A')"
+          $here = $PWD.Path
+          $log = "$here\built.txt"
+          try { installer\build.ps1 *>&1 | Tee-Object $log } catch {
+            $why = "$_" -replace "`r?`n", "%0A"
+            "::error title=Build::$why%0A$((Get-Content $log -Tail 25) -join '%0A')"
             exit 1
           }
-          "::notice title=Installer::$((Get-Content built.txt | Select-Object -Last 1))"
+          Set-Location $here
+          "::notice title=Installer::$(Get-Content $log | Select-Object -Last 1)"
       - name: Install
         run: |
           foreach ($time in 1, 2) {    # the second time over the first one, as an update

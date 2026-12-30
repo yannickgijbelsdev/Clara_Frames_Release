@@ -36,7 +36,7 @@ function Range({ label, value, min, max, step, text, onDone }) {
   const [now, setNow] = useState(value);
   useEffect(() => setNow(value), [value]);
   const send = () => now !== value && onDone(now);
-  return <span className="sl big"><input type="range" aria-label={label} min={min} max={max} step={step} value={now} style={{ "--v": `${((now - min) / (max - min)) * 100}%` }} onChange={(e) => setNow(Number(e.target.value))} onPointerUp={send} onKeyUp={send} /><span className="n">{text(now)}</span></span>;
+  return <span className="sl long"><input type="range" aria-label={label} min={min} max={max} step={step} value={now} style={{ "--v": `${((now - min) / (max - min)) * 100}%` }} onChange={(e) => setNow(Number(e.target.value))} onPointerUp={send} onKeyUp={send} /><span className="n">{text(now)}</span></span>;
 }
 
 export default function News() {

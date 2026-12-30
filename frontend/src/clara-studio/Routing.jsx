@@ -40,7 +40,7 @@ function LinkDialog({ from, to, level, onClose }) {
   const send = (v = value) => act("set_link", { source: from.id, target: to.id, level: v });
   return (
     <Dialog title={`${from.name} to ${to.name}`} onClose={onClose}>
-      <Field label="Volume"><span className="sl big"><input type="range" autoFocus aria-label="Volume" min={-40} max={10} step={1} value={value} style={{ "--v": `${((value + 40) / 50) * 100}%` }} onChange={(e) => setValue(Number(e.target.value))} onPointerUp={() => send()} onKeyUp={() => send()} /><span className="n">{loud(value)}</span></span></Field>
+      <Field label="Volume"><span className="sl long"><input type="range" autoFocus aria-label="Volume" min={-40} max={10} step={1} value={value} style={{ "--v": `${((value + 40) / 50) * 100}%` }} onChange={(e) => setValue(Number(e.target.value))} onPointerUp={() => send()} onKeyUp={() => send()} /><span className="n">{loud(value)}</span></span></Field>
       <div className="row g10 end"><Btn onClick={async () => { if ((await act("set_link", { source: from.id, target: to.id, on: false })) !== undefined) onClose(); }}>Unlink</Btn><span className="r" /><Btn primary onClick={onClose}>Done</Btn></div>
     </Dialog>
   );
