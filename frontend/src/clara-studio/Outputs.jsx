@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Headphones, LoaderCircle, Mic, Plus, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Globe, Headphones, LoaderCircle, Mic, Plus, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { BANDS, LOUDNESS, PRESETS, preset } from "@/lib/processing";
 import { act, say, useAnswer, useNow, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from "./parts";
 import { CardPicker, cardName } from "./Cards";
+import { NeedsProgram } from "./Browser";
 import Routing from "./Routing";
 import { TemplateDialog } from "./Scheduler";
 import { Live, Shows, VideoFields, videoText } from "./Video";
@@ -57,12 +58,13 @@ function Processing({ output, onClose }) {
 }
 
 function OutputDialog({ output, onClose }) {
-  const { video: pictures } = useStudio();
+  const { video: pictures, web } = useStudio();
   const [form, setForm] = useState(output ? { goes: "screen", ...output, password: "", still: undefined, lead: String(output.lead) } : { goes: "screen", screen: "", size: "1080", fps: 50, video_bitrate: 6000, name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0" });
   const [busy, setBusy] = useState(false);
   const set = (name) => (e) => setForm({ ...form, [name]: e?.target ? e.target.value : e });
   const card = form.kind === "soundcard";
   const video = form.kind === "video";
+  const browser = form.kind === "browser";
   const screen = video && form.goes === "screen";
   const save = async (e) => {
     e.preventDefault();
@@ -71,22 +73,22 @@ function OutputDialog({ output, onClose }) {
     setBusy(true);
     const { name, kind, device, url, user, password, format, bitrate, goes, size, fps, still, idle } = form;
     const picture = { goes, still, idle: idle || null, ...(screen ? { screen: form.screen } : goes === "frames" ? { size, fps: Number(fps) } : { url, password, size, fps: Number(fps), video_bitrate: Number(form.video_bitrate) }) };
-    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Stream"), kind, lead, ...(video ? picture : card ? { device } : { url, user, password, format, bitrate: Number(bitrate) }) });
+    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Stream"), kind, lead, ...(video ? picture : card ? { device } : browser ? {} : { url, user, password, format, bitrate: Number(bitrate) }) });
     setBusy(false);
     if (done) onClose();
   };
   const remove = async () => { if (window.confirm(`Remove ${output.name}? It stops at once.`) && (await act("remove_output", { id: output.id })) !== undefined) onClose(); };
   return (
     <Dialog title={output ? output.name : "Add an output"} onClose={onClose}><form onSubmit={save} autoComplete="off">
-      {!output && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"], ...(pictures ? [["video", "Video"]] : [])]} onChange={set("kind")} />}
+      {!output && !web && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"], ...(pictures ? [["video", "Video"]] : [])]} onChange={set("kind")} />}
       <Field label="Name"><input value={form.name} maxLength={60} placeholder={card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Webstream"} onChange={set("name")} /></Field>
-      {video ? <VideoFields form={form} setForm={setForm} output={output} /> : card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : <>
+      {video ? <VideoFields form={form} setForm={setForm} output={output} /> : card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : !browser && <>
         <Field label="Address of the Icecast server"><input value={form.url} placeholder="https://stream.example.com:8000/radio" spellCheck={false} onChange={set("url")} /></Field>
         <div className="grid2"><Field label="User"><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
           <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div></>}
-      <Field label={`Delay until people ${video ? "see" : "hear"} it, in seconds`}><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
-      <p className="dim note2">{form.goes === "frames" ? "Picture and sound start so much earlier there. Use 0 when Clara Frames Studio is heard at the same time." : screen ? "The picture starts so much earlier. Its sound comes from the other outputs." : video ? "Picture and sound start so much earlier, together. With Measure delay a microphone finds it for you." : "This output starts so much earlier. With Measure delay a microphone finds it for you."}</p>
-      <div className="row g10 end">{output && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy}>Save</Btn></div>
+      {!browser && <><Field label={`Delay until people ${video ? "see" : "hear"} it, in seconds`}><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
+      <p className="dim note2">{form.goes === "frames" ? "Picture and sound start so much earlier there. Use 0 when Clara Frames Studio is heard at the same time." : screen ? "The picture starts so much earlier. Its sound comes from the other outputs." : video ? "Picture and sound start so much earlier, together. With Measure delay a microphone finds it for you." : web ? "This output starts so much earlier." : "This output starts so much earlier. With Measure delay a microphone finds it for you."}</p></>}
+      <div className="row g10 end">{output && !browser && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy}>Save</Btn></div>
     </form></Dialog>
   );
 }
@@ -109,7 +111,7 @@ function MeasureDialog({ output, onClose }) {
 const STATES = { running: ["Running", Check], starting: ["Connecting", LoaderCircle], stopped: ["Off", null], retrying: ["Connecting again", TriangleAlert], standby: ["Stands by", null] };
 
 function Streams() {
-  const { outputs, headphones } = useStudio();
+  const { outputs, headphones, web } = useStudio();
   const [dialog, setDialog] = useState(null); // [kind, id]
   const [cards] = useAnswer("devices", {}, []);
   const chosen = outputs.find((o) => o.id === dialog?.[1]);
@@ -122,19 +124,19 @@ function Streams() {
           const [label, Icon] = STATES[o.state] || STATES.starting;
           return (
             <section key={o.id} className="outb" aria-label={o.name}><div className="out">
-              <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? ${o.goes === "screen" ? "The screen goes back to Windows." : "Listeners hear nothing."}`)) && act("switch_output", { id: o.id, on })} />
-              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "video" ? videoText(o) : o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
-              <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>
+              {o.kind === "browser" ? <Globe size={24} /> : <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? ${o.goes === "screen" ? "The screen goes back to Windows." : "Listeners hear nothing."}`)) && act("switch_output", { id: o.id, on })} />}
+              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "video" ? videoText(o) : o.kind === "browser" ? "Everybody who has this page open" : o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
+              {o.kind !== "browser" && <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>}
               {o.kind === "video" && o.state === "running" && <Live id={o.id} label={`The picture of ${o.name}`} />}
               {o.kind === "video" && <Shows output={o} />}
               {o.goes !== "screen" && <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>}
               <span className={`ok ${["running", "standby"].includes(o.state) ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
-              {!["screen", "frames"].includes(o.goes) && <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn>}<Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
+              {!web && !["screen", "frames"].includes(o.goes) && <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn>}<Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
               {o.processing.on && o.goes !== "screen" && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
             </section>
           );
         })}
-        <div className="phones"><Headphones size={18} /><span>Headphones, for listening before it is on air</span><CardPicker label="Headphones" value={headphones} none="Off" windows="default" onChange={(device) => act("set_headphones", { device })} /></div>
+        {web ? <NeedsProgram /> : <div className="phones"><Headphones size={18} /><span>Headphones, for listening before it is on air</span><CardPicker label="Headphones" value={headphones} none="Off" windows="default" onChange={(device) => act("set_headphones", { device })} /></div>}
       </div>
       {dialog?.[0] === "processing" && chosen && <Processing output={chosen} onClose={close} />}
       {dialog?.[0] === "edit" && chosen && <OutputDialog output={chosen} onClose={close} />}
@@ -161,7 +163,7 @@ function Watchdog() {
     [null, "Clara Studio crashes", "At once", "Restarts and goes on at the right place"],
     ["stream", "A stream drops", "At once", "Warns you, and connects again until it works"],
     ["file", "A file is missing or broken", "Before it plays", "Skips it and warns you"],
-    ["device", "The sound card disappears", "At once", dog.on.device ? <CardPicker key="b" label="Backup sound card" value={dog.backup} onChange={(backup) => act("set_watchdog", { backup })} /> : "Switches to the backup sound card"]];
+    ["device", "The sound card disappears", "At once", dog.on.device ? <CardPicker key="b" label="Backup sound card" value={dog.backup} onChange={(backup) => act("set_watchdog", { backup })} /> : "Switches to the backup sound card"]].slice(0, state.web ? -1 : undefined);
   return (
     <div className="scroll">
       <section className="outb"><div className="out"><Shield size={34} color={wrong ? "#e5453a" : undefined} /><div className="grow"><b className="on1">{wrong || "Everything is running"}</b>

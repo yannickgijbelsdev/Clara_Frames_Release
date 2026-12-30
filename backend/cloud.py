@@ -109,6 +109,16 @@ class Restart(Exception):
     """The browser itself has to start again, not only the video."""
 
 
+_apt = threading.Lock()
+
+def apt(packages):
+    """Installs what the image does not have. One at a time."""
+    with _apt:
+        for args in (["update", "-qq"], ["install", "-y", "-qq", "--no-install-recommends", *packages]):
+            subprocess.run(["nice", "-n", "10", "apt-get", *args], env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"}, timeout=900, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
 class Tools:
     """The browser is not part of the image that the VDC builds, so it is installed after every start."""
     def __init__(self):
@@ -136,11 +146,8 @@ class Tools:
                 self.state = "failed"
                 return
             self.state = "installing"
-            env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
             try:
-                for args in (["update", "-qq"], ["install", "-y", "-qq", "--no-install-recommends", *PACKAGES]):
-                    subprocess.run(["nice", "-n", "10", "apt-get", *args], env=env, timeout=900, check=True,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                apt(PACKAGES)
                 self.state = "ready" if self._complete() else "failed"
             except (subprocess.SubprocessError, OSError) as e:
                 self.state = "failed"

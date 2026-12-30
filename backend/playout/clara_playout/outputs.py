@@ -8,8 +8,10 @@ import numpy as np
 from clara_studio import processing
 from clara_studio.gst import Gst, has, set_props
 
+from . import config
 from .clock import RATE
 from .devices import element
+from .browser import Private
 from .icecast import Icecast
 from .plan import Plan
 from .render import Head, render
@@ -49,6 +51,7 @@ class Output:
         self._levels = {}
         self._heard = {}
         self.on_backup = False
+        self.voices = None          # only of the headphones: what they play
         self._both = self._side = 0.0
         self.wide = 0
         self._stop = threading.Event()
@@ -82,9 +85,9 @@ class Output:
                 continue
             began = time.monotonic()
             try:
-                self._run()
+                self._to_browser() if self.spec["kind"] == "browser" else self._run()
             except Exception as e:  # noqa: BLE001 - whatever went wrong, it starts again
-                self.error = "The server does not answer" if isinstance(e, OSError) else str(e) or type(e).__name__
+                self.error = "The server does not answer" if isinstance(e, OSError) and not isinstance(e, Private) else str(e) or type(e).__name__
                 log.info("%s: %r", self.spec["name"], e)
                 if self.state == "running":
                     self.drops += 1
@@ -206,6 +209,25 @@ class Output:
             pipeline.set_state(Gst.State.NULL)
             if sender:
                 sender.close()
+
+    def _to_browser(self):
+        """There is no card here: every page that listens gets the samples with the moment they belong to, and plays them itself."""
+        offset = self.engine.clock.offset
+        self.head = Head(self._pcm, self.target)
+        self.wall = round((time.monotonic() + offset) * RATE) + AHEAD
+        self.state, self.error, self.since = "running", "", time.time()
+        self.engine.output_works(self)
+        phones = self.voices is not None
+
+        def push(at, sound):
+            if self.engine.ears and (not phones or any(v.end > self.wall for v in self.voices)):
+                data = (np.frombuffer(sound, "<f4").clip(-1, 1) * 32767).round().astype("<i2").tobytes()
+                for ear in list(self.engine.ears):
+                    ear(phones, at + offset, data)
+        while not self._stop.is_set():
+            self.beat = time.monotonic()
+            self._fill(offset, push)
+            self._stop.wait(0.008)
 
     def _fill(self, offset, push):
         """Makes the sound that has to be ready now. push(when it leaves, in seconds of the computer, the samples)."""
@@ -372,7 +394,7 @@ class _Sender:
 class Headphones(Output):
     """Listening before something goes on air. It plays its own little plan, on the clock of this computer."""
     def __init__(self, engine, device: str):
-        super().__init__(engine, {"id": "headphones", "name": "Headphones", "kind": "soundcard", "device": device})
+        super().__init__(engine, {"id": "headphones", "name": "Headphones", "kind": "browser" if config.WEB else "soundcard", "device": device})
         self.plan = Plan()
         self.voices = ()
 

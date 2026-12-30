@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import config
+from . import browser, config
 from .config import Problem
 from .sync import CLOUD
 
@@ -72,6 +72,8 @@ def perform(engine, name: str, args: dict, who, away=False, session: str = "") -
             return {"ok": True, "result": engine.accounts.own(name, args, session)}
         if name not in COMMANDS:
             raise Problem("Unknown command. Is Clara Studio up to date?")
+        if config.WEB:
+            browser.check(engine, name, args)
         engine.accounts.check(name, who, away)
         if name == "set_remote":
             result = engine.remote.set_remote(bool(args["on"]), engine.accounts.key(session))

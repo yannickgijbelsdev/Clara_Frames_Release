@@ -11,6 +11,7 @@ const daysText = (days) => (days.length === 7 ? "Every day" : days.join() === "0
 function SourceDialog({ source, onClose }) {
   const [form, setForm] = useState({ ...source, kind: source.kind || "sftp", port: String(source.port), password: "" });
   const [busy, setBusy] = useState(false);
+  const { web } = useStudio();
   const set = (name) => (e) => setForm({ ...form, [name]: e.target.value });
   const save = async (e) => {
     e.preventDefault();
@@ -22,7 +23,7 @@ function SourceDialog({ source, onClose }) {
   };
   return (
     <Dialog title="Where the news comes from" onClose={onClose}><form onSubmit={save} autoComplete="off">
-      <Choice value={form.kind} options={[["sftp", "SFTP server"], ["folder", "Folder on this computer"]]} onChange={(kind) => setForm({ ...form, kind })} />
+      {!web && <Choice value={form.kind} options={[["sftp", "SFTP server"], ["folder", "Folder on this computer"]]} onChange={(kind) => setForm({ ...form, kind })} />}
       {form.kind === "sftp" && <div className="grid2"><Field label="Server"><input value={form.host} placeholder="sftp.example.com" spellCheck={false} onChange={set("host")} /></Field><Field label="Port"><input className="n" inputMode="numeric" value={form.port} onChange={set("port")} /></Field>
         <Field label="User"><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={source.has_password ? "Not changed" : ""} onChange={set("password")} /></Field></div>}
       <div className="grid2"><Field label="Folder"><input value={form.folder} placeholder={form.kind === "sftp" ? "/news" : "D:\\News"} spellCheck={false} onChange={set("folder")} /></Field><Field label="File name"><input value={form.files} placeholder="*" spellCheck={false} onChange={set("files")} /></Field></div>

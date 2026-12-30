@@ -4,6 +4,7 @@ import { act, say, upload, useAnswer, useStudio, useVersion } from "./connection
 import { Btn, Field } from "./parts";
 import { CardPicker } from "./Cards";
 import { FolderPicker } from "./Folders";
+import { NeedsProgram } from "./Browser";
 import mark from "./mark.png";
 
 const PROGRAM = "Clara Studio";
@@ -18,7 +19,7 @@ const Count = ({ n, one, more }) => (n > 0 ? <p className="done row g8"><Check s
 
 /** The first start of an edition. Clara Studio opens when this is finished. */
 export default function Setup() {
-  const { editions, library } = useStudio();
+  const { editions, library, web } = useStudio();
   const version = useVersion();
   const given = editions.find((e) => e.here)?.name;
   const [at, setAt] = useState(0);
@@ -28,25 +29,30 @@ export default function Setup() {
   const [folder, setFolder] = useState(false);
   const [busy, setBusy] = useState("");
   const input = useRef(null);
+  const music = useRef(null);
   const [songs] = useAnswer("search", { kind: "song", limit: 1 }, [library.version]);
   const [emergency] = useAnswer("search", { kind: "emergency", limit: 1 }, [library.version]);
 
-  const take = async (files) => {
+  const take = async (files, kind = "emergency") => {
     for (const [i, file] of [...files].entries()) {
-      try { await upload(file, { kind: "emergency" }, (part) => setBusy(`Copying ${i + 1} of ${files.length}, ${Math.round(part * 100)}%`)); } catch (e) { say(e.message, true); }
+      try { await upload(file, { kind }, (part) => setBusy(`Copying ${i + 1} of ${files.length}, ${Math.round(part * 100)}%`)); } catch (e) { say(e.message, true); }
     }
     setBusy("");
   };
   const steps = [
-    { title: "What is the name of your station?", text: "It is at the top of the window. With several editions on this computer you keep them apart by their name.", ready: !!name.trim(),
+    { title: "What is the name of your station?", text: web ? "It is at the top of the page." : "It is at the top of the window. With several editions on this computer you keep them apart by their name.", ready: !!name.trim(),
       body: <Field label="Name"><input value={name} maxLength={40} autoFocus placeholder="GRK" onChange={(e) => setName(e.target.value)} /></Field> },
-    { title: "Which sound card is on air?", text: "Press Test and listen if the tone comes out of the right place. Streams and more outputs can be added later.", ready: true,
+    web ? { title: "You hear it in this browser", text: "The browser plays what is on air. You can add streams later: they go on when you close the browser.", ready: true, body: <NeedsProgram /> }
+      : { title: "Which sound card is on air?", text: "Press Test and listen if the tone comes out of the right place. Streams and more outputs can be added later.", ready: true,
       body: <><Card title="On air" value={device} onChange={setDevice} /><Card title="Headphones, to listen before it is on air" value={headphones} onChange={setHeadphones} none="Off" windows="default" /></> },
-    { title: "Where is your music?", text: "Choose the folder with your music. The files stay where they are. Clara Studio reads them while you go on.", ready: true, later: !songs?.total,
+    web ? { title: "Where is your music?", text: "Choose songs on this computer. They are copied to the storage of Clara Frames.", ready: !busy, later: !songs?.total,
+      body: <><Btn disabled={!!busy} onClick={() => music.current.click()}><Upload size={17} />{busy || "Choose songs"}</Btn>
+        <input ref={music} type="file" multiple hidden accept="audio/*,.flac,.opus,.wma" data-testid="music" onChange={(e) => { take([...e.target.files], "song"); e.target.value = ""; }} /><Count n={songs?.total} one="song in the database" more="songs in the database" /></> }
+      : { title: "Where is your music?", text: "Choose the folder with your music. The files stay where they are. Clara Studio reads them while you go on.", ready: true, later: !songs?.total,
       body: <><Btn onClick={() => setFolder(true)}><FolderPlus size={18} />Choose a folder</Btn><Count n={songs?.total} one="song in the database" more="songs in the database" /></> },
     { title: "What plays when it goes silent?", text: "The watchdog plays this emergency music by itself, until the playlist goes on. A long, quiet mix works best. Without it, the watchdog follows a template.", ready: !busy, later: !emergency?.total,
       body: <><Btn disabled={!!busy} onClick={() => input.current.click()}><Upload size={17} />{busy || "Choose emergency music"}</Btn>
-        <input ref={input} type="file" multiple hidden accept="audio/*,.flac,.opus,.wma" data-testid="emergency" onChange={(e) => { take(e.target.files); e.target.value = ""; }} /><Count n={emergency?.total} one="file is ready" more="files are ready" /></> },
+        <input ref={input} type="file" multiple hidden accept="audio/*,.flac,.opus,.wma" data-testid="emergency" onChange={(e) => { take([...e.target.files]); e.target.value = ""; }} /><Count n={emergency?.total} one="file is ready" more="files are ready" /></> },
   ];
   const step = steps[at];
   const last = at === steps.length - 1;

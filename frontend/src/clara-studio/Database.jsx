@@ -114,7 +114,7 @@ export default function Database() {
       <Head title="Database" sub={copying ? `Copying ${copying.n} of ${copying.of}, ${Math.round(copying.part * 100)}%` : library.busy ? `Reading ${library.busy} files` : ""}>
         <div className="srch"><Search size={17} /><input placeholder="Search title or artist" aria-label="Search title or artist" value={text} onChange={(e) => setText(e.target.value)} /></div>
         <Btn primary disabled={!!copying} onClick={() => input.current.click()}><Plus size={17} />Import files</Btn>
-        <Btn onClick={() => setFolder(true)}><FolderPlus size={17} />Add folder</Btn>
+        {!state.web && <Btn onClick={() => setFolder(true)}><FolderPlus size={17} />Add folder</Btn>}
         <input ref={input} type="file" multiple hidden accept="audio/*,video/*,.flac,.opus,.wma,.mkv" data-testid="files" onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       </Head>
       <Tabs value={kind} onChange={setKind} options={kindsOf(state)} />

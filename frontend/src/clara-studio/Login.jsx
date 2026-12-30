@@ -53,7 +53,7 @@ export default function Login({ onClose }) {
 
 /** Who may open what, for an administrator. `cloud`: in Clara Frames, where the browser asks it itself. */
 export function Accounts({ cloud }) {
-  const { me, remote } = useStudio();
+  const { me, remote, web } = useStudio();
   const [people, setPeople] = useState(null);
   const load = () => (cloud ? cloud.accounts() : connection.send("accounts")).then(setPeople, (e) => { setPeople([]); say(e.message, true); });
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -71,9 +71,9 @@ export function Accounts({ cloud }) {
           <div key={p.id} className="R ac"><div className="el"><b className="el blk">{p.name}{p.id === me.id ? " (you)" : ""}</b><span className="dim el blk">{p.admin ? "Administrator, may do everything" : p.email}</span></div>
             {EVERY.map((r) => <button type="button" key={r} disabled={p.admin} className={`xp ${p.rights.includes(r) ? "on" : ""}`} aria-pressed={p.rights.includes(r)} aria-label={`${NAMES[r]} for ${p.name}`} onClick={() => change(p, r)}>{p.rights.includes(r) && "✓"}</button>)}</div>))}
         {people && people.length < 2 && <p className="hint">Make accounts for your colleagues in Clara Frames. They then show up here.</p>}
-        <div className="R pw"><div><b>Open in the browser of another computer</b><div className="dim">{!remote.on ? "Off. This edition only opens on this computer" : remote.ok ? "On. Everybody with an account can open it at frames.koodh.com" : "Connecting with Clara Frames"}</div></div>
-          <select aria-label="Open in the browser of another computer" value={remote.on ? "on" : "off"} onChange={(e) => act("set_remote", { on: e.target.value === "on" })}><option value="on">On</option><option value="off">Off</option></select></div>
-        <p className="hint">Without signing in, On air, Carts, Database and Scheduler stay open at this computer. The programme never waits for an account or for the internet.</p>
+        {!web && <div className="R pw"><div><b>Open in the browser of another computer</b><div className="dim">{!remote.on ? "Off. This edition only opens on this computer" : remote.ok ? "On. Everybody with an account can open it at frames.koodh.com" : "Connecting with Clara Frames"}</div></div>
+          <select aria-label="Open in the browser of another computer" value={remote.on ? "on" : "off"} onChange={(e) => act("set_remote", { on: e.target.value === "on" })}><option value="on">On</option><option value="off">Off</option></select></div>}
+        <p className="hint">Without signing in, On air, Carts, Database and Scheduler {web ? "stay open for everybody with access to the Studio" : "stay open at this computer"}. The programme never waits for an account or for the internet.</p>
       </div>
     </section>
   );

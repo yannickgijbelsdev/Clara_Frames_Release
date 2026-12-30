@@ -53,6 +53,8 @@ LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_sta
 
 class Cloud:
     """The connection with Clara Frames, kept open between two questions."""
+    place = "clara-sync"
+
     def __init__(self, key: str):
         self.auth = hashlib.sha256(f"clara-sync auth {key}".encode()).hexdigest()
         self._secret = hashlib.sha256(f"clara-sync data {key}".encode()).digest()
@@ -75,7 +77,7 @@ class Cloud:
         while True:
             c = self._connection(timeout)
             try:
-                c.request("POST", f"{self._url.path}/api/clara-sync/{path}", data,
+                c.request("POST", f"{self._url.path}/api/{self.place}/{path}", data,
                           {"Authorization": f"Bearer {self.auth}", "Content-Type": "application/json", "User-Agent": "Clara Studio"})
                 r = c.getresponse()
                 answer = r.read()

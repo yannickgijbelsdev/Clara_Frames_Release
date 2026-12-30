@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Download, Settings2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Download, Globe, LoaderCircle, Settings2, TriangleAlert } from "lucide-react";
 import { act, connection, useConnection, useNotice, useNow, useStudio } from "./connection";
 import { clock } from "./parts";
 import OnAir from "./OnAir";
@@ -13,6 +13,7 @@ import Outputs from "./Outputs";
 import Editions from "./Editions";
 import Setup from "./Setup";
 import Login, { rightsOf } from "./Login";
+import { Listen } from "./Browser";
 import mark from "./mark.png";
 import "./style.css";
 
@@ -50,14 +51,28 @@ function Studio({ back, cloud, download, latest }) {
         {alone && (may("settings") ? <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{alone}</button> : <span className={sync.following ? "lead" : "lead warn"}>{alone}</span>)}
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
         <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        {state.web && <Listen />}
         <Clock />
         {may("settings") && <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>}
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
       {login && <Login onClose={() => setLogin(false)} />}
       {page === "air" ? <OnAir go={go} /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : <Outputs />}
-      <Update may={may("settings")} download={download} latest={latest} />
+      <Update may={may("settings") && !state.web} download={download} latest={latest} />
     </>
+  );
+}
+
+const STARTS = { installing: "The server gets ready for Clara Studio. This takes a minute or two, only the first time and after an update.", starting: "Clara Studio starts in the browser. Your music and playlist come from the storage." };
+
+/** In the browser, until it runs. */
+function Starting({ now, back, download }) {
+  const wrong = now?.state === "wrong";
+  return (
+    <div className="hello"><img src={mark} alt="" /><h1>{wrong ? "Clara Studio does not open" : "Clara Studio starts"}</h1>
+      <p className="dim" role="status">{wrong ? now.error : now?.error || STARTS[now?.state] || STARTS.starting}</p>
+      {wrong ? <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn" href={download}><Download size={17} />Download for Windows</a></div> : <LoaderCircle size={22} className="spin" />}
+      <button type="button" className="btn more-ways" onClick={() => connection.use(connection.port)}>Use the program on this computer</button></div>
   );
 }
 
@@ -65,7 +80,7 @@ function Studio({ back, cloud, download, latest }) {
  * `download`: address of the installer, for somebody who opens this in the browser. `latest`: asks for the newest version. */
 export default function ClaraStudio({ back, download, cloud, latest }) {
   connection.cloud = cloud || null;
-  const { status, state } = useConnection();
+  const { status, state, starting } = useConnection();
   const notice = useNotice();
   const [slow, setSlow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSlow(true), 2500); return () => clearTimeout(t); }, []);
@@ -76,11 +91,12 @@ export default function ClaraStudio({ back, download, cloud, latest }) {
   }, []);
   return (
     <div className="cs">
-      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} download={download} latest={latest} /> : slow && (
-        <div className="hello"><img src={mark} alt="" /><h1>{download ? "Clara Studio runs on your computer" : "Clara Studio starts"}</h1>
-          {download && <><p className="dim">Open the program on this computer. This page then connects by itself. It plays on when you close the browser.</p>
-            <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn pri" href={download}><Download size={17} />Download for Windows</a></div></>}</div>)}
-      {state && status === "offline" && !state.update?.busy && <div className="veil"><div className="dlg"><h1>Connecting again</h1><p className="dim note2">The connection with Clara Studio is gone. The watchdog starts it again if it stopped.</p></div></div>}
+      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} download={download} latest={latest} /> : connection.web ? <Starting now={starting} back={back} download={download} /> : slow && (
+        <div className="hello"><img src={mark} alt="" /><h1>{download ? "Open Clara Studio" : "Clara Studio starts"}</h1>
+          {download && <><p className="dim">Use it in this browser, without installing anything. You cannot add sound cards or a mixing console there: for that you need the program on a Windows computer. When the program is open on this computer, this page connects by itself.</p>
+            <div className="row g10"><button type="button" className="btn pri" onClick={() => connection.useWeb()}><Globe size={17} />Use it in this browser</button><a className="btn" href={download}><Download size={17} />Download for Windows</a></div>
+            {back && <button type="button" className="btn more-ways" onClick={back}>Back to Clara Frames</button>}</>}</div>)}
+      {state && status === "offline" && !state.update?.busy && <div className="veil"><div className="dlg"><h1>Connecting again</h1><p className="dim note2">The connection with Clara Studio is gone. {state.web ? "It comes back by itself. After an update of the server this takes a minute or two." : "The watchdog starts it again if it stopped."}</p></div></div>}
       {notice && <div className={`toast ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}>{notice.bad && <TriangleAlert size={17} />}{notice.text}</div>}
     </div>
   );

@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import editions, starting
-from .config import PORT, home
+from .config import PORT, WEB, home
 
 
 def _log(name):
@@ -22,6 +22,10 @@ async def _serve():
     from aiohttp import web
 
     starting.step("engine")
+    keep = None
+    if WEB:
+        from .browser import prepare
+        keep = await asyncio.to_thread(prepare)
     from .engine import Engine
     from .library import Library
     from .server import Server
@@ -29,6 +33,7 @@ async def _serve():
 
     starting.step("database")
     library = Library()
+    library.keep = keep
     starting.step("database", starting.count(library.search(limit=1)["total"], "file", "files"), "ok")
     starting.step("playlist")
     engine = Engine(library)
@@ -41,11 +46,15 @@ async def _serve():
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
     await asyncio.to_thread(engine.start)
     starting.follow(engine)
+    if keep:
+        keep.start(library)
     try:
         await server.quit.wait()
     finally:
         await runner.cleanup()
         await asyncio.to_thread(engine.stop)
+        if keep:
+            await asyncio.to_thread(keep.stop)
 
 
 def main():
@@ -60,6 +69,9 @@ def main():
             ctypes.windll.winmm.timeBeginPeriod(1)      # Windows wakes up threads every 16 ms, unless somebody asks
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # no sleep while Clara Studio is open
         return asyncio.run(_serve())
+    if sys.argv[1:] == ["check"]:       # on the server, right after installing
+        from .browser import try_out
+        return print(try_out())
     if sys.argv[1:] == ["picture"]:     # the pictures of one output, see picture.py
         logging.basicConfig(level=logging.INFO, format="%(asctime)s picture %(levelname)s %(message)s")
         from .picture import main as picture

@@ -33,13 +33,14 @@ import qrcode
 import qrcode.image.svg
 import requests
 import urllib3
+import websockets
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import boto3
 from botocore.config import Config
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body, Query
+from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, UploadFile, File, Form, Body, Query, WebSocket, WebSocketDisconnect
 from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, PlainTextResponse, JSONResponse, RedirectResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -50,6 +51,7 @@ from pymongo.errors import DuplicateKeyError
 
 import cloud
 import noxdock
+import clara_browser
 import clara_remote
 import clara_sync
 import feeds
@@ -92,7 +94,7 @@ def get_s3():
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await startup()
-    runners = [asyncio.create_task(run_shows()), asyncio.create_task(run_cloud())]
+    runners = [asyncio.create_task(run_shows()), asyncio.create_task(run_cloud()), asyncio.create_task(run_clara_browser())]
     yield
     for runner in runners:
         runner.cancel()
@@ -4550,6 +4552,205 @@ async def sync_tidy(body: SyncFiles, group: str = Depends(get_sync)):
         await _drop_sync_files(group, {"name": {"$in": old}})
     return {"gone": len(old)}
 
+# ---- Clara Studio with only a browser, see clara_browser.py ----
+# One for each account, and one for each customer of it: somebody who works for a customer never gets the one of the account.
+CLARA_ROOM = int(os.environ.get("CLARA_BROWSER_GB", "200")) * 2**30     # music of one account
+CLARA_PIECE = 8 * 2**20
+CLARA_LOOK = 60         # seconds between two times that an open page has to show again who it is
+
+async def _my_clara(user: dict) -> Optional[dict]:
+    return await everything.clara_browser.find_one({"user_id": user["id"], "customer_id": scope.here().customer})
+
+def _clara_running(doc: Optional[dict]) -> clara_browser.Studio:
+    running = doc and clara_browser.STUDIOS.get(doc["id"])
+    if not running or running.state != "running":
+        raise HTTPException(status_code=409, detail="Clara Studio is not ready yet")
+    return running
+
+@api_router.get("/clara-studio/browser")
+async def clara_in_browser(user: dict = Depends(allow("studio"))):
+    """Is there one, and does it run? It is `off` when nobody used it for a while."""
+    doc = await _my_clara(user)
+    running = doc and clara_browser.STUDIOS.get(doc["id"])
+    state = "none" if not doc else running.state if running else "starting" if doc["on"] else "off"
+    return {"state": "installing" if state == "starting" and clara_browser.TOOLS.state != "ready" else state, "error": running.error if running else (doc or {}).get("error", ""),
+            "may": bool(doc) or may(user, "manage")}
+
+@api_router.post("/clara-studio/browser")
+async def start_clara_in_browser(user: dict = Depends(allow("studio"))):
+    mine, doc = {"user_id": user["id"], "customer_id": scope.here().customer}, await _my_clara(user)
+    if not doc and not may(user, "manage"):
+        raise HTTPException(status_code=403, detail="An administrator has to open Clara Studio in the browser first")
+    if not (doc and doc["on"]):
+        if await everything.clara_browser.count_documents({"on": True}) >= clara_browser.MOST:
+            raise HTTPException(status_code=409, detail="The server is full now. Try it later, or use the program for Windows")
+        await everything.clara_browser.update_one(mine, {"$set": {"on": True, "machine": cloud.this_machine(), "error": ""}, "$setOnInsert": {"id": str(uuid.uuid4()), "created_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    return {"ok": True}
+
+@api_router.post("/clara-studio/browser/import")
+async def import_in_browser(request: Request, user: dict = Depends(allow("studio"))):
+    """A piece of a file for the database: the proxy in front of this server takes no large ones."""
+    running = _clara_running(await _my_clara(user))
+    query = {k: v[:300] for k, v in request.query_params.items() if k in ("part", "at", "more", "name", "kind", "category", "title", "artist")}
+    body = await request.body()
+    if len(body) > CLARA_PIECE:
+        raise HTTPException(status_code=413, detail="The request is too large")
+    try:
+        status, answer = await asyncio.to_thread(running.take, query, body)
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Clara Studio does not answer. Try it again")
+    return JSONResponse(answer, status_code=status)
+
+async def _clara_visitor(ws: WebSocket) -> dict:
+    """The same checks as for every other request. A page of another website can open a WebSocket too, so where it comes from counts."""
+    if ws.headers.get("origin") not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Requests from other websites are not allowed")
+    request = Request({**ws.scope, "type": "http", "method": "GET"})
+    return as_account(await get_current_user(await get_session_user(request)), "studio")
+
+@api_router.websocket("/clara-studio/browser/{what}")
+async def clara_browser_line(ws: WebSocket, what: str, page: str = ""):
+    """What the page and the engine tell each other (ws), and what is on air (sound)."""
+    try:
+        if what not in ("ws", "sound"):
+            raise HTTPException(status_code=404)
+        user = await _clara_visitor(ws)
+        doc = await _my_clara(user)
+        running = _clara_running(doc)
+        engine = await websockets.connect(running.address(f"{what}?page={quote(page[:40], safe='')}", "ws"), origin=running.headers["Origin"], additional_headers={"X-Clara-Key": running.key},
+                                          proxy=None, max_size=None, max_queue=64, compression=None, open_timeout=5)
+    except (HTTPException, OSError, websockets.WebSocketException, TimeoutError):
+        return await ws.close(1008)     # before it is accepted: the browser gets a 403
+    await ws.accept()
+
+    async def there():
+        async for message in engine:
+            await (ws.send_text(message) if isinstance(message, str) else ws.send_bytes(message))
+
+    async def back():
+        while True:
+            message = await ws.receive_text()
+            if len(message) > 2**20:
+                return
+            await engine.send(message)
+
+    async def look():
+        while True:
+            await asyncio.sleep(CLARA_LOOK)
+            if (await _my_clara(await _clara_visitor(ws)) or {}).get("id") != doc["id"]:
+                return
+    tasks = [asyncio.create_task(t()) for t in (there, back, look)]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)    # whoever hung up: that is how this ends
+        await engine.close()
+        try:
+            await ws.close()
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+
+class ClaraFile(BaseModel):
+    name: SyncName
+    size: int = Field(default=0, ge=0, le=SYNC_FILE)
+
+class ClaraFiles(BaseModel):
+    names: List[SyncName] = Field(max_length=1000)
+
+def get_clara_browser(request: Request) -> str:
+    """An engine that this server started itself."""
+    found = clara_browser.by_key(request.headers.get("Authorization", "").removeprefix("Bearer "))
+    if not found:
+        raise HTTPException(status_code=401, detail="Unknown key")
+    return found.id
+
+def _clara_file(group: str, name: str) -> str:
+    return f"clara-browser/{group}/{name}"
+
+@api_router.post("/clara-browser/files/have")
+async def clara_files_there(body: ClaraFiles, group: str = Depends(get_clara_browser)):
+    found = await everything.clara_browser_files.find({"group": group, "name": {"$in": body.names}, "done": True}, {"_id": 0, "name": 1}).to_list(None)
+    return {"have": [f["name"] for f in found]}
+
+@api_router.post("/clara-browser/files/put")
+async def clara_file_put(body: ClaraFile, group: str = Depends(get_clara_browser)):
+    """Until it arrived completely, the one from before counts."""
+    used = await everything.clara_browser_files.aggregate([{"$match": {"group": group, "name": {"$ne": body.name}}}, {"$group": {"_id": None, "size": {"$sum": "$size"}}}]).to_list(1)
+    if (used[0]["size"] if used else 0) + body.size > CLARA_ROOM:
+        raise HTTPException(status_code=413, detail="The storage for Clara Studio in the browser is full")
+    await everything.clara_browser_files.update_one({"group": group, "name": body.name}, {"$setOnInsert": {"size": body.size, "done": False}}, upsert=True)
+    return {"url": await asyncio.to_thread(get_s3().generate_presigned_url, "put_object", ExpiresIn=3600,
+                                           Params={"Bucket": S3_BUCKET, "Key": _clara_file(group, body.name), "ContentLength": body.size})}
+
+@api_router.post("/clara-browser/files/done")
+async def clara_file_done(body: ClaraFile, group: str = Depends(get_clara_browser)):
+    try:
+        head = await asyncio.to_thread(get_s3().head_object, Bucket=S3_BUCKET, Key=_clara_file(group, body.name))
+    except Exception:  # noqa: BLE001 - it did not arrive
+        raise HTTPException(status_code=409, detail="The file did not arrive")
+    await everything.clara_browser_files.update_one({"group": group, "name": body.name}, {"$set": {"size": head["ContentLength"], "done": True}})
+    return {"ok": True}
+
+@api_router.post("/clara-browser/files/get")
+async def clara_file_get(body: ClaraFile, group: str = Depends(get_clara_browser)):
+    if not await everything.clara_browser_files.find_one({"group": group, "name": body.name, "done": True}):
+        raise HTTPException(status_code=404, detail="This file is not in the storage")
+    return {"url": await asyncio.to_thread(get_s3().generate_presigned_url, "get_object", ExpiresIn=3600, Params={"Bucket": S3_BUCKET, "Key": _clara_file(group, body.name)})}
+
+@api_router.post("/clara-browser/files/drop")
+async def clara_file_drop(body: ClaraFiles, group: str = Depends(get_clara_browser)):
+    for name in body.names:
+        await asyncio.to_thread(get_s3().delete_object, Bucket=S3_BUCKET, Key=_clara_file(group, name))
+        await everything.clara_browser_files.delete_one({"group": group, "name": name})
+    return {"ok": True}
+
+async def clara_browser_tick():
+    on = {d["id"]: d for d in await everything.clara_browser.find({"on": True}).to_list(100)}
+    for id, doc in list(on.items()):
+        owner = await everything.users.find_one({"_id": ObjectId(doc["user_id"])}, {"disabled": 1})
+        running, why = clara_browser.STUDIOS.get(id), None
+        if doc["machine"] != cloud.this_machine():
+            why = "The server was restarted"    # or this is the backup server, with a copy of the database
+        elif not owner or owner.get("disabled") or (running and running.idle):
+            why = ""
+        if why is not None:
+            del on[id]
+            await everything.clara_browser.update_one({"id": id, "machine": doc["machine"]}, {"$set": {"on": False, "error": why}})
+        elif not running:
+            clara_browser.STUDIOS[id] = clara_browser.Studio(id, JWT_SECRET, os.environ.get("CLARA_BROWSER_SERVER", "http://127.0.0.1:8001"))
+            clara_browser.STUDIOS[id].start()
+    for id in [i for i in clara_browser.STUDIOS if i not in on]:
+        # Not out of the list before it is over: it still saves with its key, and a new one may not start next to it.
+        running = clara_browser.STUDIOS[id]
+        if not running.ending:
+            running.ending = True
+            asyncio.get_running_loop().run_in_executor(None, running.stop)
+        elif not running.thread.is_alive():
+            del clara_browser.STUDIOS[id]
+
+def _prepare_clara():
+    """Also when nobody uses it yet, so a problem shows after an update and not when somebody wants to go on air."""
+    if not clara_browser.STUDIOS:   # else they do it themselves, and before anything else
+        time.sleep(20)
+    clara_browser.TOOLS.install()
+
+async def run_clara_browser():
+    if os.environ.get("CLOUD_INSTALL", "1") == "1":
+        asyncio.get_running_loop().run_in_executor(None, _prepare_clara)
+    try:
+        while True:
+            try:
+                await clara_browser_tick()
+            except Exception:
+                logger.exception("Clara Studio in the browser")
+            await asyncio.sleep(1)
+    finally:
+        # An update of the website. They stay "on" in the database, so the new server goes on with them.
+        await asyncio.gather(*(asyncio.to_thread(s.stop, 8) for s in clara_browser.STUDIOS.values()), return_exceptions=True)
+        clara_browser.STUDIOS.clear()
+
 # ---- Which camera is live, for presenters on another device ----
 # The Studio tells it with a key of its own, that can do nothing else.
 STUDIO_KEY_PREFIX = "cfst_"
@@ -4956,7 +5157,7 @@ async def deck_play(fid: str, body: DeckFlowInput, user: dict = Depends(get_deck
 
 @api_router.get("/")
 async def root():
-    return {"message": "Clara Frames API", "cloud": cloud.TOOLS.state, "cloud_check": cloud.TOOLS.check}
+    return {"message": "Clara Frames API", "cloud": cloud.TOOLS.state, "cloud_check": cloud.TOOLS.check, "clara_browser": clara_browser.TOOLS.state}
 
 # ---------------------------------------------------------------------------
 # Screens: TVs with content of their own, or one picture that runs over all of them
@@ -6334,6 +6535,8 @@ async def startup():
     await db.clara_keys.create_index("expires_at", expireAfterSeconds=0)
     await db.clara_programs.create_index("hash")
     await db.clara_sync_files.create_index([("group", 1), ("name", 1)])
+    await everything.clara_browser.create_index([("user_id", 1), ("customer_id", 1)], unique=True)
+    await everything.clara_browser_files.create_index([("group", 1), ("name", 1)], unique=True)
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
     await db.studio_pictures.create_index("at", expireAfterSeconds=60)
     await db.studio_cues.create_index([("user_id", 1), ("computer", 1), ("state", 1)])

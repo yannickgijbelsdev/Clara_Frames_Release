@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { sound } from "./sound";
 
 // Clara Studio runs on this computer. This page is its remote control, in the program itself and in Clara Frames.
 // Every edition on this computer has its own port. The window of an edition always stays with its own.
@@ -6,6 +7,8 @@ const FIRST = 47810;
 const own = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost" ? Number(window.location.port) : 0;
 export const inWindow = own >= FIRST && own < FIRST + 100;
 const RETRY_MS = 1000;
+const PIECE = 4 * 2 ** 20; // of a file, for the server
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const GIVE_UP = 8; // tries before the page looks for another edition that is open
 const stored = (() => { try { return JSON.parse(localStorage.getItem("clara-studio-editions")) || {}; } catch { return {}; } })();
 const store = (change) => { Object.assign(stored, change); try { localStorage.setItem("clara-studio-editions", JSON.stringify(stored)); } catch { /* private window */ } };
@@ -23,6 +26,8 @@ class Connection {
   count = 0;
   cloud = null; // Clara Frames, for a page there: who is signed in, and programs on other computers
   away = null; // the id of a program on another computer
+  web = false; // without a program: Clara Frames runs Clara Studio and this browser plays the sound
+  page = newId();
   tried = 0;
 
   set(change) {
@@ -32,13 +37,18 @@ class Connection {
 
   open() {
     this.users += 1;
-    if (this.users === 1 && !this.away) this.connect();
+    if (this.users === 1 && !this.away) {
+      if (!inWindow && stored.web && this.cloud) this.useWeb();
+      else this.connect();
+    }
     return () => {
       this.users -= 1;
       if (this.users) return;
       clearTimeout(this.retry);
       const old = this.ws;
       this.ws = null;
+      this.web = false;
+      sound.close();
       old?.close();
     };
   }
@@ -46,6 +56,9 @@ class Connection {
   /** Another edition, in the browser. */
   use(port) {
     this.away = null;
+    this.web = false;
+    sound.close();
+    store({ web: false });
     clearTimeout(this.retry);
     const old = this.ws;
     this.ws = null;
@@ -58,8 +71,48 @@ class Connection {
     this.connect();
   }
 
+  /** Without a program. `start`: somebody asked for it, otherwise only the one that is there. */
+  useWeb() {
+    clearTimeout(this.retry);
+    const old = this.ws;
+    this.ws = null;
+    old?.close();
+    this.lost();
+    this.away = null;
+    this.web = true;
+    this.meters = {};
+    store({ web: true, away: null });
+    this.set({ status: "connecting", state: null, starting: { state: "starting" } });
+    sound.open(this.cloud.line("sound", this.page));
+    return this.connectWeb();
+  }
+
+  async connectWeb() {
+    const again = (ms) => { if (this.web && this.users) this.retry = setTimeout(() => this.connectWeb(), ms); };
+    let there;
+    try {
+      there = await this.cloud.browser();
+      if (this.web && ["none", "off"].includes(there.state)) { await this.cloud.startBrowser(); there = { state: "starting" }; }
+    } catch (e) { there = { state: "wrong", error: e.message }; }
+    if (!this.web || !this.users) return;
+    if (there.state !== "running") { this.set({ starting: there }); again(there.state === "wrong" ? 5000 : RETRY_MS); return; }
+    const ws = new WebSocket(this.cloud.line("ws", this.page));
+    this.ws = ws;
+    ws.onmessage = ({ data }) => this.onMessage(JSON.parse(data));
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      sound.follow(false);
+      this.lost();
+      this.set({ status: "offline" });
+      again(RETRY_MS);
+    };
+  }
+
   /** A program on another computer, through Clara Frames. */
   async useAway(id) {
+    this.web = false;
+    sound.close();
     clearTimeout(this.retry);
     const old = this.ws;
     this.ws = null;
@@ -67,7 +120,7 @@ class Connection {
     this.lost();
     this.away = id;
     this.meters = {};
-    store({ away: id });
+    store({ away: id, web: false });
     this.set({ status: "connecting", state: null });
     let have = 0;
     while (this.away === id && this.users) {
@@ -92,9 +145,10 @@ class Connection {
 
   /** Nothing runs on this computer: is there a program on another one? */
   async elsewhere() {
-    if (!this.cloud || this.view.state) return;
+    if (!this.cloud || this.view.state || this.web) return;
     const open = (await this.cloud.programs().catch(() => [])).filter((p) => p.here);
     if (open.length && !this.view.state && !this.away && this.users) this.useAway((open.find((p) => p.id === stored.away) || open[0]).id);
+    else if (!open.length && (await this.cloud.browser().catch(() => ({}))).state === "running" && !this.view.state && !this.away && !this.web && this.users) this.useWeb();
   }
 
   /** The page knows who is here: from before it was loaded again, or from Clara Frames. */
@@ -104,8 +158,8 @@ class Connection {
     if (!this.cloud) return;
     try { this.remember((await this.send("sign_in_key", { key: await this.cloud.session() })).session); } catch { /* Ctrl + M tells why */ }
   }
-  session() { try { return sessionStorage.getItem(`clara-studio-session-${this.port}`); } catch { return null; } }
-  remember(id) { try { sessionStorage.setItem(`clara-studio-session-${this.port}`, id); } catch { /* private window */ } }
+  session() { try { return sessionStorage.getItem(`clara-studio-session-${this.web ? "web" : this.port}`); } catch { return null; } }
+  remember(id) { try { sessionStorage.setItem(`clara-studio-session-${this.web ? "web" : this.port}`, id); } catch { /* private window */ } }
   async signOut() { this.remember(""); await this.send("sign_out"); }
 
   lost() {
@@ -139,15 +193,16 @@ class Connection {
     if (msg.type === "hello") this.set({ version: msg.version });
     else if (msg.type === "state") {
       this.tried = 0;
-      const first = this.greeted !== this.ws;
-      this.greeted = this.ws;
+      if (this.web) sound.follow(true);
+      const first = this.greeted !== this.ws && msg.state.me && msg.state.ready;
+      if (first) this.greeted = this.ws;
       if (this.failed) {
         this.failed = 0;
-        if (!inWindow) store({ port: this.port, ports: msg.state.editions.map((e) => e.port) });
+        if (!inWindow && !this.web) store({ port: this.port, ports: msg.state.editions.map((e) => e.port) });
       }
       this.offset = msg.now - Date.now() / 1000;
       this.set({ status: "online", state: msg.state });
-      if (first && msg.state.me && msg.state.ready) this.enter();
+      if (first) this.enter();
     } else if (msg.type === "meters") {
       this.meters = msg.meters;
       this.meterListeners.forEach((f) => f());
@@ -225,8 +280,22 @@ export function useAnswer(cmd, args, keys) {
   return [answer, ask];
 }
 
+/** The server takes no large files at once. */
+async function inPieces(file, options, onProgress) {
+  const part = newId();
+  let at = 0;
+  for (;;) {
+    const piece = file.slice(at, at + PIECE), last = at + piece.size >= file.size, from = at;
+    // eslint-disable-next-line no-await-in-loop
+    const answer = await connection.cloud.piece({ part, at, name: file.name, ...options, ...(last ? {} : { more: 1 }) }, piece, (sent) => onProgress((from + sent) / (file.size || 1)));
+    if (last) return answer.media;
+    at += piece.size;
+  }
+}
+
 export function upload(file, options, onProgress = () => {}) {
   if (connection.away) return Promise.reject(new Error("Add files at the computer of Clara Studio itself"));
+  if (connection.web) return inPieces(file, options, onProgress);
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", `http://127.0.0.1:${connection.port}/import?${new URLSearchParams({ name: file.name, ...options })}`);

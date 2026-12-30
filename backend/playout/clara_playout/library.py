@@ -14,7 +14,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from . import sound
-from .config import EDITION, Problem, home, music
+from .config import EDITION, WEB, Problem, home, music
 
 log = logging.getLogger("playout")
 
@@ -24,7 +24,7 @@ FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds"
 CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
           "intro": float, "gain": float}
 TRIM = 12               # dB louder or softer at most
-KEEP = 40 * 2**30       # bytes of decoded sound at most
+KEEP = (4 if WEB else 40) * 2**30       # bytes of decoded sound at most
 LATER = 5               # urgency of a file that only has to be read once, see prepare
 IN_MEMORY = 20 * 60     # seconds. Longer files are read from the disk while they play
 
@@ -76,6 +76,7 @@ class Library:
         self._count = 0
         self._stop = threading.Event()
         self.on_change = self.on_ready = lambda: None
+        self.keep = None        # the storage, when this runs on the server, see browser.py
         self.version = 0
         self._seen = self._others()
 
@@ -291,6 +292,8 @@ class Library:
                 Path(row["path"]).unlink(missing_ok=True)
             except OSError:     # Windows, while another edition reads it
                 log.warning("%s stays on the disk", row["path"])
+            if self.keep and row["kind"] != "news":
+                self.keep.drop(Path(row["path"]))
         self._changed()
 
     def wave(self, media: str) -> bytes:
@@ -385,12 +388,14 @@ class Library:
         pcm = self._pcm(media)
         if not pcm.exists():
             path = Path(row["path"])
-            if not path.exists():
+            if not path.exists() and not (self.keep and row["kind"] != "news" and self._fetched(path)):
                 raise RuntimeError("The file is gone")
             self._room(path.stat().st_size * 12)
             tags = sound.decode(path, pcm, self._stop.is_set)
             if row["state"] == "new" and tags.get("title"):
                 self._do("UPDATE media SET title=?, artist=? WHERE id=?", tags["title"], tags.get("artist", row["artist"]), media)
+            if self.keep and row["kind"] != "news":      # it stays in the storage
+                path.unlink(missing_ok=True)
         if not row["seconds"] or not self.wave(media):
             data = sound.load(pcm, False)
             found = sound.analyse(data, row["kind"])
@@ -405,6 +410,28 @@ class Library:
             pcm.touch()
             self._sounds[media] = sound.load(pcm, pcm.stat().st_size < IN_MEMORY * 48000 * 4)
             self.on_ready()
+
+    def _fetched(self, path: Path) -> bool:
+        try:
+            return self.keep.fetch(path)
+        except OSError as e:
+            log.warning("%s does not come from the storage: %s", path.name, e)
+            self._stop.wait(1)
+            raise Problem("The storage does not answer") from None      # nothing is wrong with the file itself: whoever needs it asks again
+
+    def copy(self, path: Path):
+        """The whole database in one file, while it is used."""
+        path.unlink(missing_ok=True)
+        with self._lock:
+            made = sqlite3.connect(path)
+            try:
+                self._db.backup(made)
+            finally:
+                made.close()
+
+    def changes(self) -> int:
+        with self._lock:
+            return self._db.total_changes
 
     def _room(self, needed):
         """The sound that was not used for the longest time makes room."""

@@ -81,6 +81,7 @@ class Engine:
         self.started_at = time.time()
         self.removed = deque(maxlen=50)
         self.on_change = lambda: None
+        self.ears = []              # who plays the sound in a browser: f(headphones?, clock, samples)
         self.library.on_change = self._library_changed
         self.library.on_ready = lambda: self.on_change()
         if outputs is not None:
@@ -158,7 +159,7 @@ class Engine:
     def main(self):
         """The output that buttons react to at once: the first sound card, or else the first stream."""
         running = [o for o in list(self.outputs.values()) if o.head and o.head.next]
-        running.sort(key=lambda o: (not self.routing.plays(o.spec["id"]), bool(o.spec.get("feed")), ("soundcard", "icecast", "video").index(o.spec["kind"])))
+        running.sort(key=lambda o: (not self.routing.plays(o.spec["id"]), bool(o.spec.get("feed")), config.OUTPUT_KINDS.index(o.spec["kind"])))
         return running[0] if running else None
 
     def _edge(self) -> int:
@@ -984,7 +985,7 @@ class Engine:
                 new["lead"] = self._lead(spec["lead"])
             if spec.get("feed") and not old:       # for a fader of the console: only that sound, from the first moment
                 new["feed"], new["sources"] = spec["feed"], [{"id": spec["feed"], "level": 0}]
-            if new["kind"] not in config.OUTPUT_KINDS or new["format"] not in ("mp3", "aac") or new["bitrate"] not in (64, 96, 128, 160, 192, 256, 320):
+            if new["kind"] not in config.OUTPUT_KINDS or (new["kind"] == "browser" and not config.WEB) or new["format"] not in ("mp3", "aac") or new["bitrate"] not in (64, 96, 128, 160, 192, 256, 320):
                 raise Problem("These settings do not exist")
             if not new["name"]:
                 raise Problem("Give it a name")
@@ -1182,11 +1183,11 @@ class Engine:
 
     def devices(self) -> list:
         from .devices import listed
-        return listed("Sink")
+        return [] if config.WEB else listed("Sink")
 
     def microphones(self) -> list:
         from .devices import listed
-        return listed("Source")
+        return [] if config.WEB else listed("Source")
 
     def test_card(self, device: str = ""):
         """A soft tone, but never on a card that is on air."""
@@ -1201,9 +1202,10 @@ class Engine:
     def finish_setup(self, name: str, device: str = "", headphones: str = ""):
         """What has to be right before Clara Studio opens for the first time: the name and the sound card."""
         self.editions.save_edition(name, id=config.EDITION)
-        if not any(o["kind"] == "soundcard" for o in self.conf["outputs"]):
-            self.save_output(name="Radio", kind="soundcard", device=device)
-        self.set_headphones(headphones)
+        kind = "browser" if config.WEB else "soundcard"
+        if not any(o["kind"] == kind for o in self.conf["outputs"]):
+            self.save_output(name="This browser" if config.WEB else "Radio", kind=kind, device="" if config.WEB else device)
+        self.set_headphones("browser" if config.WEB else headphones)
         self.conf["ready"] = True
         config.save(self.conf)
         self._changed()
@@ -1308,7 +1310,7 @@ class Engine:
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "update": self.updates.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "web": config.WEB, "ready": self.conf["ready"], "editions": self.editions.state(), "update": self.updates.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),

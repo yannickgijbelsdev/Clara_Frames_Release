@@ -51,15 +51,16 @@ function List({ onClose }) {
       <div className="rows eds">{editions.map((e) => (
         <div key={e.id} className={`R ed ${e.here ? "now" : ""}`}>
           <i className={(e.here ? on_air : e.on_air) ? "dot red" : e.open ? "dot on" : "dot"} />
-          <div className="el"><b className="el blk">{e.name}</b><span className="dim el blk">{e.here ? `This one${on_air ? ", on air" : ""}` : says(e)}{e.own ? ", its own database" : ""}</span></div>
+          <div className="el"><b className="el blk">{e.name}</b><span className="dim el blk">{e.here ? `${connection.web ? "In the browser" : "This one"}${on_air ? ", on air" : ""}` : says(e)}{e.own ? ", its own database" : ""}</span></div>
           {!e.here && !connection.away && <Btn onClick={() => open(e)}>{e.open ? "Show" : "Open"}</Btn>}
           {may && !connection.away && <Btn round aria-label={`Change ${e.name}`} onClick={() => setForm(e.id)}><Pencil size={16} /></Btn>}
         </div>))}
+        {connection.cloud?.line && !connection.web && <div className="R ed"><i className="dot" /><div className="el"><b className="el blk">In the browser</b><span className="dim el blk">Without the program, with its own database</span></div><Btn onClick={() => { onClose(); connection.useWeb(); }}>Open</Btn></div>}
         {others.map((p) => (
           <div key={p.id} className="R ed"><i className={p.here ? "dot on" : "dot"} /><div className="el"><b className="el blk">{p.name}</b><span className="dim el blk">{p.here ? "On another computer" : "On another computer, not connected"}</span></div>
             {p.here && <Btn onClick={() => { onClose(); connection.useAway(p.id); }}>Show</Btn>}</div>))}</div>
-      {may && !connection.away && <div className="row end"><Btn primary onClick={() => setForm("new")}><Plus size={17} />New edition</Btn></div>}
-      {connection.away && <div className="row end"><Btn onClick={() => { onClose(); connection.use(connection.port); }}>Look on this computer</Btn></div>}
+      {may && !connection.away && !connection.web && <div className="row end"><Btn primary onClick={() => setForm("new")}><Plus size={17} />New edition</Btn></div>}
+      {(connection.away || connection.web) && <div className="row end"><Btn onClick={() => { onClose(); connection.use(connection.port); }}>Look on this computer</Btn></div>}
     </Dialog>
   );
 }

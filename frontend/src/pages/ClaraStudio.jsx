@@ -17,6 +17,7 @@ const signed = async (method, path, data) => {
   const run = async () => ask(method, path, data, { Authorization: `Bearer ${await session()}` });
   try { return await run(); } catch (e) { if (e.response?.status !== 401) throw e; made = null; return run(); }
 };
+const server = process.env.REACT_APP_BACKEND_URL || window.location.origin;
 /** What Clara Studio does with the server, for who is signed in to Clara Frames. */
 const cloud = {
   session: async () => { made = null; return session(); },
@@ -25,6 +26,15 @@ const cloud = {
   programs: () => ask("get", "programs"),
   look: (id, have) => ask("get", `programs/${id}?have=${have}&wait=8`),
   order: (id, cmd, args) => ask("post", `programs/${id}`, { cmd, args }),
+  download,
+  browser: () => ask("get", "browser"),
+  startBrowser: () => ask("post", "browser"),
+  line: (what, page) => `${server.replace(/^http/, "ws")}/api/clara-studio/browser/${what}?page=${page}`,
+  piece: async (query, data, onSent) => {
+    try { return (await api.post("/clara-studio/browser/import", data, { params: query, headers: { "Content-Type": "application/octet-stream" }, timeout: 0, onUploadProgress: (e) => onSent(e.loaded) })).data; } catch (e) {
+      throw new Error(e.response ? e.response.data?.error || apiErr(e.response.data?.detail) : "The connection with Clara Studio was lost");
+    }
+  },
   list: () => ask("get", "syncs"),
   add: (name, hash) => ask("post", "syncs", { name, hash }),
   remove: (id) => ask("delete", `syncs/${id}`),

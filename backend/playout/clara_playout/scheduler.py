@@ -1,4 +1,5 @@
 """The week: which show is on when, and which songs, jingles and commercials are in it."""
+import contextlib
 import json
 import logging
 import re
@@ -9,7 +10,8 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from . import config, plan as planning
-from .config import Problem
+from .browser import own_site
+from .config import DEFAULTS, Problem
 from .library import KINDS
 
 log = logging.getLogger("playout")
@@ -61,7 +63,7 @@ class Scheduler:
             return
         day = _day(first) if first else date.today()
         try:
-            with urllib.request.urlopen(urllib.request.Request(
+            with own_site() if base == DEFAULTS["schedule"] else contextlib.nullcontext(), urllib.request.urlopen(urllib.request.Request(
                     f"{base.rstrip('/')}/range?from={day}&to={day + timedelta(days=7)}", headers={"User-Agent": "Clara Studio"}), timeout=10) as answer:
                 raw = json.loads(answer.read(MAX_ANSWER))
             days = raw["days"]

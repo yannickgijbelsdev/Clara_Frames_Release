@@ -9,7 +9,8 @@ from pathlib import Path
 FIRST_PORT = 47810
 MAIN = "main"
 EDITION = os.environ.get("CLARA_PLAYOUT_EDITION") or MAIN      # several can run on one computer, see editions.py
-OUTPUT_KINDS = ("soundcard", "icecast", "video")
+WEB = os.environ.get("CLARA_PLAYOUT_WEB") == "1"      # Clara Frames runs this for somebody with only a browser, see browser.py
+OUTPUT_KINDS = ("soundcard", "browser", "icecast", "video")
 DEFAULTS = {
     "ready": False,     # the first settings are made, see finish_setup
     "mode": "auto",
@@ -122,6 +123,8 @@ def load() -> dict:
     conf = {**json.loads(json.dumps(DEFAULTS)), **{k: v for k, v in saved.items() if k in DEFAULTS}}
     conf["watchdog"] = {**DEFAULTS["watchdog"], **conf["watchdog"], "on": {**DEFAULTS["watchdog"]["on"], **conf["watchdog"].get("on", {})}}
     conf["ready"] = bool(conf["ready"] or conf["outputs"])
+    if WEB:
+        conf["video"], conf["remote"] = False, {"on": False, "key": "", "id": ""}
     if EDITION != MAIN and "schedule" not in saved:
         conf["schedule"] = ""      # the programme on the website is that of the first one
     return conf
@@ -131,4 +134,4 @@ def save(conf: dict):
     write(home() / "config.json", conf)
 
 
-PORT = next((e["port"] for e in editions() if e["id"] == EDITION), 0)      # 0: this edition was removed
+PORT = int(os.environ["CLARA_PLAYOUT_PORT"]) if WEB else next((e["port"] for e in editions() if e["id"] == EDITION), 0)      # 0: this edition was removed

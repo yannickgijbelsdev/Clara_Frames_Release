@@ -5,14 +5,16 @@ import html
 import json
 import logging
 import re
+import secrets
 import shutil
+import struct
 import uuid
 from pathlib import Path
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
-from . import __version__, accounts
-from .config import EDITION, PORT, Problem, allowed_origins
+from . import __version__, accounts, browser
+from .config import EDITION, PORT, WEB as ON_SERVER, Problem, allowed_origins
 from .engine import Engine
 
 log = logging.getLogger("playout")
@@ -21,7 +23,8 @@ WEB = Path(__file__).parent / "web"
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
-LARGEST = 20 * 2**30
+LARGEST = (1 if ON_SERVER else 20) * 2**30
+WAITING = 150       # pieces of sound for one page. A connection that is slower than this misses some
 BACK = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Clara Studio</title><meta name="viewport" content="width=device-width"><link rel="icon" href="mark.png"><link rel="stylesheet" href="app.css">
 <style>body{margin:0;background:#141516}</style></head><body><div class="cs"><div class="hello"><img src="mark.png" alt=""><h1>%TITLE%</h1><p class="dim">%TEXT%</p></div></div></body></html>"""
 
@@ -30,6 +33,9 @@ class Server:
     def __init__(self, engine: Engine, port: int = PORT):
         self.engine, self.port = engine, port
         self.clients = {}       # connection -> the session of who is signed in on that page
+        self.pages = {}         # connection -> the page it belongs to, that also has a connection for the sound
+        self.listening = set()  # connections for sound
+        self.listener = ""      # the page that listens to something before it goes on air
         self.changed = asyncio.Event()
         self.quit = asyncio.Event()
 
@@ -37,6 +43,7 @@ class Server:
         app = web.Application(client_max_size=1024)
         app.router.add_get("/alive", self.alive)
         app.router.add_get("/ws", self.ws)
+        app.router.add_get("/sound", self.sound)
         app.router.add_route("OPTIONS", "/import", self.preflight)
         app.router.add_post("/import", self.take)
         app.router.add_post("/signed-in", self.signed_in)
@@ -56,7 +63,7 @@ class Server:
         self.engine.on_change = lambda: None
         for task in self.tasks:
             task.cancel()
-        for ws in list(self.clients):
+        for ws in [*self.clients, *self.listening]:
             await ws.close(code=WSCloseCode.GOING_AWAY)
 
     # -- who may come in
@@ -67,6 +74,8 @@ class Server:
         # Another website can point its own name at this computer, but then the name gives it away.
         if f"http://{request.host}" not in self._own():
             raise web.HTTPForbidden()
+        if ON_SERVER and not secrets.compare_digest(request.headers.get("X-Clara-Key", "").encode(), browser.KEY.encode()):
+            raise web.HTTPForbidden()       # other programs on the server
 
     def _check_origin(self, request) -> str:
         self._check(request)
@@ -88,7 +97,7 @@ class Server:
         self._check(request)
         ok = self.engine.alive()
         state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "agreed": self.engine.accounts.agreed, "leaving": self.engine.updates.leaving, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
-                 any(i.get("started") is not None for i in self.engine.items)}
+                 any(i.get("started") is not None for i in self.engine.items), "streams": any(o["kind"] == "icecast" and o.get("on", True) for o in self.engine.conf["outputs"])}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)
 
     async def signed_in(self, request):
@@ -133,15 +142,25 @@ class Server:
         name = Path(request.query.get("name", "").replace("\\", "/")).name[:200]
         suffix = re.sub(r"[^.\w]", "", Path(name).suffix.lower())[:6]
         files = self.engine.library.files
-        target = files / f"{uuid.uuid4().hex}{suffix}"
-        size = 0
+        # A file can come in pieces, for a server that takes no large ones: they have the same `part`, and `at` is where a piece starts.
+        part, at = request.query.get("part", ""), request.query.get("at", "0")
+        if part and not re.fullmatch(r"[0-9a-f]{32}", part) or not re.fullmatch(r"\d{1,12}", at):
+            raise web.HTTPBadRequest()
+        target = files / f"{part or uuid.uuid4().hex}{suffix}"
+        size = int(at)
         try:
-            with open(target, "wb") as f:
+            if size != (target.stat().st_size if target.exists() else 0):
+                raise Problem(f"{name}: a piece is missing. Try it again")
+            with open(target, "ab") as f:
                 async for part in request.content.iter_chunked(1 << 20):
                     size += len(part)
                     if size > LARGEST or shutil.disk_usage(files).free < 2**30:
                         raise Problem(f"{name}: there is not enough room on this computer")
                     await asyncio.to_thread(f.write, part)
+            if "more" in request.query:
+                return web.json_response({"at": size}, headers=headers)
+            if self.engine.library.keep:
+                await asyncio.to_thread(self.engine.library.keep.take, target)
             media = await asyncio.to_thread(self.engine.library.add, target, name, request.query.get("kind", "song"), request.query.get("category", ""),
                                             request.query.get("title", ""), request.query.get("artist", ""))
         except Problem as e:
@@ -159,13 +178,47 @@ class Server:
         await ws.prepare(request)
         try:
             await ws.send_json({"type": "hello", "version": __version__})
-            self.clients[ws] = ""
+            self.clients[ws], self.pages[ws] = "", request.query.get("page", "")[:40]
             await self._send(ws, (await self._states())(""))
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     asyncio.create_task(self._command(ws, msg.data))
         finally:
             self.clients.pop(ws, None)
+            self.pages.pop(ws, None)
+        return ws
+
+    async def sound(self, request):
+        """What is on air, for a page that plays it itself. Each piece: the time it belongs to and if it is for the headphones, two numbers
+        of 8 bytes, and then the samples. The headphones are only for the page that asked for them."""
+        self._check_origin(request)
+        ws, page, loop = web.WebSocketResponse(heartbeat=15, max_msg_size=1024), request.query.get("page", "")[:40], asyncio.get_running_loop()
+        await ws.prepare(request)
+        todo = asyncio.Queue(WAITING)
+
+        def put(piece):
+            if todo.full():
+                todo.get_nowait()
+            todo.put_nowait(piece)
+
+        def ear(phones, at, data):
+            if not phones or page == self.listener:
+                loop.call_soon_threadsafe(put, struct.pack("<dd", at, phones) + data)
+
+        async def send():
+            while True:
+                await ws.send_bytes(await todo.get())
+        sending = asyncio.create_task(send())
+        self.engine.ears.append(ear)
+        self.listening.add(ws)
+        try:
+            async for _ in ws:
+                pass
+        finally:
+            self.engine.ears.remove(ear)
+            self.listening.discard(ws)
+            sending.cancel()
+            await asyncio.gather(sending, return_exceptions=True)
         return ws
 
     async def _states(self):
@@ -191,6 +244,8 @@ class Server:
             name, args, session = data.get("cmd"), data.get("args") or {}, self.clients.get(ws, "")
         except (ValueError, AttributeError):
             return
+        if name in ("preview", "preview_mix"):
+            self.listener = self.pages.get(ws, "")
         reply.update(await asyncio.to_thread(lambda: accounts.perform(self.engine, name, args, self.engine.accounts.who(session), session=session)))
         if reply["ok"] and name in accounts.OWN and ws in self.clients:
             if name == "sign_out":
