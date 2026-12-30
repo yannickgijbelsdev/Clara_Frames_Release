@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, LoaderCircle, Volume2 } from "lucide-react";
 import { act, useAnswer, useStudio, useVersion } from "./connection";
-import { Btn, Choice, Head, LETTERS, playersOf, Tabs, USES } from "./parts";
+import { Btn, Choice, Head, LETTERS, Picker, playersOf, Tabs, USES } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
 
 const HELP = {
@@ -19,7 +19,8 @@ function Card({ name, about, value, onChange, none, windows, test }) {
 }
 
 function Players() {
-  const { count, use } = playersOf(useStudio());
+  const state = useStudio();
+  const { count, use } = playersOf(state);
   const all = use.slice(0, count).every((u) => u.length === USES.length);
   const change = (n, id) => act("set_players", { use: use.map((u, i) => (i !== n ? u : u.includes(id) ? u.filter((x) => x !== id) : [...u, id])) });
   return (
@@ -29,6 +30,8 @@ function Players() {
         <div className="R pu dim"><span />{USES.map(([id, label]) => <span key={id}>{label}</span>)}</div>
         {LETTERS.slice(0, count).map((l, n) => <div key={l} className="R pu"><span className="row g8"><span className="B">{l}</span><b>Player {l}</b></span>
           {USES.map(([id, label]) => <button type="button" key={id} className={`xp ${use[n].includes(id) ? "on" : ""}`} aria-pressed={use[n].includes(id)} aria-label={`${label} on player ${l}`} onClick={() => change(n, id)}>{use[n].includes(id) && <Check size={18} />}</button>)}</div>)}
+        <div className="R pw"><div><b>Commercials and news light up</b><div className="dim">In red in the playlist, before they start</div></div>
+          <Picker label="Commercials and news light up" value={state.warn ?? 3} options={[[0, "Never"], ...[1, 2, 3, 4, 5, 10, 15].map((m) => [m, m === 1 ? "1 minute before" : `${m} minutes before`])]} onChange={(m) => act("set_warning", { minutes: Number(m) })} /></div>
         <p className="hint">{all ? "Every player plays everything, in turns." : "What is ticked on several players takes turns."} A block of commercials or news stays on its players, with its jingles. One player can fade from one item into the next.</p>
       </div>
     </section>

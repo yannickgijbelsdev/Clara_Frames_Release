@@ -146,7 +146,7 @@ def test_goes_on_at_the_right_place_after_a_crash(studio, home):
     warm(e)
     e.play()
     before = {i["title"]: i["at"] for i in e.state()["items"]}
-    wait(lambda: json.loads((home / "state.json").read_text())["items"][0].get("started"))
+    wait(lambda: any(i.get("started") for i in json.loads((home / "state.json").read_text())["items"]))
     for o in e.outputs.values():
         o.stop()
     e._stop.set()       # as if it is gone, without saving

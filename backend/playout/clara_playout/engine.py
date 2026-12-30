@@ -394,6 +394,12 @@ class Engine:
             config.save(self.conf)
             self._changed()
 
+    def set_warning(self, minutes: int):
+        """When commercials and news light up in the playlist. The page draws it."""
+        self.conf["warn"] = min(30, max(0, int(minutes)))
+        config.save(self.conf)
+        self.on_change()
+
     # -- the watchdog
     def event(self, kind, what, then=""):
         log.info("%s: %s", what, then)
@@ -983,7 +989,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

@@ -17,7 +17,7 @@ PROJECT = {"scenes", "pancartes", "now_playing", "flows", "shows", "screens", "s
 # Computers, Stream Decks and connections. customer_id None: of the account itself.
 EQUIPMENT = {"studio_live", "studio_inputs", "studio_cues", "studio_pictures", "streamdeck_devices", "cloud_clara"}
 # The endpoints that use these look at the person, or at a show or screen that was already checked.
-FREE = {"users", "locks", "rate_limits", "revoked_tokens", "studio_keys", "streamdeck_keys", "show_cues", "show_orders", "tvs"}
+FREE = {"users", "locks", "rate_limits", "revoked_tokens", "studio_keys", "streamdeck_keys", "clara_sync", "clara_sync_files", "show_cues", "show_orders", "tvs"}
 
 
 @dataclass(frozen=True)

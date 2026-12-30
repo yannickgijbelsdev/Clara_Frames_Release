@@ -25,7 +25,7 @@ def rights_of(route):
     for dep in route.dependant.dependencies:
         if dep.call.__qualname__ == "allow.<locals>.check":
             return dep.call.__closure__[0].cell_contents
-        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user", "get_studio_user"):
+        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user", "get_studio_user", "get_sync"):
             return dep.call.__name__
     return None
 
@@ -48,7 +48,7 @@ def test_every_endpoint_says_who_may_use_it():
         elif right in ("get_session_user", "get_current_user"):
             assert name in own_login, name
         else:
-            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user", "get_studio_user"), name
+            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user", "get_studio_user", "get_sync"), name
 
 
 @pytest.mark.parametrize("role", ["operator", "editor", "presenter"])

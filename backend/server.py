@@ -50,6 +50,7 @@ from pymongo.errors import DuplicateKeyError
 
 import cloud
 import noxdock
+import clara_sync
 import feeds
 import scope
 import shows
@@ -969,6 +970,8 @@ async def delete_user(user_id: str, admin: dict = Depends(require_admin)):
             raise HTTPException(status_code=400, detail="You cannot delete the last admin")
     await check_no_members(user_id)
     await db.users.delete_one({"_id": user_oid(user_id)})
+    for sync in await db.clara_sync.find({"user_id": user_id}).to_list(None):
+        await _end_sync(sync)
     return {"ok": True}
 
 # ---- Customers, and their projects (called workspaces here) ----
@@ -4218,6 +4221,173 @@ CLARA_STUDIO_INSTALLER = "https://github.com/yannickgijbelsdev/Clara_Frames_Rele
 async def clara_studio_download(user: dict = Depends(allow("studio"))):
     return RedirectResponse(CLARA_STUDIO_INSTALLER, status_code=302)
 
+# ---- Clara Studio at two places, see clara_sync.py ----
+# The key is made in the browser and stays with the two programs: this server only gets a part that lets them in.
+# The music is encrypted with the rest of the key before it goes to the storage.
+MAX_SYNCS = 10
+SYNC_ROOM = int(os.environ.get("CLARA_SYNC_GB", "1000")) * 2**30    # for one key
+SYNC_FILE = 5 * 2**30                                               # the storage takes no larger file in one go
+SyncName = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+
+class NewSync(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+class SyncLetter(BaseModel):
+    to: str = Field(max_length=40)
+    data: str = Field(max_length=clara_sync.MAX_MAIL)
+
+class SyncTurn(BaseModel):
+    place: str = Field(min_length=1, max_length=40)
+    name: str = Field(default="", max_length=60)
+    version: str = Field(default="", max_length=20)
+    first: bool = False
+    ready: bool = False
+    leads: bool = False
+    take: bool = False
+    sending: List[Annotated[str, Field(max_length=64)]] = Field([], max_length=20)
+    docs: dict[Annotated[str, Field(max_length=20)], str] = Field({}, max_length=clara_sync.MAX_DOCS)
+    mail: List[SyncLetter] = Field([], max_length=clara_sync.MAX_LETTERS)
+    have: int = 0
+    boot: str = Field(default="", max_length=40)
+    leader: str = Field(default="", max_length=40)
+    wait: float = Field(default=0, ge=0, le=30)
+
+class SyncFiles(BaseModel):
+    names: List[SyncName] = Field(max_length=200000)
+
+class SyncFile(BaseModel):
+    name: SyncName
+    size: int = Field(default=0, ge=0, le=SYNC_FILE)
+
+def _sync_view(doc: dict) -> dict:
+    room = clara_sync.ROOMS.of(doc["id"])
+    return {"id": doc["id"], "name": doc["name"], "created_at": doc["created_at"], "places": [p.name for p in room.places.values() if p.here]}
+
+@api_router.get("/clara-studio/syncs")
+async def list_syncs(user: dict = Depends(allow("studio"))):
+    return [_sync_view(d) for d in await db.clara_sync.find({"user_id": user["self_id"]}).sort("created_at", 1).to_list(100)]
+
+@api_router.post("/clara-studio/syncs")
+async def add_sync(body: NewSync, user: dict = Depends(allow("studio"))):
+    mine = {"user_id": user["self_id"]}
+    if await db.clara_sync.count_documents(mine) >= MAX_SYNCS:
+        raise HTTPException(status_code=400, detail="Remove an old key first")
+    doc = {"id": str(uuid.uuid4()), **mine, "name": body.name.strip(), "hash": body.hash, "tv": await _token_version(user["self_id"]),
+           "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.clara_sync.insert_one(doc)
+    return _sync_view(doc)
+
+@api_router.delete("/clara-studio/syncs/{sync_id}")
+async def remove_sync(sync_id: str, user: dict = Depends(allow("studio"))):
+    """The locations stop working together. Each keeps the music on its own computer, the copies here go."""
+    doc = await db.clara_sync.find_one({"id": sync_id, "user_id": user["self_id"]})
+    if not doc:
+        raise HTTPException(status_code=404, detail="This key no longer exists")
+    await _end_sync(doc)
+    return {"ok": True}
+
+_ending = set()     # Python forgets a task that nobody holds
+
+async def _end_sync(doc: dict):
+    await db.clara_sync.delete_one({"id": doc["id"]})
+    clara_sync.ROOMS.close(doc["id"])
+    task = asyncio.create_task(_drop_sync_files(doc["id"], {}))
+    _ending.add(task)
+    task.add_done_callback(_ending.discard)
+
+async def _drop_sync_files(group: str, which: dict):
+    """A file whose removal fails keeps its line, so it is tried again."""
+    async for f in db.clara_sync_files.find({"group": group, **which}):
+        try:
+            await asyncio.to_thread(get_s3().delete_object, Bucket=S3_BUCKET, Key=_sync_key(group, f["name"]))
+            await db.clara_sync_files.delete_one({"_id": f["_id"]})
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"A synced file stays in the storage: {e}")
+
+def _sync_key(group: str, name: str) -> str:
+    return f"clara-sync/{group}/{name}"
+
+async def get_sync(request: Request) -> str:
+    key = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    doc = await db.clara_sync.find_one({"hash": sha256_hex(key)}) if key else None
+    user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
+    if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
+        raise HTTPException(status_code=401, detail="This key is no longer valid. Make a new one in Clara Frames")
+    return doc["id"]
+
+@api_router.post("/clara-sync/turn")
+async def sync_turn(body: SyncTurn, group: str = Depends(get_sync)):
+    """What a location tells and what it hears from the others. The answer waits until there is something new."""
+    room = clara_sync.ROOMS.of(group)
+    try:
+        room.tell(body.place, body.name, body.version, body.first, body.ready, body.leads, body.take, body.sending, body.docs,
+                  [m.model_dump() for m in body.mail])
+    except clara_sync.Refused as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return await room.wait(body.place, body.have, body.boot, body.leader, body.wait)
+
+@api_router.post("/clara-sync/leave")
+async def sync_leave(body: SyncTurn, group: str = Depends(get_sync)):
+    clara_sync.ROOMS.of(group).leave(body.place)
+    return {"ok": True}
+
+@api_router.post("/clara-sync/files/have")
+async def sync_have(body: SyncFiles, group: str = Depends(get_sync)):
+    """Which of these are in the storage."""
+    found = await db.clara_sync_files.find({"group": group, "done": True}, {"_id": 0, "name": 1}).to_list(None)
+    return {"have": sorted({f["name"] for f in found} & set(body.names))}
+
+@api_router.post("/clara-sync/files/put")
+async def sync_put(body: SyncFile, group: str = Depends(get_sync)):
+    mine = {"group": group, "name": body.name}
+    used = sum(f["size"] for f in await db.clara_sync_files.find({"group": group}, {"size": 1, "name": 1}).to_list(None) if f["name"] != body.name)
+    if used + body.size > SYNC_ROOM:
+        raise HTTPException(status_code=413, detail="The storage for this key is full")
+    await db.clara_sync_files.update_one(mine, {"$set": {**mine, "size": body.size, "done": False, "at": datetime.now(timezone.utc)}}, upsert=True)
+    url = await asyncio.to_thread(get_s3().generate_presigned_url, "put_object", ExpiresIn=6 * 3600,
+                                  Params={"Bucket": S3_BUCKET, "Key": _sync_key(group, body.name), "ContentLength": body.size})
+    return {"url": url}
+
+@api_router.post("/clara-sync/files/done")
+async def sync_done(body: SyncFile, group: str = Depends(get_sync)):
+    mine = {"group": group, "name": body.name}
+    known = await db.clara_sync_files.find_one(mine)
+    try:
+        head = known and await asyncio.to_thread(get_s3().head_object, Bucket=S3_BUCKET, Key=_sync_key(group, body.name))
+    except Exception:  # noqa: BLE001 - it did not arrive
+        head = None
+    if not head or head["ContentLength"] != known["size"]:
+        raise HTTPException(status_code=409, detail="The file did not arrive completely")
+    await db.clara_sync_files.update_one(mine, {"$set": {"done": True}})
+    return {"ok": True}
+
+@api_router.post("/clara-sync/files/get")
+async def sync_get(body: SyncFile, group: str = Depends(get_sync)):
+    if not await db.clara_sync_files.find_one({"group": group, "name": body.name, "done": True}):
+        raise HTTPException(status_code=404, detail="This file is not in the storage yet")
+    url = await asyncio.to_thread(get_s3().generate_presigned_url, "get_object", ExpiresIn=6 * 3600,
+                                  Params={"Bucket": S3_BUCKET, "Key": _sync_key(group, body.name)})
+    return {"url": url}
+
+@api_router.post("/clara-sync/files/tidy")
+async def sync_tidy(body: SyncFiles, group: str = Depends(get_sync)):
+    """Everything that is in use. What was not in use for days goes out of the storage: it is still at the locations that want it."""
+    if not body.names:
+        return {"gone": 0}
+    keep, now = set(body.names), datetime.now(timezone.utc)
+    rows = await db.clara_sync_files.find({"group": group}, {"_id": 0, "name": 1, "unused": 1}).to_list(None)
+    back = [r["name"] for r in rows if r["name"] in keep and r.get("unused")]
+    fresh = [r["name"] for r in rows if r["name"] not in keep and not r.get("unused")]
+    if back:
+        await db.clara_sync_files.update_many({"group": group, "name": {"$in": back}}, {"$unset": {"unused": 1}})
+    if fresh:
+        await db.clara_sync_files.update_many({"group": group, "name": {"$in": fresh}}, {"$set": {"unused": now}})
+    old = [r["name"] for r in rows if r["name"] not in keep and r.get("unused") and r["unused"].replace(tzinfo=timezone.utc) < now - timedelta(days=7)]
+    if old:
+        await _drop_sync_files(group, {"name": {"$in": old}})
+    return {"gone": len(old)}
+
 # ---- Which camera is live, for presenters on another device ----
 # The Studio tells it with a key of its own, that can do nothing else.
 STUDIO_KEY_PREFIX = "cfst_"
@@ -5997,6 +6167,8 @@ async def startup():
     await db.rate_limits.create_index("expires_at", expireAfterSeconds=0)
     await db.streamdeck_keys.create_index("hash")
     await db.studio_keys.create_index("hash")
+    await db.clara_sync.create_index("hash")
+    await db.clara_sync_files.create_index([("group", 1), ("name", 1)])
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
     await db.studio_pictures.create_index("at", expireAfterSeconds=60)
     await db.studio_cues.create_index([("user_id", 1), ("computer", 1), ("state", 1)])
