@@ -22,6 +22,7 @@ log = logging.getLogger("playout")
 
 TICK = 0.02
 LETTERS = "ABCD"
+USES = {"music": "Music", "jingles": "Jingles", "commercials": "Commercials", "news": "News"}     # what a player can play
 WARM = 15 * 60          # seconds ahead that sound is put in memory
 WARM_ITEMS = 6
 NEAR = 0.05             # an item is fixed this long before it starts
@@ -338,20 +339,55 @@ class Engine:
                     self.library.prepare(media, urgency)
         self.library.keep_only({*soon, *fills, *carts, *heard, emergency})
 
+    def _players(self, item) -> str:
+        """The players that may play this item. A block plays as a whole, with its jingles."""
+        players = self.conf["players"]
+        use = "news" if item.get("news") else "commercials" if item.get("ad") or item["kind"] == "commercial" else "jingles" if item["kind"] == "jingle" else "music"
+        every = LETTERS[:players["count"]]
+        return "".join(x for x, uses in zip(every, players["use"]) if use in uses or item["kind"] == "emergency") or every
+
     def _letters(self):
-        """The next four items are in the players. Each keeps its player until it is done."""
-        seen = set()
-        for i in self.items[:4]:
-            if i.get("letter") in seen:
-                i["letter"] = None
-            seen.add(i.get("letter"))
-        for i in self.items[:4]:
-            if not i.get("letter"):
+        """Which player each item is in. The next items for a player keep it until they are done."""
+        may = [self._players(i) for i in self.items]
+        first, taken = set(), {}
+        for n, (item, own) in enumerate(zip(self.items, may)):
+            if len(first) == self.conf["players"]["count"]:
+                break
+            if sum(set(may[x]) <= set(own) for x in first) < len(own):      # there is a free player for it
+                first.add(n)
+                if item.get("letter") and item["letter"] in own and item["letter"] not in taken:
+                    taken[item["letter"]] = n
+        used = {}       # player: the last item that it got
+        for n, (item, own) in enumerate(zip(self.items, may)):
+            if taken.get(item.get("letter")) != n:
                 last = LETTERS.index(self._letter)
-                i["letter"] = self._letter = next(x for x in (LETTERS[(last + n) % 4] for n in range(1, 5)) if x not in seen)
-                seen.add(i["letter"])
-        for n, i in enumerate(self.items[4:]):
-            i["letter"] = self.items[n]["letter"]
+                turn = [LETTERS[(last + x) % 4] for x in range(1, 5)]
+                free = [x for x in turn if x in own and x not in taken] if n in first else []
+                item["letter"] = free[0] if free else min((x for x in turn if x in own), key=lambda x: used.get(x, -1))
+                if n in first:
+                    taken.setdefault(item["letter"], n)
+                    self._letter = item["letter"]
+            used[item["letter"]] = n
+
+    def set_players(self, count: int = None, use: list = None):
+        """How many players the page shows, and what each one plays."""
+        with self.lock:
+            now = self.conf["players"]
+            count = now["count"] if count is None else int(count)
+            if count not in (2, 4):
+                raise Problem("Choose 2 or 4 players")
+            new = [[u for u in USES if u in one] for one in (now["use"] if use is None else use)]
+            if len(new) != 4:
+                raise Problem("Say for every player what it plays")
+            for name, label in USES.items():
+                if not any(name in one for one in new[:count]):
+                    if use is not None:
+                        raise Problem(f"{label} must play on at least one player")
+                    for one in new[:count]:     # its player is gone
+                        one.append(name)
+            self.conf["players"] = {"count": count, "use": [[u for u in USES if u in one] for one in new]}
+            config.save(self.conf)
+            self._changed()
 
     # -- the watchdog
     def event(self, kind, what, then=""):
@@ -942,7 +978,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

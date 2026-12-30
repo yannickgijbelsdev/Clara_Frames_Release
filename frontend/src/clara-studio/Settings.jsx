@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, LoaderCircle, Volume2 } from "lucide-react";
 import { act, useAnswer, useStudio, useVersion } from "./connection";
-import { Btn, Head } from "./parts";
+import { Btn, Choice, Head, LETTERS, playersOf, Tabs, USES } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
 
 const HELP = {
@@ -18,14 +18,34 @@ function Card({ name, about, value, onChange, none, windows, test }) {
     {test ? <Btn disabled={busy || (none && !value)} onClick={run}>{busy ? <LoaderCircle size={17} className="spin" /> : <Volume2 size={17} />}Test</Btn> : <span className="dim ra">On air</span>}</div>;
 }
 
-export default function Settings() {
+function Players() {
+  const { count, use } = playersOf(useStudio());
+  const all = use.slice(0, count).every((u) => u.length === USES.length);
+  const change = (n, id) => act("set_players", { use: use.map((u, i) => (i !== n ? u : u.includes(id) ? u.filter((x) => x !== id) : [...u, id])) });
+  return (
+    <section className="pane players" aria-label="Players">
+      <div className="H"><h1>Players</h1><span className="r" /><Choice value={count} options={[[2, "2 players"], [4, "4 players"]]} onChange={(n) => act("set_players", { count: n })} /></div>
+      <div className="rows">
+        <div className="R pu dim"><span />{USES.map(([id, label]) => <span key={id}>{label}</span>)}</div>
+        {LETTERS.slice(0, count).map((l, n) => <div key={l} className="R pu"><span className="row g8"><span className="B">{l}</span><b>Player {l}</b></span>
+          {USES.map(([id, label]) => <button type="button" key={id} className={`xp ${use[n].includes(id) ? "on" : ""}`} aria-pressed={use[n].includes(id)} aria-label={`${label} on player ${l}`} onClick={() => change(n, id)}>{use[n].includes(id) && <Check size={18} />}</button>)}</div>)}
+        <p className="hint">{all ? "Every player plays everything, in turns." : "What is ticked on several players takes turns."} A block of commercials or news stays on its players, with its jingles. One player can fade from one item into the next.</p>
+      </div>
+    </section>
+  );
+}
+
+export default function Settings({ tab = null }) {
+  const [page, setPage] = useState(tab || "cards");
   const { outputs, headphones, watchdog } = useStudio();
   const [cards, again] = useAnswer("devices", {}, []);
   const radio = outputs.filter((o) => o.kind === "soundcard");
   const change = (o) => (device) => (o.state === "stopped" || window.confirm(`${o.name} is silent for a moment while it changes. Go on?`)) && act("save_output", { id: o.id, device });
   return (
     <div className="page">
-      <Head title="Settings" sub={`Version ${useVersion()}`}><Btn onClick={again}>Look for sound cards again</Btn></Head>
+      <Head title="Settings" sub={`Version ${useVersion()}`}>{page === "cards" && <Btn onClick={again}>Look for sound cards again</Btn>}</Head>
+      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"]]} onChange={setPage} />
+      {page === "players" ? <Players /> :
       <div className="duo set2">
         <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
           {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}
@@ -38,7 +58,7 @@ export default function Settings() {
             const own = (cards || []).filter((c) => (c.make || c.driver) === id);
             return <div key={id} className="R dv"><b>{name}</b><span className="dim">{own.length ? own.map((c) => `${c.name}${c.driver === "asio" ? " (ASIO)" : ""}`).join(", ") : cards ? HELP[id] : ""}</span><span className="ra">{own.length ? <Check size={18} aria-label="Found" /> : <span className="dim">{cards ? "Not found" : ""}</span>}</span></div>;
           })}</div></section>
-      </div>
+      </div>}
     </div>
   );
 }

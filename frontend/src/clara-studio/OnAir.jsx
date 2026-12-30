@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, Ellipsis, Hand, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert } from "lucide-react";
 import { act, connection, say, useNow, useStudio } from "./connection";
-import { Badge, Btn, Menu, clock, kindName, left, length } from "./parts";
+import { Badge, Btn, Menu, clock, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
 import Library from "./Library";
 import Trim from "./Trim";
 
-const LETTERS = ["A", "B", "C", "D"];
+/** What a player shows: what started last on it, or else what is next for it. */
+const inPlayer = (items, letter) => { const own = items.filter((i) => i.letter === letter); return own.filter((i) => i.state === "playing").pop() || own[0]; };
 
-function Player({ letter, item, time, onStart, onMix, target }) {
-  if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="pt dim">Empty</div></div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
+function Player({ letter, use, item, time, onSettings, onStart, onMix, target }) {
+  if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="el name"><div className="pt dim">Empty</div>{use.length < USES.length && <div className="el">{USES.filter(([u]) => use.includes(u)).map(([, label]) => label).join(", ")}</div>}</div><Menu icon={Ellipsis} label={`More for player ${letter}`} options={[["What this player plays", onSettings]]} /></div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
   const playing = item.state === "playing" || item.state === "stopping";
   const emergency = item.kind === "emergency";
   const total = item.seconds - item.offset;
@@ -26,7 +27,7 @@ function Player({ letter, item, time, onStart, onMix, target }) {
         {emergency && <span className="eml">Emergency/Watchdog</span>}
         {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[
           !playing && ["Start time", onStart], !playing && ["Mix with the one before", onMix], item.media && ["Listen on headphones", () => act("preview", { media: item.media })],
-          !playing && ["Remove", () => act("remove", { id: item.id })]]} />}
+          !playing && ["Remove", () => act("remove", { id: item.id })], ["What this player plays", onSettings]]} />}
       </div>
       <div className="time n">{emergency || (live && playing) ? length(time - item.at) : live ? "Live" : left(rest)}{intro > 0 && <span className="intro">Intro {Math.ceil(intro)}</span>}</div>
       <div className="bar"><i style={{ width: `${(live || emergency ? (playing ? 1 : 0) : done) * 100}%` }} /></div>
@@ -122,7 +123,7 @@ export default function OnAir({ go }) {
     window.addEventListener("keydown", key); window.addEventListener("click", close); window.addEventListener("blur", close);
     return () => { window.removeEventListener("keydown", key); window.removeEventListener("click", close); window.removeEventListener("blur", close); };
   });
-  const shown = items.slice(0, 4);
+  const { count, use } = playersOf(state);
   const chosen = items.find((i) => i.id === start);
   const firstFree = items.find((i) => i.state === "waiting")?.id || null;
   const waits = (i, n) => n > 0 && i.state === "waiting" && !i.sure && !items[n - 1].linked;
@@ -145,9 +146,9 @@ export default function OnAir({ go }) {
   };
   return (
     <>
-      <div className="four">{LETTERS.map((l) => {
-        const item = shown.find((i) => i.letter === l);
-        return <Player key={l} letter={l} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
+      <div className="four" data-count={count}>{LETTERS.slice(0, count).map((l, n) => {
+        const item = inPlayer(items, l);
+        return <Player key={l} letter={l} use={use[n]} onSettings={() => go("settings", "players")} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
       })}</div>
       <Count state={state} time={time} />
       <div className={`duo ${library ? "with" : ""}`}>

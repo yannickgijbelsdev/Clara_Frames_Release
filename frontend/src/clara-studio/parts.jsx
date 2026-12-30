@@ -9,6 +9,12 @@ export const left = (s) => length(Math.ceil(s - 0.02));
 export const clock = (t) => { const d = new Date(t * 1000); return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
 export const dayTime = (s) => `${p2(s / 3600)}:${p2((s / 60) % 60)}`;
 export const KINDS = [["song", "Music"], ["jingle", "Jingles"], ["voice", "Voice tracks"], ["commercial", "Commercials"], ["video", "Video"], ["filler", "Fillers"], ["emergency", "Emergency"]];
+/** What a player can be set to play. */
+export const USES = [["music", "Music"], ["jingles", "Jingles"], ["commercials", "Commercials"], ["news", "News"]];
+export const LETTERS = ["A", "B", "C", "D"];
+const EVERY = { count: 4, use: LETTERS.map(() => USES.map(([id]) => id)) };
+/** The players, also of a program from before this could be set. */
+export const playersOf = (state) => state.players || EVERY;
 export const kindName = { song: "Song", jingle: "Jingle", voice: "Voice track", commercial: "Commercial", video: "Video", filler: "Filler", emergency: "Emergency music", live: "Live", news: "News" };
 
 export const Btn = ({ primary, round, className = "", ...props }) => <button type="button" className={`${round ? "ib" : "btn"} ${primary ? "pri" : ""} ${className}`} {...props} />;

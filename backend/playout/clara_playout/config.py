@@ -24,6 +24,7 @@ DEFAULTS = {
     "news": {"source": {"kind": "", "host": "", "port": 22, "user": "", "password": "", "folder": "", "files": "*", "key": ""},     # see news.py
              "title": "News", "hours": 3, "one": True, "silence": 1.0, "last": "weather", "bed": -16, "sounds": {"open": "", "between": "", "close": ""}, "times": [],
              "parts": [{"id": "news", "name": "News", "words": "", "beds": []}, {"id": "weather", "name": "Weather", "words": "weer, weather", "beds": []}]},
+    "players": {"count": 4, "use": [["music", "jingles", "commercials", "news"]] * 4},      # what each player on the page plays, A to D
     "presets": {},      # own sound processing: name -> settings
     "rules": {"artist_minutes": 90, "song_hours": 4},
 }
