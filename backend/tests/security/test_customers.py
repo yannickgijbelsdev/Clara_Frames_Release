@@ -166,7 +166,7 @@ def test_every_page_works_for_somebody_of_a_customer(api, boss):
         for route in every_route():
             if rights_of(route) in server.MEMBER_RIGHTS[role] and "GET" in route.methods and "{" not in route.path:
                 r = c.get(route.path, params={"workspace_id": ws}, follow_redirects=False)
-                assert r.status_code in (200, 204) or r.headers.get("location") == server.STUDIO_INSTALLER, route.path
+                assert r.status_code in (200, 204) or r.headers.get("location") in (server.STUDIO_INSTALLER, server.CLARA_STUDIO_INSTALLER), route.path
 
 
 def test_every_collection_has_a_place():
