@@ -337,6 +337,8 @@ class News:
                 time.sleep(2)
                 same = {r[1:] for r in rows}
                 rows = [r for r in self._choose(place.list(), start) if r[1:] in same]
+                if not rows:    # the bulletin of before stays until the new one is complete
+                    raise Problem("The recording is still being written")
             for row in rows:
                 target = self._file(row)
                 if target.exists():

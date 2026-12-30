@@ -162,6 +162,20 @@ def test_the_bulletin_is_in_the_playlist_at_its_time_and_takes_the_latest(e):
     e.refresh_news()
     again = [i for i in e.items if i.get("news")]
     assert len(again) == 1 and again[0]["id"] == found[0]["id"] and again[0]["media"] != first
+    # The next recording is still being written: what was there stays, on the same place.
+    grows, busy = e.root / "news" / "three.wav", threading.Event()
+
+    def write():
+        while not busy.wait(0.05):
+            with open(grows, "ab") as f:
+                f.write(bytes(4800))
+    for name in "one.wav", "two.wav":
+        (e.root / "news" / name).unlink()
+    threading.Thread(target=write, daemon=True).start()
+    wait(grows.exists)
+    e.refresh_news()
+    busy.set()
+    assert "being written" in e.state()["news"]["status"]["error"] and [(i["id"], i["media"]) for i in e.items if i.get("news")] == [(found[0]["id"], again[0]["media"])]
     # The server is gone: what was there stays.
     connect(e, port=1)
     e.refresh_news()

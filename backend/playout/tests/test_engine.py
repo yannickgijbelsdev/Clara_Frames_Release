@@ -66,7 +66,7 @@ def test_plays_through_and_stops_without_an_arrow(studio, home):
     e.add([ids["one"], ids["two"], ids["three"]])
     e.link(item(e, "two")["id"], False)
     warm(e)
-    assert [i["letter"] for i in e.state()["items"]] == ["A", "B", "C"]
+    wait(lambda: [i["letter"] for i in e.state()["items"]] == ["A", "B", "C"])
     e.play()
     assert item(e, "one")["state"] in ("playing", "waiting")
     wait(lambda: (item(e, "two") or {}).get("state") == "playing", 4)
