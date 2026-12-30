@@ -1,5 +1,5 @@
 import {
-  Activity, Building2, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, MonitorPlay,
+  Activity, Building2, CircleHelp, Clapperboard, Database, Disc3, FileText, Image as ImageIcon, Inbox, LayoutDashboard, ListMusic, MonitorPlay,
   Package, Palette, PanelTop, RadioTower, Tv, Type, Users, Workflow,
 } from "lucide-react";
 import ElgatoIcon from "./ElgatoIcon";
@@ -27,6 +27,7 @@ const allGroups = (user) => [
     { to: "/timeline", label: "Timeline", icon: Activity },
     { to: "/screens", label: "Screens", icon: Tv },
     { to: "/studio", label: "Studio", icon: RadioTower },
+    { to: "/clara-studio", label: "Clara Studio", icon: ListMusic },
     { to: "/stream-deck", label: "Stream Deck", icon: ElgatoIcon },
   ],
   [

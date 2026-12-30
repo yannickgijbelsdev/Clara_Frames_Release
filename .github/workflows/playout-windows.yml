@@ -1,0 +1,85 @@
+# Builds the installer of Clara Studio (the radio automation) on a real Windows machine, installs it there, tests it and removes it again.
+# From main it becomes the download on the Clara Studio page. This release is never "latest": that one belongs to Clara Frames Studio.
+name: Clara Studio on Windows
+on:
+  push:
+    paths: ["backend/playout/**", "frontend/src/clara-studio/**", ".github/workflows/playout-windows.yml"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend/playout
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the installer
+        run: |
+          installer\build.ps1 | Tee-Object built.txt
+          "::notice title=Installer::$((Get-Content built.txt | Select-Object -Last 1))"
+      - name: Install
+        run: |
+          foreach ($time in 1, 2) {    # the second time over the first one, as an update
+            $p = Start-Process installer\out\Clara-Studio-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /LOG=install.log" -Wait -PassThru
+            if ($p.ExitCode) { Get-Content install.log -Tail 30; throw "The installer stopped with $($p.ExitCode)" }
+          }
+          foreach ($folder in "Programs", "Desktop") {
+            if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath($folder)) "Clara Studio.lnk"))) { throw "No shortcut in $folder" }
+          }
+      - name: Test
+        run: |
+          $env:CLARA_PLAYOUT_APP = "$env:LOCALAPPDATA\Programs\Clara Studio"
+          $python = "$env:CLARA_PLAYOUT_APP\python\python.exe"
+          installer\uv\uv.exe pip install --quiet --python $python --system pytest pytest-timeout pillow
+          & $python -m pytest tests -q -rA 2>&1 | Tee-Object out.txt
+          $code = $LASTEXITCODE
+          $text = ((Select-String -Path out.txt -Pattern "^(E  |On air again|FAILED|PASSED|ERROR|WARNING|SKIPPED|\d+ (passed|failed))" | Select-Object -Last 70 | ForEach-Object { $_.Line }) -join "%0A")
+          if ($code) { "::error title=Tests::$text" } else { "::notice title=Tests::$text" }
+          exit $code
+      - name: Remove
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Clara Studio"
+          Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { Get-ChildItem $app -Recurse | Select-Object -First 20 FullName; throw "Files stay behind" }
+      - name: Keep the installer and the picture of the window
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clara-studio
+          path: |
+            backend/playout/installer/out/*.exe
+            backend/playout/window.png
+          if-no-files-found: ignore
+          retention-days: 7
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clara-studio
+          path: studio
+      - name: Put it online
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/playout/clara_playout/__init__.py)
+          file=$(find studio -name Clara-Studio-Setup.exe)
+          if gh release view clara-studio > /dev/null 2>&1; then
+            gh release upload clara-studio "$file" --clobber
+            gh release edit clara-studio --title "Clara Studio $version" --latest=false
+          else
+            gh release create clara-studio "$file" --target "$GITHUB_SHA" --latest=false --title "Clara Studio $version" \
+              --notes "Installer for Windows 10 and 11. Download it on the Clara Studio page of Clara Frames."
+          fi

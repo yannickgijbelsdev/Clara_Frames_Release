@@ -88,7 +88,7 @@ class Server:
     async def alive(self, request):
         self._check(request)
         ok = self.engine.alive()
-        state = {"version": __version__, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
+        state = {"version": __version__, "pages": len(self.clients), "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
                  any(i.get("started") is not None for i in self.engine.items)}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)
 

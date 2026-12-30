@@ -1,0 +1,67 @@
+"""The window of the program on Windows. The engine is another process, so nothing that happens here can stop the sound."""
+import ctypes
+import logging
+from pathlib import Path
+
+from .config import PORT
+from .supervisor import START, Supervisor
+
+log = logging.getLogger("playout")
+
+TITLE = "Clara Studio"
+APP_ID = "Koodh.ClaraStudio"
+WAIT = """<body style="margin:0;height:100vh;display:grid;place-items:center;background:#141516;color:#a3a5aa;
+font:16px 'Segoe UI',sans-serif;text-align:center"><div>%s</div></body>"""
+
+
+def _show_running():
+    """A second start brings the window of the first one to the front."""
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    window = user32.FindWindowW(None, TITLE)
+    if window:
+        window = ctypes.c_void_p(window)
+        if user32.IsIconic(window):
+            user32.ShowWindow(window, 9)    # SW_RESTORE
+        user32.SetForegroundWindow(window)
+
+
+def run():
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW(None, False, "Local\\" + APP_ID)      # Windows takes it back when this process ends
+    if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
+        return _show_running()
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)     # its own icon in the taskbar
+    supervisor = Supervisor()
+    supervisor.start()
+    try:
+        _window(supervisor)
+    except Exception:  # noqa: BLE001 - the radio must also work on a computer that cannot draw the window
+        log.exception("The window does not open")
+        ctypes.windll.user32.MessageBoxW(None, f"Clara Studio is running, but its window cannot open. Go to http://127.0.0.1:{PORT} in a browser.\n\n"
+                                               "Press OK to stop Clara Studio.", TITLE, 0x40)
+    finally:
+        supervisor.stop()
+
+
+def _window(supervisor):
+    import webview
+
+    window = webview.create_window(TITLE, html=WAIT % "Clara Studio starts", width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
+
+    def follow():
+        if not supervisor.ready.wait(START + 15):
+            window.load_html(WAIT % "Clara Studio does not start. Restart the computer.<br><br>Does it not help? Then install Clara Studio again.")
+            return
+        window.load_url(f"http://127.0.0.1:{PORT}/")
+        while not window.events.closed.wait(0.5):
+            window.confirm_close = supervisor.on_air    # only then a question before it closes
+
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    webview.start(follow, gui="edgechromium", private_mode=False, storage_path=str(_storage()), icon=str(Path(__file__).parent / "clara.ico"),
+                  localization={"global.quitConfirmation": "Clara Studio is on air. Closing it stops the radio and every stream. Close it?"})
+
+
+def _storage() -> Path:
+    from .config import home
+    return home() / "window"

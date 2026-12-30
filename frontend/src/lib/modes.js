@@ -7,7 +7,7 @@ export const MODES = {
   operator: {
     label: "Operator", hint: "Runs the broadcast: cameras, sound, outputs, flows and every source.",
     home: "/operator", rights: ["messages", "view", "air", "studio"],
-    pages: ["/operator", "/shows", "/timeline", "/screens", "/stream-deck", "/messages"],
+    pages: ["/operator", "/clara-studio", "/shows", "/timeline", "/screens", "/stream-deck", "/messages"],
   },
   editor: {
     label: "Editor", hint: "Makes and changes scenes, overlays, flows, forms and assets.",

@@ -1,4 +1,5 @@
 import "@/App.css";
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { WorkspaceProvider } from "@/context/WorkspaceContext";
@@ -39,6 +40,8 @@ import Help from "@/pages/Help";
 import Settings from "@/pages/Settings";
 import Users from "@/pages/Users";
 import Customers from "@/pages/Customers";
+
+const ClaraStudio = lazy(() => import("@/pages/ClaraStudio"));
 
 function Protected({ children }) {
   const { user } = useAuth();
@@ -85,6 +88,7 @@ function App() {
               <Route path="/f/:token" element={<PublicForm />} />
               {/* public/engine/tv.js is already on its way to the TV page */}
               <Route path="/tv" element={null} />
+              <Route path="/clara-studio" element={<Protected><Suspense fallback={null}><ClaraStudio /></Suspense></Protected>} />
               <Route element={<Protected><Shell /></Protected>}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/scenes" element={<Scenes />} />

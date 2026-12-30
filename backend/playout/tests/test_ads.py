@@ -100,7 +100,7 @@ def test_a_block_between_two_songs_stays_near_its_time(e):
     wait(lambda: any(i["ad"] for i in e.state()["items"]))
 
     def where():
-        return next(i for i in e.state()["items"] if i["part"] == "in" and i["sure"])
+        return next((i for i in e.state()["items"] if i["part"] == "in" and i["sure"]), {"at": 0})
     wait(lambda: abs(where()["at"] - at.timestamp()) <= 31)
     assert where()["hard"] is None and where()["short"] == 0
     waiting = [i for i in e.state()["items"] if i["state"] == "waiting" and not i["ad"]]

@@ -4211,6 +4211,13 @@ async def studio_version(user: dict = Depends(allow("studio"))):
 async def studio_download(user: dict = Depends(allow("studio"))):
     return RedirectResponse(STUDIO_INSTALLER, status_code=302)
 
+# Clara Studio, the radio automation: another program, with an installer of its own.
+CLARA_STUDIO_INSTALLER = "https://github.com/yannickgijbelsdev/Clara_Frames_Release/releases/download/clara-studio/Clara-Studio-Setup.exe"
+
+@api_router.get("/clara-studio/download")
+async def clara_studio_download(user: dict = Depends(allow("studio"))):
+    return RedirectResponse(CLARA_STUDIO_INSTALLER, status_code=302)
+
 # ---- Which camera is live, for presenters on another device ----
 # The Studio tells it with a key of its own, that can do nothing else.
 STUDIO_KEY_PREFIX = "cfst_"
