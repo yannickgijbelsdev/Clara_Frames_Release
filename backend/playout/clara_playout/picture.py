@@ -333,9 +333,15 @@ class Picture:
 
 
 def main():
-    # Only messages go to the engine. What a driver prints goes elsewhere.
-    out = os.fdopen(os.dup(1), "wb")
-    os.dup2(2, 1)
+    # Only messages go to the engine. What a driver prints goes elsewhere. And no driver finds the pipe of the orders: on Windows
+    # a DLL that asks what stdin is, waits until the read of `listen` is done, which can take forever.
+    read, out = os.fdopen(os.dup(0), "rb"), os.fdopen(os.dup(1), "wb")
+    nothing = os.open(os.devnull, os.O_RDWR)
+    os.dup2(nothing, 0)
+    try:
+        os.dup2(2, 1)
+    except OSError:     # the window of Windows has no stderr
+        os.dup2(nothing, 1)
     lock = threading.Lock()
 
     def send(kind: bytes, data: bytes):
@@ -349,7 +355,6 @@ def main():
         import ctypes
         ctypes.windll.winmm.timeBeginPeriod(1)
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)      # the screen stays on
-    read = sys.stdin.buffer
     first = unpack(read)
     if not first:
         return
