@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import __version__
 from .config import home
 
 log = logging.getLogger("playout")
@@ -95,20 +96,20 @@ def _data(name: str, kind: str) -> str:
 
 def page(title: str) -> str:
     """The page that is in the window until the real one can be shown. It works without the engine."""
-    return PAGE.replace("%FONT%", _data("geist.woff2", "font/woff2")).replace("%MARK%", _data("mark.png", "image/png")).replace("%TITLE%", html.escape(title))
+    return PAGE.replace("%FONT%", _data("geist.woff2", "font/woff2")).replace("%MARK%", _data("mark.png", "image/png")).replace("%TITLE%", html.escape(title)).replace("%VERSION%", __version__)
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 @font-face{font-family:G;src:url("%FONT%") format("woff2");font-weight:100 900}
 *{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;background:#141516;color:#f2f2f3;font:400 16px/1.35 G,"Segoe UI",sans-serif;user-select:none;cursor:default}
-main{width:460px;max-width:90vw}header{display:flex;align-items:center;gap:16px;margin:0 0 30px 20px;font-size:28px;font-weight:600;letter-spacing:-.02em}header img{height:32px}
+main{width:460px;max-width:90vw}header{display:flex;align-items:center;gap:16px;margin:0 0 30px 20px;font-size:28px;font-weight:600;letter-spacing:-.02em}header img{height:32px}small{margin:0 20px 0 auto;font-size:15px;font-weight:400;letter-spacing:0;color:#a3a5aa}
 ul{list-style:none;margin:0;padding:12px;background:#1f2022;border-radius:28px}li{display:grid;grid-template-columns:22px auto minmax(0,1fr);gap:14px;align-items:center;height:46px;padding:0 14px;color:#6c6e74}
 li.busy,li.ok,li.bad{color:#f2f2f3}li span{color:#a3a5aa;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 i{width:20px;height:20px;border-radius:50%;border:2px solid #3a3c40}.busy i{border-top-color:#f2f2f3;animation:t .8s linear infinite}@keyframes t{to{transform:rotate(1turn)}}
 .ok i{background:#f2f2f3;border-color:#f2f2f3;position:relative}.ok i:after{content:"";position:absolute;left:5px;top:1.5px;width:4px;height:8px;border:solid #17181a;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .bad i{border-color:#a3a5aa;position:relative}.bad i:after{content:"!";position:absolute;inset:0;font:700 12px/16px G,sans-serif;text-align:center;color:#f2f2f3}
 p{color:#a3a5aa;margin:22px 20px 0;min-height:44px}
-</style></head><body><main><header><img src="%MARK%" alt="">%TITLE%</header><ul role="status"></ul><p></p></main><script>
+</style></head><body><main><header><img src="%MARK%" alt="">%TITLE%<small>Version %VERSION%</small></header><ul role="status"></ul><p></p></main><script>
 function show(rows, note){const ul=document.querySelector("ul");
 while(ul.children.length<rows.length){const li=document.createElement("li");li.append(document.createElement("i"),document.createElement("b"),document.createElement("span"));li.children[1].style.fontWeight=500;ul.append(li)}
 rows.forEach((r,n)=>{const li=ul.children[n];if(li.className!==r.state)li.className=r.state;li.children[1].textContent=r.name;li.children[2].textContent=r.text});

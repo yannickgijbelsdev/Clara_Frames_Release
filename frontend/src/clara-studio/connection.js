@@ -118,6 +118,7 @@ export function useConnection() {
   return useSyncExternalStore(subscribe, () => connection.view);
 }
 export const useStudio = () => useSyncExternalStore(subscribe, () => connection.view).state;
+export const useVersion = () => useSyncExternalStore(subscribe, () => connection.view).version;
 export const useMeters = (id) => useSyncExternalStore(subscribeMeters, () => connection.meters)[id];
 
 /** The exact time, drawn again when the shown second changes. */

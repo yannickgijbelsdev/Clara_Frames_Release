@@ -122,4 +122,4 @@ def test_the_start_shows_what_it_loads(folder):
     finally:
         s.stop()
     page = starting.page("<GRK>")
-    assert "&lt;GRK&gt;" in page and "%TITLE%" not in page
+    assert "&lt;GRK&gt;" in page and "Version 1." in page and "%TITLE%" not in page

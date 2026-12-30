@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, LoaderCircle, Volume2 } from "lucide-react";
-import { act, useAnswer, useStudio } from "./connection";
+import { act, useAnswer, useStudio, useVersion } from "./connection";
 import { Btn, Head } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
 
@@ -25,7 +25,7 @@ export default function Settings() {
   const change = (o) => (device) => (o.state === "stopped" || window.confirm(`${o.name} is silent for a moment while it changes. Go on?`)) && act("save_output", { id: o.id, device });
   return (
     <div className="page">
-      <Head title="Settings"><Btn onClick={again}>Look for sound cards again</Btn></Head>
+      <Head title="Settings" sub={`Version ${useVersion()}`}><Btn onClick={again}>Look for sound cards again</Btn></Head>
       <div className="duo set2">
         <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
           {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}
