@@ -12,6 +12,7 @@ from clara_studio import processing
 from . import config, plan as planning
 from .clock import RATE, Clock
 from .config import Problem
+from .editions import Editions
 from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
@@ -51,6 +52,7 @@ class Engine:
         self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
         self.routing = Routing(self)
         self.scheduler = self.planner = self.news = None
+        self.editions = Editions(self)
         self._letter = "D"          # the player that got the last item
         self._action = None
         self._dirty = self._unsaved = True
@@ -72,6 +74,7 @@ class Engine:
         from .scheduler import Scheduler
         self.clock.start()
         self.library.start()
+        self.editions.start()
         self.scheduler, self.planner, self.news = Scheduler(self), Ads(self), News(self)
         if any(i.get("started") for i in self.items):
             self.event("crash", "Clara Studio started again", "It went on where the programme should be")
@@ -100,6 +103,7 @@ class Engine:
             o.stop()
         self.routing.stop()
         self.library.stop()
+        self.editions.stop()
         self.clock.stop()
         self._save()
 
@@ -886,6 +890,8 @@ class Engine:
             return getattr(self.news, name)
         if name in ("set_link", "save_bus", "remove_bus", "save_input", "remove_input") and self.__dict__.get("routing"):
             return getattr(self.routing, name)
+        if name in ("save_edition", "open_edition", "remove_edition") and self.__dict__.get("editions"):
+            return getattr(self.editions, name)
         raise AttributeError(name)
 
     # -- what the page shows
@@ -904,7 +910,7 @@ class Engine:
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),

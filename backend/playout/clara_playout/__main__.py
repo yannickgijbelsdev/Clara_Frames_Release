@@ -1,8 +1,10 @@
 import asyncio
 import logging
 import logging.handlers
+import os
 import sys
 
+from . import editions
 from .config import PORT, home
 
 
@@ -37,6 +39,10 @@ async def _serve():
 
 
 def main():
+    if not PORT:
+        return      # this edition was removed
+    # One that is there already (another edition, or GStreamer on this computer) makes GStreamer add its folder in a way that Python does not find.
+    os.environ.pop("GST_PYTHONPATH_1_0", None)
     if sys.argv[1:] == ["serve"]:
         _log("engine.log")
         if sys.platform == "win32":
@@ -51,6 +57,7 @@ def main():
     from .supervisor import Supervisor
     supervisor = Supervisor()
     supervisor.start()
+    editions.open_others()
     print(f"Clara Studio is running: http://127.0.0.1:{PORT}", flush=True)
     try:
         while True:

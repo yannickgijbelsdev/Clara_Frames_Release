@@ -11,6 +11,7 @@ import News from "./News";
 import Settings from "./Settings";
 import MixEditor from "./MixEditor";
 import Outputs from "./Outputs";
+import Editions from "./Editions";
 import mark from "./mark.png";
 import "./style.css";
 
@@ -30,7 +31,7 @@ function Studio({ back }) {
     <>
       <header className="top">
         {back && <button type="button" className="ib" aria-label="Back to Clara Frames" onClick={back}><ArrowLeft size={18} /></button>}
-        <div className="logo"><img src={mark} alt="" />Clara Studio</div>
+        <Editions />
         <nav className="tabs">{PAGES.map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
         <span className="r" />
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
@@ -57,7 +58,7 @@ export default function ClaraStudio({ back, download }) {
   }, []);
   return (
     <div className="cs">
-      {state ? <Studio back={back} /> : slow && (
+      {state ? <Studio key={state.edition} back={back} /> : slow && (
         <div className="hello"><img src={mark} alt="" /><h1>{download ? "Clara Studio runs on your computer" : "Clara Studio starts"}</h1>
           {download && <><p className="dim">Open the program on this computer. This page then connects by itself. It plays on when you close the browser.</p>
             <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn pri" href={download}><Download size={17} />Download for Windows</a></div></>}</div>)}

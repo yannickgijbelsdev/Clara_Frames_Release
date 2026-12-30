@@ -1,5 +1,6 @@
 """Reads files: decodes them to plain sound in advance, and finds how loud they are and where they start and end."""
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -21,7 +22,7 @@ PEAKS = 50          # points per second of the drawing
 def decode(path: Path, target: Path, stop=lambda: False) -> dict:
     """The sound of a file as 16 bit stereo. Gives its tags. Raises RuntimeError with a readable reason."""
     from clara_studio.gst import Gst, quote
-    part = target.with_suffix(".part")
+    part = target.with_suffix(f".{os.getpid()}.part")      # another edition can be busy with the same file
     pipeline = Gst.parse_launch(
         f'filesrc location={quote(path)} ! decodebin name=d expose-all-streams=false caps="audio/x-raw(ANY)" '
         f"d. ! queue ! audioconvert ! audioresample quality=8 ! audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved ! "
@@ -58,7 +59,12 @@ def decode(path: Path, target: Path, stop=lambda: False) -> dict:
             part.unlink()
     if not part.exists():
         raise RuntimeError("This file has no sound")
-    part.replace(target)
+    try:
+        part.replace(target)
+    except OSError:     # Windows: another edition was first and plays it already
+        part.unlink(missing_ok=True)
+        if not target.exists():
+            raise
     return tags
 
 

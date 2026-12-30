@@ -5,7 +5,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-PORT = 47810
+FIRST_PORT = 47810
+MAIN = "main"
+EDITION = os.environ.get("CLARA_PLAYOUT_EDITION") or MAIN      # several can run on one computer, see editions.py
 OUTPUT_KINDS = ("soundcard", "icecast")
 DEFAULTS = {
     "mode": "auto",
@@ -30,7 +32,7 @@ class Problem(ValueError):
     """Something the user can read and solve."""
 
 
-def home() -> Path:
+def root() -> Path:
     if os.environ.get("CLARA_PLAYOUT_HOME"):
         return Path(os.environ["CLARA_PLAYOUT_HOME"])
     if sys.platform == "win32":     # not "Clara Studio": that folder belongs to Clara Frames Studio
@@ -38,6 +40,32 @@ def home() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/Clara Playout"
     return Path.home() / ".local/share/clara-playout"
+
+
+def home(edition: str = EDITION) -> Path:
+    """The folder of one edition. The first one has the folder that was there before the others."""
+    return root() if edition == MAIN else root() / "editions" / edition
+
+
+def music() -> Path:
+    """Where the database is: of this edition alone, or the one of the first edition."""
+    return home() if any(e["id"] == EDITION and e["own"] for e in editions()) else root()
+
+
+def editions() -> list:
+    """The first one is always there."""
+    rows = read(root() / "editions.json", [])
+    if not any(e["id"] == MAIN for e in rows):
+        rows.insert(0, {"id": MAIN, "name": "Clara Studio", "port": FIRST_PORT, "own": False, "start": False})
+    return rows
+
+
+def save_editions(rows: list):
+    write(root() / "editions.json", rows)
+
+
+def name() -> str:
+    return next((e["name"] for e in editions() if e["id"] == EDITION), "Clara Studio")
 
 
 def allowed_origins() -> set:
@@ -76,8 +104,13 @@ def load() -> dict:
     saved = read(home() / "config.json", {})
     conf = {**json.loads(json.dumps(DEFAULTS)), **{k: v for k, v in saved.items() if k in DEFAULTS}}
     conf["watchdog"] = {**DEFAULTS["watchdog"], **conf["watchdog"], "on": {**DEFAULTS["watchdog"]["on"], **conf["watchdog"].get("on", {})}}
+    if EDITION != MAIN and "schedule" not in saved:
+        conf["schedule"] = ""      # the programme on the website is that of the first one
     return conf
 
 
 def save(conf: dict):
     write(home() / "config.json", conf)
+
+
+PORT = next((e["port"] for e in editions() if e["id"] == EDITION), 0)      # 0: this edition was removed

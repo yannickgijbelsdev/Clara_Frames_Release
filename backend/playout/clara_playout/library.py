@@ -13,7 +13,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from . import sound
-from .config import Problem, home
+from .config import EDITION, Problem, home, music
 
 log = logging.getLogger("playout")
 
@@ -27,21 +27,32 @@ IN_MEMORY = 20 * 60     # seconds. Longer files are read from the disk while the
 
 
 class Library:
-    def __init__(self, folder: Path = None):
-        self.folder = folder or home()
+    def __init__(self, folder: Path = None, own: Path = None):
+        """`folder` has the media, also of other editions. `own` has what was on air and the planning of this one."""
+        own = own or folder or home()
+        self.folder = folder or music()
+        own.mkdir(parents=True, exist_ok=True)
         self.files, self.cache = self.folder / "media", self.folder / "sound"
         for f in (self.files, self.cache):
             f.mkdir(parents=True, exist_ok=True)
         for f in self.cache.glob("*.part"):
-            f.unlink(missing_ok=True)
+            try:
+                if f.stat().st_mtime < time.time() - 600:   # else another edition is busy with it
+                    f.unlink(missing_ok=True)
+            except OSError:
+                pass
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.folder / "library.db", check_same_thread=False)
+        self._db = sqlite3.connect(own / "library.db", check_same_thread=False, timeout=15)
         self._db.row_factory = sqlite3.Row
-        self._db.executescript("""
-            PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
-            CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
+        # A shared table is found by its name alone, because the own database then has no table with that name.
+        self.shared = "main" if own == self.folder else "music"
+        if self.shared == "music":
+            self._db.execute("ATTACH ? AS music", (str(self.folder / "library.db"),))
+        self._db.executescript(f"""
+            PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA {self.shared}.journal_mode=WAL; PRAGMA {self.shared}.synchronous=NORMAL;
+            CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
-              gain REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB);
+              gain REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
             CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
@@ -55,11 +66,13 @@ class Library:
         self._stop = threading.Event()
         self.on_change = lambda: None
         self.version = 0
+        self._seen = self._others()
 
     def start(self):
         for row in self._all("SELECT id FROM media WHERE state='new'"):
             self.prepare(row["id"], 5)
         threading.Thread(target=self._work, name="library", daemon=True).start()
+        threading.Thread(target=self._look, name="library-others", daemon=True).start()
 
     def stop(self):
         self._stop.set()
@@ -72,6 +85,20 @@ class Library:
     def _do(self, sql, *args):
         with self._lock, self._db:
             self._db.execute(sql, args)
+
+    def _others(self) -> int:
+        """Another number as soon as another edition changed the database."""
+        return self._all(f"PRAGMA {self.shared}.data_version")[0]["data_version"]
+
+    def _look(self):
+        while not self._stop.wait(1):
+            try:
+                seen = self._others()
+            except sqlite3.Error:
+                continue
+            if seen != self._seen:
+                self._seen = seen
+                self._changed()
 
     def _changed(self):
         self.version += 1
@@ -98,8 +125,9 @@ class Library:
         return {"rows": rows, "total": self._all(f"SELECT COUNT(*) n FROM media WHERE {where}", *args)[0]["n"],
                 "categories": [r["category"] for r in self._all("SELECT DISTINCT category FROM media WHERE kind=? AND category<>'' ORDER BY 1", kind or "song")]}
 
-    def of_kind(self, kind: str) -> list:
-        return self._all("SELECT id,added FROM media WHERE kind=?", kind)
+    def of_kind(self, kind: str, owner: str = EDITION) -> list:
+        """What one edition made itself."""
+        return self._all("SELECT id,added FROM media WHERE kind=? AND owner=?", kind, owner)
 
     def busy(self) -> int:
         return self._all("SELECT COUNT(*) n FROM media WHERE state='new'")[0]["n"]
@@ -115,8 +143,8 @@ class Library:
         if not title:   # the name of the file, until the tags are read
             left, dash, right = stem.partition(" - ")
             artist, title = (artist or re.sub(r"^\d+\s+", "", left), right) if dash else (artist, stem)
-        self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state) VALUES (?,?,?,?,?,?,?,'new')",
-                 media, str(path), title[:200], artist[:200], kind, str(category)[:60], time.time())
+        self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner) VALUES (?,?,?,?,?,?,?,'new',?)",
+                 media, str(path), title[:200], artist[:200], kind, str(category)[:60], time.time(), EDITION)
         self.prepare(media, 5)
         self._changed()
         return media
@@ -143,7 +171,10 @@ class Library:
         except OSError:     # Windows, while it is read: it goes when room is needed
             pass
         if Path(row["path"]).parent == self.files:      # only our own copy, never a file of the user
-            Path(row["path"]).unlink(missing_ok=True)
+            try:
+                Path(row["path"]).unlink(missing_ok=True)
+            except OSError:     # Windows, while another edition reads it
+                log.warning("%s stays on the disk", row["path"])
         self._changed()
 
     def wave(self, media: str) -> bytes:

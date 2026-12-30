@@ -11,7 +11,7 @@ from pathlib import Path
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from . import __version__
-from .config import PORT, Problem, allowed_origins
+from .config import EDITION, PORT, Problem, allowed_origins
 from .engine import Engine
 
 log = logging.getLogger("playout")
@@ -24,7 +24,7 @@ COMMANDS = {
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
-    "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card"}
+    "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition"}
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
@@ -90,7 +90,7 @@ class Server:
     async def alive(self, request):
         self._check(request)
         ok = self.engine.alive()
-        state = {"version": __version__, "pages": len(self.clients), "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
+        state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
                  any(i.get("started") is not None for i in self.engine.items)}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)
 

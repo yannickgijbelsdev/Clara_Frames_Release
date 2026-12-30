@@ -73,7 +73,7 @@ Type: filesandordirs; Name: "{app}\clara_playout"
 function Closed: Boolean;
 begin
   Result := True;
-  while FindWindowByWindowName('{#Name}') <> 0 do
+  while CheckForMutexes('Koodh.ClaraStudio') do
     if SuppressibleMsgBox(CustomMessage('Running'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin
       Result := False;

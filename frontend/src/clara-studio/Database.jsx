@@ -7,6 +7,8 @@ import { useSearch } from "./AddDialog";
 const seconds = (v) => v.toFixed(2);
 
 function MediaDialog({ media, onClose }) {
+  const { editions } = useStudio();
+  const shared = editions.length > 1 && !editions.find((e) => e.here).own;
   const [form, setForm] = useState(media);
   const [wave] = useAnswer("wave", { media: media.id }, [media.id]);
   const [point, setPoint] = useState("cue_in");
@@ -23,7 +25,7 @@ function MediaDialog({ media, onClose }) {
     const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro", "gain"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
     if (await act("update_media", { media: media.id, ...changes })) onClose();
   };
-  const remove = async () => { if (window.confirm(`Remove "${media.title}" from the database?`) && (await act("remove_media", { media: media.id })) !== undefined) onClose(); };
+  const remove = async () => { if (window.confirm(`Remove "${media.title}" from the database?${shared ? " Other editions that share it lose it too." : ""}`) && (await act("remove_media", { media: media.id })) !== undefined) onClose(); };
   return (
     <Dialog wide title={media.title} sub={[media.artist, length(media.seconds), media.lufs != null && `${media.lufs} LUFS`].filter(Boolean).join(", ")} onClose={onClose}>
       <div className="wbox" ref={box} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); place(e); }} onPointerMove={(e) => e.buttons && place(e)}>

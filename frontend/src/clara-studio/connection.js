@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 // Clara Studio runs on this computer. This page is its remote control, in the program itself and in Clara Frames.
-export const HOST = "127.0.0.1:47810";
+// Every edition on this computer has its own port. The window of an edition always stays with its own.
+const FIRST = 47810;
+const own = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost" ? Number(window.location.port) : 0;
+export const inWindow = own >= FIRST && own < FIRST + 100;
 const RETRY_MS = 1000;
+const GIVE_UP = 8; // tries before the page looks for another edition that is open
+const stored = (() => { try { return JSON.parse(localStorage.getItem("clara-studio-editions")) || {}; } catch { return {}; } })();
+const store = (change) => { Object.assign(stored, change); try { localStorage.setItem("clara-studio-editions", JSON.stringify(stored)); } catch { /* private window */ } };
 
 class Connection {
   view = { status: "connecting", state: null, version: null };
@@ -12,6 +18,8 @@ class Connection {
   listeners = new Set();
   meterListeners = new Set();
   users = 0;
+  port = inWindow ? own : stored.port || FIRST;
+  failed = GIVE_UP; // the first time it does not wait
   count = 0;
 
   set(change) {
@@ -32,15 +40,41 @@ class Connection {
     };
   }
 
+  /** Another edition, in the browser. */
+  use(port) {
+    clearTimeout(this.retry);
+    const old = this.ws;
+    this.ws = null;
+    old?.close();
+    this.lost();
+    this.port = port;
+    this.failed = -GIVE_UP; // it may still have to start
+    this.meters = {};
+    this.set({ status: "connecting", state: null });
+    this.connect();
+  }
+
+  lost() {
+    this.waiting.forEach(({ reject }) => reject(new Error("The connection with Clara Studio was lost")));
+    this.waiting.clear();
+  }
+
+  next() {
+    this.failed += 1;
+    if (inWindow || this.failed < GIVE_UP) return;
+    const ports = [...new Set([FIRST, ...(stored.ports || [])])];
+    this.port = ports[(ports.indexOf(this.port) + 1) % ports.length];
+  }
+
   connect() {
-    const ws = new WebSocket(`ws://${HOST}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
     this.ws = ws;
     ws.onmessage = ({ data }) => this.onMessage(JSON.parse(data));
     ws.onclose = () => {
       if (this.ws !== ws) return;
-      this.waiting.forEach(({ reject }) => reject(new Error("The connection with Clara Studio was lost")));
-      this.waiting.clear();
+      this.lost();
       this.set({ status: "offline" });
+      this.next();
       this.retry = setTimeout(() => this.connect(), RETRY_MS);
     };
   }
@@ -48,6 +82,10 @@ class Connection {
   onMessage(msg) {
     if (msg.type === "hello") this.set({ version: msg.version });
     else if (msg.type === "state") {
+      if (this.failed) {
+        this.failed = 0;
+        if (!inWindow) store({ port: this.port, ports: msg.state.editions.map((e) => e.port) });
+      }
       this.offset = msg.now - Date.now() / 1000;
       this.set({ status: "online", state: msg.state });
     } else if (msg.type === "meters") {
@@ -122,7 +160,7 @@ export function useAnswer(cmd, args, keys) {
 export function upload(file, options, onProgress = () => {}) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", `http://${HOST}/import?${new URLSearchParams({ name: file.name, ...options })}`);
+    request.open("POST", `http://127.0.0.1:${connection.port}/import?${new URLSearchParams({ name: file.name, ...options })}`);
     request.upload.onprogress = (e) => onProgress(e.loaded / (e.total || 1));
     request.onload = () => {
       let answer = {};

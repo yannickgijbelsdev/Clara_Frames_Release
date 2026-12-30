@@ -3,22 +3,29 @@ import ctypes
 import logging
 from pathlib import Path
 
-from .config import PORT
+from .config import EDITION, PORT, name
+from .editions import open_others
 from .supervisor import START, Supervisor
 
 log = logging.getLogger("playout")
 
-TITLE = "Clara Studio"
+PROGRAM = "Clara Studio"
 APP_ID = "Koodh.ClaraStudio"
 WAIT = """<body style="margin:0;height:100vh;display:grid;place-items:center;background:#141516;color:#a3a5aa;
 font:16px 'Segoe UI',sans-serif;text-align:center"><div>%s</div></body>"""
+
+
+def title() -> str:
+    """Every edition has its own name on its window."""
+    own = name()
+    return own if own == PROGRAM else f"{own} - {PROGRAM}"
 
 
 def _show_running():
     """A second start brings the window of the first one to the front."""
     user32 = ctypes.windll.user32
     user32.FindWindowW.restype = ctypes.c_void_p
-    window = user32.FindWindowW(None, TITLE)
+    window = user32.FindWindowW(None, title())
     if window:
         window = ctypes.c_void_p(window)
         if user32.IsIconic(window):
@@ -28,18 +35,20 @@ def _show_running():
 
 def run():
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateMutexW(None, False, "Local\\" + APP_ID)      # Windows takes it back when this process ends
+    kernel32.CreateMutexW(None, False, "Local\\" + APP_ID)      # the installer sees that an edition is open. Windows takes it back when this process ends
+    kernel32.CreateMutexW(None, False, f"Local\\{APP_ID}.{EDITION}")
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
         return _show_running()
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)     # its own icon in the taskbar
     supervisor = Supervisor()
     supervisor.start()
+    open_others()
     try:
         _window(supervisor)
     except Exception:  # noqa: BLE001 - the radio must also work on a computer that cannot draw the window
         log.exception("The window does not open")
         ctypes.windll.user32.MessageBoxW(None, f"Clara Studio is running, but its window cannot open. Go to http://127.0.0.1:{PORT} in a browser.\n\n"
-                                               "Press OK to stop Clara Studio.", TITLE, 0x40)
+                                               "Press OK to stop Clara Studio.", title(), 0x40)
     finally:
         supervisor.stop()
 
@@ -47,7 +56,7 @@ def run():
 def _window(supervisor):
     import webview
 
-    window = webview.create_window(TITLE, html=WAIT % "Clara Studio starts", width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
+    window = webview.create_window(title(), html=WAIT % "Clara Studio starts", width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
 
     def follow():
         if not supervisor.ready.wait(START + 15):
@@ -56,6 +65,8 @@ def _window(supervisor):
         window.load_url(f"http://127.0.0.1:{PORT}/")
         while not window.events.closed.wait(0.5):
             window.confirm_close = supervisor.on_air    # only then a question before it closes
+            if window.title != title():     # it got another name
+                window.set_title(title())
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.start(follow, gui="edgechromium", private_mode=False, storage_path=str(_storage()), icon=str(Path(__file__).parent / "clara.ico"),
