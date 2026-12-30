@@ -7,8 +7,9 @@ from PIL import Image
 
 from .browser import ScreencastBrowser, plain_colours
 from .feed import Receiver, pipeline_text
+from .link import PICTURE
 from .gst import Gst, has, quote, set_props
-from .runner import Runner, peaks
+from .runner import CLOCK, Runner, peaks
 
 THUMB = "video/x-raw,width=320,height=180,pixel-aspect-ratio=1/1,colorimetry=1:4:0:0"
 AUDIO_CAPS = "audio/x-raw,format=F32LE,rate=48000,channels=2,layout=interleaved,channel-mask=(bitmask)0x3"
@@ -54,9 +55,11 @@ class Source(Runner):
         self._browser = None
         self._page = None
         self.taps = ()
+        self.last = None        # the newest picture of an overlay, that only sends what changes
+        self._guest = self._gave = None
         self.remote = bool(spec.get("computer"))    # comes from the Studio on another computer
         self._receiver = None
-        if self.remote:     # the other side stops sending when nobody asks for longer
+        if self.remote or self.kind == "clara":     # the other side stops sending when nobody asks for longer
             self.MAX_BACKOFF = 5
 
     # -- pipelines per kind
@@ -93,6 +96,9 @@ class Source(Runner):
             text = f"queue name=in ! {AUDIO_TAIL}"
         elif kind == "overlay":
             text = self._overlay(fmt, device)
+        elif kind == "clara":       # another Clara program on this computer, see local.py
+            text = (f"appsrc name=gv is-live=true format=time max-buffers=30 max-bytes=0 leaky-type=downstream ! {tail} "
+                    f"appsrc name=ga is-live=true format=time max-bytes=0 max-time=3000000000 leaky-type=downstream caps={AUDIO_CAPS} ! {AUDIO_TAIL}")
         else:
             raise RuntimeError(f"Unknown kind of input: {kind}")
 
@@ -106,6 +112,8 @@ class Source(Runner):
             if not ok:
                 raise RuntimeError("This device gives a picture or sound that cannot be read")
         self._connect(pipeline)
+        if kind == "clara":
+            self._visit(pipeline)
         if self._browser:  # before the start: the pipeline only plays after the first picture
             self._browser.start(pipeline.get_by_name("page"))
         return pipeline
@@ -136,6 +144,34 @@ class Source(Runner):
                 appsrc.emit("push-buffer", Gst.Buffer.new_wrapped(plain_colours(picture)))
         return Gst.FlowReturn.OK
 
+    def _visit(self, pipeline):
+        """Pictures and sound come a little before they have to be seen and heard, with the moment. So they stay exactly together."""
+        guest = self.engine.local.guests.get(self.spec["device"])
+        if not guest:
+            raise RuntimeError("Clara Studio is not open, or gives no picture to this program")
+        zero = CLOCK.get_time()
+        pipeline.set_start_time(Gst.CLOCK_TIME_NONE)
+        pipeline.set_base_time(zero)
+        shift = zero / Gst.SECOND + time.monotonic() - CLOCK.get_time() / Gst.SECOND
+        video, sound, shown = pipeline.get_by_name("gv"), pipeline.get_by_name("ga"), [None]
+
+        def gave(what, at, size, data):
+            pts = round((at - shift) * Gst.SECOND)
+            if pts < 0:
+                return
+            buffer = Gst.Buffer.new_wrapped(data)
+            buffer.pts = pts
+            if what == PICTURE:
+                if size != shown[0]:
+                    shown[0] = size
+                    video.set_property("caps", Gst.Caps.from_string(f"video/x-raw,format=I420,width={size[0]},height={size[1]},framerate=0/1,pixel-aspect-ratio=1/1,colorimetry=bt709"))
+                video.emit("push-buffer", buffer)
+            else:
+                buffer.duration = len(data) // 8 * Gst.SECOND // 48000
+                sound.emit("push-buffer", buffer)
+        self._guest, self._gave = guest, gave
+        guest.take(gave)
+
     # -- pictures and sound to the mixer
     def _connect(self, pipeline):
         slot = self.slot
@@ -162,6 +198,8 @@ class Source(Runner):
         base = self.pipeline.get_base_time() if self.pipeline else None
         if base is not None:
             made = base + sink.get_latency()
+            if is_video and self.kind == "overlay":
+                self.last = sample
             for tap in self.taps:
                 tap(is_video, sample, made)
             if appsrc is None:
@@ -201,6 +239,8 @@ class Source(Runner):
             self._browser.check()
         if self._receiver:
             self._receiver.check()
+        if self._guest and not self._guest.open:
+            raise RuntimeError("Clara Studio is closed")
         if self.kind == "audio":
             return
         silent = now - self._last_frame
@@ -210,7 +250,10 @@ class Source(Runner):
             raise RuntimeError("No picture")
 
     def _teardown(self):
-        self.picture, self.level, self.thumb = False, [], None
+        self.picture, self.level, self.thumb, self.last = False, [], None, None
+        if self._guest:
+            self._guest.leave(self._gave)
+            self._guest = None
         if self._browser:
             self._browser.stop()
             self._browser = None

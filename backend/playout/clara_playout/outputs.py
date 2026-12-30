@@ -14,6 +14,7 @@ from .icecast import Icecast
 from .plan import Plan
 from .render import Head, render
 from .routing import CARTS, PLAYERS, PLAYLIST
+from .sources import key_of
 
 log = logging.getLogger("playout")
 
@@ -46,6 +47,7 @@ class Output:
         self.drops = 0
         self.processor = processing.Processor(spec.get("processing") or {})
         self._levels = {}
+        self._heard = {}
         self.on_backup = False
         self._both = self._side = 0.0
         self.wide = 0
@@ -270,10 +272,23 @@ class Output:
                 live = self._loud(id, gain, i.read(self.wall - round(offset * RATE) - LIVE, BLOCK))
                 out = out + live
                 quiet = quiet and np.abs(live).max() < SPOKEN
+        for key, _source, gain in self._lives(at + self.head.lead):
+            i = self.engine.sources.sounds.get(key)
+            gain *= route.get(PLAYLIST, 0.0)
+            if i and (gain or self._levels.get(key)):
+                live = self._loud(key, gain, i.read(self.wall - round(offset * RATE) - LIVE, BLOCK))
+                out = out + live
+                quiet = quiet and i.state != "running"      # who listens in an interview is not a silence, a source that is gone is
         self.silent = self.silent + BLOCK if quiet else 0
         out = self.processor.process(out)
         self._measure(out)
         return out
+
+    def _lives(self, first: int) -> list:
+        """The sources of Clara Frames Studio that sound at this sample of the programme, or did just before."""
+        on = {} if self.engine.sync.following else {key_of(s): s for _, s, start, end in self.head.plan.lives if start < first + BLOCK and end > first and s["sound"]}
+        self._heard = {**{k: s for k, s in self._heard.items() if self._levels.get(k)}, **on}
+        return [(k, s, float(k in on)) for k, s in self._heard.items()]
 
     def _loud(self, id, gain, sound):
         """As loud as its link says, without a click when that changes."""

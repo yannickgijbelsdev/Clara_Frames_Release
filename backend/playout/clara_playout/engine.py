@@ -22,6 +22,7 @@ from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
 from .routing import Routing
+from .sources import Sources, clean
 from .sound import SILENCE, VIDEO
 from .remote import Remote
 from .sync import Sync
@@ -60,6 +61,7 @@ class Engine:
         self.fed = saved.get("fed", 0)      # until when shows of the scheduler are in the playlist
         self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
         self.routing = Routing(self)
+        self.sources = Sources(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
         self.sync = Sync(self)
@@ -99,8 +101,10 @@ class Engine:
         self._replan()
         self.routing.build()
         self.routing.start()
+        self.sources.start()
         for spec in self.conf["outputs"]:
-            self._open(spec)
+            if spec["kind"] != "video" or self.conf["video"]:
+                self._open(spec)
         self._headphones()
         self.news.start()
         self.sync.start()
@@ -118,6 +122,7 @@ class Engine:
         for o in list(self.outputs.values()):
             o.stop()
         self.routing.stop()
+        self.sources.stop()
         self.sync.stop()
         self.accounts.stop()
         self.remote.stop()
@@ -419,6 +424,29 @@ class Engine:
             config.save(self.conf)
             self._changed()
 
+    def set_video(self, on: bool):
+        """Pictures are off until somebody turns them on. What was set stays for the next time."""
+        with self.lock:
+            self.conf["video"] = bool(on)
+            config.save(self.conf)
+        for spec in [o for o in self.conf["outputs"] if o["kind"] == "video"]:
+            running = self.outputs.get(spec["id"])
+            if on and not running:
+                self._open(spec)
+            elif running and not on:
+                running.stop()
+                self.outputs.pop(spec["id"], None)
+        self.on_change()
+
+    def show(self, id: str, source: dict = None):
+        """What a video output shows now: the programme, or one source as long as somebody wants."""
+        output = self._output(id)
+        if output.spec["kind"] != "video":
+            raise Problem("This output has no picture")
+        output.spec["shows"] = clean(source) if source else None
+        config.save(self.conf)
+        self.on_change()
+
     def set_warning(self, minutes: int):
         """When commercials and news light up in the playlist. The page draws it."""
         self.conf["warn"] = min(30, max(0, int(minutes)))
@@ -444,7 +472,8 @@ class Engine:
                     self._drop(item)
                     return
         # Quiet on purpose: somebody paused, or there is no arrow to the next item.
-        expected = any(i["kind"] != "live" for i in playing) and not any(i["kind"] == "live" for i in playing) or (self.follows and not self.items)
+        speaks = lambda i: i["kind"] == "live" and not (i.get("source") or {}).get("sound")  # noqa: E731 - who speaks may be quiet, a stream or a camera with sound not
+        expected = bool(playing) and not any(speaks(i) for i in playing) or (self.follows and not self.items)
         if expected and not playing and self.quiet_since is None:
             self.quiet_since = self.clock.now()
         if not expected:
@@ -537,12 +566,15 @@ class Engine:
             self.items[i:i] = [self._new(r, **more) for r in rows]
             self._changed()
 
-    def add_live(self, title: str = "Live from the studio", before: str = None):
-        """A place where the sound comes from the studio itself: Clara Studio is quiet and waits."""
+    def add_live(self, title: str = "", before: str = None, source: dict = None):
+        """A place where the sound comes from the studio itself: Clara Studio is quiet and waits.
+        source: of Clara Frames Studio, with its picture and its sound."""
+        source = clean(source) if source else None
+        title = str(title) or (source["name"] if source else "Live from the studio")
         with self.lock:
             i = self._before(before)
             self.items.insert(i, {"id": uuid.uuid4().hex[:10], "media": None, "title": str(title)[:200], "artist": "", "kind": "live", "cue_in": 0.0,
-                                  "cue_out": 60.0, "next": 60.0, "intro": 0, "gain": 0, "linked": False})
+                                  "cue_out": 60.0, "next": 60.0, "intro": 0, "gain": 0, "linked": False, **({"source": source} if source else {})})
             self._changed()
 
     def move(self, id: str, before: str = None):
@@ -786,7 +818,7 @@ class Engine:
             new = {"id": uuid.uuid4().hex[:8], "name": "Radio", "kind": "soundcard", "device": "", "url": "", "user": "source", "password": "",
                    "format": "mp3", "bitrate": 192, "lead": 0.0, "processing": {}, "on": True, "measured": None, **(old or {})}
             if new["kind"] == "video" or spec.get("kind") == "video":
-                new = {"goes": "screen", "screen": "", "size": "1080", "fps": 50, "video_bitrate": 6000, "still": 0, **new}
+                new = {"goes": "screen", "screen": "", "size": "1080", "fps": 50, "video_bitrate": 6000, "still": 0, "idle": None, "shows": None, **new}
             before = dict(new)
             for name in ("name", "kind", "device", "url", "user", "format", "goes", "screen", "size"):
                 if spec.get(name) is not None:
@@ -809,6 +841,10 @@ class Engine:
             if new["kind"] == "icecast":
                 icecast_target(new["url"])
             if new["kind"] == "video":
+                if not self.conf["video"]:
+                    raise Problem("Turn on video in the settings first")
+                if "idle" in spec:
+                    new["idle"] = clean(spec["idle"]) if spec["idle"] else None
                 self._check_video(new)
             if new["kind"] == "icecast" or new.get("goes") == "stream":
                 if old and new["url"] != before["url"] and not spec.get("password"):
@@ -821,7 +857,7 @@ class Engine:
                 self.conf["outputs"].append(new)
             config.save(self.conf)
         running = self.outputs.get(new["id"])
-        same = running and all(before[k] == new[k] for k in new if k not in ("lead", "processing", "on", "measured", "sources"))
+        same = running and all(before[k] == new[k] for k in new if k not in ("lead", "processing", "on", "measured", "sources", "shows"))
         if not same:    # another delay is taken over without a break
             if running:
                 running.stop()
@@ -832,8 +868,9 @@ class Engine:
     @staticmethod
     def _check_video(new):
         from .video import SIZES, location
-        if new["goes"] == "stream":
-            location(new["url"], new["password"])
+        if new["goes"] in ("stream", "frames"):
+            if new["goes"] == "stream":
+                location(new["url"], new["password"])
             if new["size"] not in SIZES or new["fps"] not in (25, 30, 50, 60) or not 500 <= new["video_bitrate"] <= 50000:
                 raise Problem("These settings do not exist")
         elif new["goes"] != "screen":
@@ -1092,7 +1129,7 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
@@ -1103,7 +1140,7 @@ class Engine:
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
-                    "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at,
+                    "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
                     "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 

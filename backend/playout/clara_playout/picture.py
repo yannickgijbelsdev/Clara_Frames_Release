@@ -11,7 +11,9 @@ import struct
 import sys
 import threading
 import time
+from collections import deque
 
+from clara_studio import link
 from clara_studio.gst import Gst, has, quote, set_props
 
 log = logging.getLogger("playout")
@@ -22,6 +24,7 @@ READY = 12              # pictures of a file that wait, decoded
 HOLD = 1.0              # seconds that the picture before stays when a file is not ready yet
 JUMP = 1.0              # seconds: further than this it searches in the file
 SMALL = (320, 180)
+STALE = 2.0             # seconds that the last picture of a source stays when nothing comes any more
 STUCK = 10              # seconds
 # Hardware first. Only the ones that this computer has are registered by GStreamer.
 ENCODERS = (("nvh264enc", {"rc_mode": "cbr", "bframes": 0, "zerolatency": "true"}, 1, "gop-size"),
@@ -50,6 +53,11 @@ def unpack(stream):
 
 def _caps(size) -> str:
     return f"video/x-raw,format=I420,width={size[0]},height={size[1]},pixel-aspect-ratio=1/1,colorimetry=bt709"
+
+
+def _again(buffer):
+    """The same picture with times of its own. Buffer.copy() of the newest GStreamer gives the same one back."""
+    return buffer.copy_region(Gst.BufferCopyFlags.MEMORY | Gst.BufferCopyFlags.META, 0, buffer.get_size())
 
 
 class Film:
@@ -119,6 +127,121 @@ class Film:
             threading.Thread(target=pipeline.set_state, args=(Gst.State.NULL,), daemon=True).start()
 
 
+class Live:
+    """A source of Clara Frames Studio. It shows the picture of a moment ago, so that it stays together with its sound."""
+    failed = False
+
+    def __init__(self, want: dict, delay: float, size: tuple):
+        self.want, self.delay = want, delay
+        self._frames, self._closed = deque(maxlen=120), False
+        self._line = None
+        self.pipeline = Gst.parse_launch(f"appsrc name=in format=time max-buffers=3 leaky-type=downstream ! videoconvertscale add-borders=true n-threads=4 ! {_caps(size)} ! "
+                                         "appsink name=out sync=false max-buffers=5 drop=true emit-signals=true")
+        self._source = self.pipeline.get_by_name("in")
+        self.pipeline.get_by_name("out").connect("new-sample", self._made)
+        self.pipeline.set_state(Gst.State.PLAYING)
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while not self._closed:
+            try:
+                self._line = line = link.call(self.want, 3)
+                self._read(line)
+            except (OSError, ValueError):
+                pass
+            finally:
+                if self._line:
+                    self._line.close()
+                    self._line = None
+            time.sleep(0.5)
+
+    def _read(self, line):
+        known = None
+        while not self._closed and (found := line.read()):
+            kind, at, size, data = found
+            if kind != link.PICTURE:
+                continue
+            if size != known:
+                known = size
+                self._source.set_property("caps", Gst.Caps.from_string(f"{_caps(size)},framerate=0/1"))
+            buffer = Gst.Buffer.new_wrapped(data)
+            buffer.pts = round(at * Gst.SECOND)
+            self._source.emit("push-buffer", buffer)
+
+    def _made(self, sink):
+        buffer = sink.emit("pull-sample").get_buffer()
+        self._frames.append((buffer.pts / Gst.SECOND, buffer))
+        return Gst.FlowReturn.OK
+
+    def picture(self, at: float, slack: float):
+        at -= self.delay
+        frames = self._frames
+        while len(frames) > 1 and frames[1][0] <= at + slack:
+            frames.popleft()
+        return frames[0][1] if frames and frames[0][0] <= at + slack and at - frames[0][0] < STALE else None
+
+    def far(self, _at) -> bool:
+        return False
+
+    def close(self):
+        self._closed = True
+        if self._line:
+            self._line.close()
+        threading.Thread(target=self.pipeline.set_state, args=(Gst.State.NULL,), daemon=True).start()
+
+
+class Given:
+    """The picture and the sound for Clara Frames Studio, that has them as a source. It only gets them while it uses them."""
+    def __init__(self, hello: dict, size: tuple):
+        self.hello, self.size = hello, size
+        self.bytes = size[0] * size[1] * 3 // 2
+        self.taken = None       # None: not there, else if it uses this
+        self._todo, self._came = deque(maxlen=60), threading.Event()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def give(self, kind, at, data):
+        if self.taken:
+            self._todo.append((kind, at, data))
+            self._came.set()
+
+    def _loop(self):
+        while True:
+            line = None
+            try:
+                line = link.call(self.hello, 5)
+                threading.Thread(target=self._hear, args=(line,), daemon=True).start()
+                self.taken = False
+                told = 0.0
+                while self.taken is not None:
+                    self._came.wait(0.2)
+                    self._came.clear()
+                    if time.monotonic() - told > 1:
+                        told = time.monotonic()
+                        line.tell({})
+                    while self._todo and self.taken:
+                        kind, at, data = self._todo.popleft()
+                        if kind == link.PICTURE:
+                            if at < time.monotonic() - 0.2:     # too late to be of use
+                                continue
+                            data = data.extract_dup(0, self.bytes)
+                        line.send(kind, data, at, self.size if kind == link.PICTURE else (0, 0))
+            except (OSError, ValueError):
+                pass
+            self.taken = None
+            self._todo.clear()
+            if line:
+                line.close()
+            time.sleep(1)
+
+    def _hear(self, line):
+        try:
+            while told := line.told():
+                self.taken = bool(told.get("wanted"))
+        except (OSError, ValueError):
+            pass
+        self.taken = None
+
+
 class Small:
     """A small picture for the page, only when somebody looks."""
     def __init__(self, size, send):
@@ -129,7 +252,7 @@ class Small:
         self.pipeline.set_state(Gst.State.PLAYING)
 
     def make(self, buffer):
-        self._source.emit("push-buffer", buffer.copy())
+        self._source.emit("push-buffer", _again(buffer))
 
     def _done(self, sink):
         buffer = sink.emit("pull-sample").get_buffer()
@@ -158,6 +281,11 @@ class Picture:
         self.black = Gst.Buffer.new_wrapped(b"\x10" * (width * height) + b"\x80" * (2 * part))
         self.still = Film(conf["still"], 0, self.size) if conf.get("still") else None
         self._last = self.black
+        self.given = Given(conf["give"], self.size) if conf["goes"] == "frames" else None
+        self.idle = self._open(conf["idle"], 0) if conf.get("idle") else None
+
+    def _open(self, cue: dict, at: float):
+        return Live(cue["live"], cue["delay"], self.size) if "live" in cue else Film(cue["path"], at, self.size)
 
     # -- where it goes
     def _build(self):
@@ -210,6 +338,9 @@ class Picture:
 
     # -- what the engine says
     def take(self, kind: bytes, data: bytes):
+        if kind == b"A" and self.given:
+            self.given.give(link.SOUND, struct.unpack_from("<d", data)[0], data[8:])
+            return
         if kind == b"A":
             at = struct.unpack_from("<d", data)[0] - self._ahead
             if self._zero is not None and at >= self._zero:
@@ -237,7 +368,7 @@ class Picture:
             self.films.pop(id).close()
         for id, s in wanted.items():
             if id not in self.films:
-                self.films[id] = Film(s["path"], s["at"], self.size)
+                self.films[id] = self._open(s, s.get("at", 0))
 
     soon, _ahead = (), 0.0
 
@@ -247,7 +378,7 @@ class Picture:
             self.cues.pop(0)
         cue = self.cues[0] if self.cues and self.cues[0]["from"] <= at + 1e-6 else None
         if cue and cue["film"]:
-            place = at - cue["zero"]
+            place = at - cue.get("zero", 0)
             if cue.get("loop"):
                 place = cue["start"] + (place - cue["start"]) % cue["loop"]
             film = self.films.get(cue["film"])
@@ -255,13 +386,16 @@ class Picture:
                 film.close()
                 film = None
             if not film:
-                film = self.films[cue["film"]] = Film(cue["path"], max(0.0, place + 0.3 if at - cue["from"] > 0.5 else place), self.size)
+                film = self.films[cue["film"]] = self._open(cue, max(0.0, place + 0.3 if at - cue["from"] > 0.5 else place))
             found = film.picture(place, 0.25 / self.fps)
             if found or (not film.failed and at - cue["from"] < HOLD):
                 return found or self._last
-        return self.still and self.still.picture(1e9, 0) or self.black
+        found = self.idle and self.idle.picture(at, 0)
+        return found or self.still and self.still.picture(1e9, 0) or self.black
 
     def run(self):
+        if self.given:
+            return self._run_given()
         pipeline = self._build()
         log.warning("built")
         source, self._sound = pipeline.get_by_name("v"), pipeline.get_by_name("a")
@@ -284,7 +418,7 @@ class Picture:
                 continue
             with self._lock:
                 self._last = found = self._picture(at)
-            data = found.copy()
+            data = _again(found)
             data.pts, data.dts, data.duration = round((at - (self._zero or 0)) * Gst.SECOND), Gst.CLOCK_TIME_NONE, length
             source.emit("push-buffer", data)
             if self._look:
@@ -309,6 +443,31 @@ class Picture:
             if now - told > 1:
                 told = now
                 self.send(b"J", json.dumps({"running": bool(self._bytes) if self.stream else now - began > 0.5, "late": self.late}).encode())
+
+    def _run_given(self):
+        """Without a sink of our own: Clara Frames Studio shows them at their moment."""
+        step, told = 1 / self.fps, 0.0
+        n = math.ceil((time.monotonic() + 2 * EARLY) * self.fps)
+        while True:
+            now, at = time.monotonic(), n * step
+            if at - now > EARLY:
+                time.sleep(min(0.02, at - now - EARLY))
+                continue
+            if at < now:
+                skip = math.ceil((now + EARLY - at) * self.fps)
+                n, self.late = n + skip, self.late + skip
+                continue
+            with self._lock:
+                self._last = found = self._picture(at)
+            self.given.give(link.PICTURE, at, found)
+            if self._look:
+                self._look = False
+                self._small = self._small or Small(self.size, self.send)
+                self._small.make(found)
+            n += 1
+            if now - told > 0.5:
+                told = now
+                self.send(b"J", json.dumps({"running": True, "late": self.late, "taken": self.given.taken}).encode())
 
     @staticmethod
     def _behind(pipeline) -> float:

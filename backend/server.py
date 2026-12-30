@@ -4569,7 +4569,7 @@ class StudioSource(BaseModel):
     """A camera, SDI input, NDI source, stream or microphone that another Studio of the account may use."""
     id: str = Field(min_length=1, max_length=500)
     name: str = Field(default="", max_length=300)
-    kind: Literal["camera", "sdi", "ndi", "url", "test", "audio"]
+    kind: Literal["camera", "sdi", "ndi", "url", "test", "audio", "clara"]
 
 class StudioLive(BaseModel):
     computer: str = Field(default="", max_length=200)

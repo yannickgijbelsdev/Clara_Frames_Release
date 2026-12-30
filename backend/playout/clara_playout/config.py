@@ -13,6 +13,7 @@ OUTPUT_KINDS = ("soundcard", "icecast", "video")
 DEFAULTS = {
     "ready": False,     # the first settings are made, see finish_setup
     "mode": "auto",
+    "video": False,     # pictures: on screens, in streams, and together with Clara Frames Studio
     "outputs": [],
     "inputs": [],      # see routing.py
     "buses": [],       # virtual outputs
