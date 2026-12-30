@@ -50,7 +50,7 @@ export default function Login({ onClose }) {
         {ticket ? <input ref={first} className="big n" aria-label="Code" inputMode="numeric" autoComplete="one-time-code" maxLength={12} value={form.code} onChange={set("code")} />
           : <><Field label="Email"><input ref={first} type="email" autoComplete="username" value={form.email} onChange={set("email")} /></Field>
             <Field label="Password"><input type="password" autoComplete="current-password" value={form.password} onChange={set("password")} /></Field></>}
-        {wrong && <p className="note2 bad" role="alert">{wrong}</p>}
+        {wrong && <p className="note2 bad" role="alert">{/through Noxdock/.test(wrong) && inWindow ? "This account signs in through Noxdock. Press Sign in with the browser" : wrong}</p>}
         {busy === "browser" && <p className="note2 dim">Go on in the browser that opened on this computer.</p>}
         <div className="row end g10">
           {ticket ? <Btn onClick={() => { setTicket(null); setWrong(""); }}>Back</Btn> : inWindow && <Btn disabled={!!busy} onClick={() => run("browser", async () => enter(await connection.send("sign_in_browser")))}>Sign in with the browser</Btn>}

@@ -13,7 +13,7 @@ from .devices import element
 from .icecast import Icecast
 from .plan import Plan
 from .render import Head, render
-from .routing import CARTS, PLAYLIST
+from .routing import CARTS, PLAYERS, PLAYLIST
 
 log = logging.getLogger("playout")
 
@@ -238,12 +238,20 @@ class Output:
         routing = self.engine.routing
         route = routing.routes.get(self.spec["id"], {PLAYLIST: 1.0, CARTS: 1.0})
         # The playlist always goes on, also where it is not heard now.
-        out = self._loud(PLAYLIST, route.get(PLAYLIST, 0.0), self.head.block(at, BLOCK, self.engine.plan, target))
+        apart = any(route.get(p) or self._levels.get(p) for p in PLAYERS.values())
+        self.head.split = apart
+        made = self.head.block(at, BLOCK, self.engine.plan, target)
+        whole = made.sum(axis=0) if apart else made
+        out = self._loud(PLAYLIST, route.get(PLAYLIST, 0.0), whole)
+        if apart:
+            for sound, p in zip(made, PLAYERS.values()):
+                self._levels.setdefault(p, 0.0)
+                out = out + self._loud(p, route.get(p, 0.0), sound)
         self.missing = self._missed
         carts = self.engine.carts_now
         if carts:
             out = out + self._loud(CARTS, route.get(CARTS, 0.0), render(carts, at, BLOCK, self.engine.library.sound))
-        quiet = np.abs(out).max() < QUIET
+        quiet = np.abs(whole if apart else out).max() < QUIET       # a player that waits for its turn is not a silence
         for id, i in list(routing.inputs.items()):
             gain = route.get(id, 0.0) if routing.is_open(id) else 0.0
             if gain or self._levels.get(id):

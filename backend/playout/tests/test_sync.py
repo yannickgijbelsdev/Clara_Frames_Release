@@ -281,6 +281,35 @@ def test_without_the_cloud_both_play_on_and_one_sends(two):
     assert a.titles() == ["one"]
 
 
+def test_a_file_is_told_again_until_the_leader_has_it():
+    s = sync.Sync(type("E", (), {"conf": {"sync": {"place": "b"}}}))
+    row = {**dict.fromkeys(sync.ROW, ""), "id": "x1", "hash": "h", "path": "x.wav", "synced": 0}
+    rows, told, broken = [row], [], [True]
+    library = type("L", (), {"rows": lambda _self, where: [r for r in rows if not r["synced"]]})()
+
+    def order(name, args):
+        if broken:
+            raise sync.Problem("Hasselt does not answer")
+        told.append([r["id"] for r in args["rows"]])
+    s.cloud, s.leader, s._order, s._stored = object(), "a", order, {"h"}
+    s._heard = s._leader_at = time.monotonic()
+    s._send_files(s.cloud, library, lambda: False)      # it does not know the programme yet
+    s._ready = True
+    with pytest.raises(sync.Problem):
+        s._send_files(s.cloud, library, lambda: False)
+    broken.clear()
+    for _ in range(3):
+        s._send_files(s.cloud, library, lambda: False)
+    assert told == [["x1"]]
+    s.leader = "c"          # another one leads and may not know it
+    s._send_files(s.cloud, library, lambda: False)
+    assert told == [["x1"]] * 2
+    row["synced"] = 1
+    s._told = None, 0
+    s._send_files(s.cloud, library, lambda: False)
+    assert len(told) == 2
+
+
 def test_a_changed_file_is_refused(tmp_path):
     cloud, blob = sync.Cloud(KEY), {}
     path = tmp_path / "x.wav"

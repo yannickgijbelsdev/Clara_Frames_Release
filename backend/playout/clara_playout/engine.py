@@ -13,11 +13,12 @@ from . import config, folders, plan as planning
 from .accounts import Accounts
 from .clock import RATE, Clock
 from .config import Problem
+from .console import Console
 from .editions import Editions
 from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
-from .routing import PLAYLIST, Routing
+from .routing import Routing
 from .remote import Remote
 from .sync import Sync
 
@@ -58,7 +59,7 @@ class Engine:
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
         self.sync = Sync(self)
-        self.accounts, self.remote = Accounts(self), Remote(self)
+        self.accounts, self.remote, self.console = Accounts(self), Remote(self), Console(self)
         self._saving = threading.Lock()
         self._letter = "D"          # the player that got the last item
         self._action = None
@@ -101,6 +102,7 @@ class Engine:
         self.sync.start()
         self.accounts.start()
         self.remote.start()
+        self.console.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -115,6 +117,7 @@ class Engine:
         self.sync.stop()
         self.accounts.stop()
         self.remote.stop()
+        self.console.stop()
         self.library.stop()
         self.editions.stop()
         self.clock.stop()
@@ -137,7 +140,7 @@ class Engine:
     def main(self):
         """The output that buttons react to at once: the first sound card, or else the first stream."""
         running = [o for o in list(self.outputs.values()) if o.head and o.head.next]
-        running.sort(key=lambda o: (not self.routing.routes.get(o.spec["id"], {}).get(PLAYLIST), o.spec["kind"] != "soundcard"))
+        running.sort(key=lambda o: (not self.routing.plays(o.spec["id"]), bool(o.spec.get("feed")), o.spec["kind"] != "soundcard"))
         return running[0] if running else None
 
     def _edge(self) -> int:
@@ -777,6 +780,8 @@ class Engine:
                 new["bitrate"] = int(spec["bitrate"])
             if spec.get("lead") is not None:
                 new["lead"] = self._lead(spec["lead"])
+            if spec.get("feed") and not old:       # for a fader of the console: only that sound, from the first moment
+                new["feed"], new["sources"] = spec["feed"], [{"id": spec["feed"], "level": 0}]
             if new["kind"] not in config.OUTPUT_KINDS or new["format"] not in ("mp3", "aac") or new["bitrate"] not in (64, 96, 128, 160, 192, 256, 320):
                 raise Problem("These settings do not exist")
             if not new["name"]:
@@ -980,6 +985,8 @@ class Engine:
             return getattr(self.routing, name)
         if name in ("join_sync", "leave_sync", "take_lead", "sync_key") and self.__dict__.get("sync"):
             return getattr(self.sync, name)
+        if name in ("save_console", "set_feed", "set_fader") and self.__dict__.get("console"):
+            return getattr(self.console, name)
         if name in ("save_edition", "open_edition", "remove_edition") and self.__dict__.get("editions"):
             return getattr(self.editions, name)
         raise AttributeError(name)
@@ -1005,7 +1012,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

@@ -29,6 +29,7 @@ DEFAULTS = {
     "sync": {"key": "", "name": "", "first": False, "place": "", "led": False},     # another location with the same programme, see sync.py
     "account": "",      # of Clara Frames, that this edition belongs to, see accounts.py
     "remote": {"on": True, "key": "", "id": ""},     # for the page on another computer, see remote.py
+    "console": {"kind": "", "host": "", "port": 0, "password": "", "feeds": {}, "starts": False, "stops": False},       # the mixing console, see console.py
     "warn": 3,          # minutes before commercials and news light up in the playlist, 0: never
     "presets": {},      # own sound processing: name -> settings
     "rules": {"artist_minutes": 90, "song_hours": 4},

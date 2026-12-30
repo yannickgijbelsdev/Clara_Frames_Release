@@ -16,6 +16,7 @@ from .plan import db
 log = logging.getLogger("playout")
 
 PLAYLIST, CARTS = "playlist", "carts"
+PLAYERS = {x: f"player-{x.lower()}" for x in "ABCD"}       # one player alone, for a fader of its own on a mixing console
 OWN = [{"id": PLAYLIST, "level": 0}, {"id": CARTS, "level": 0}]     # what a new output gets
 KEEP = 4 * RATE         # sound of an input that is remembered
 
@@ -164,6 +165,10 @@ class Routing:
             return found
         self.routes = {o["id"]: follow(o, 1.0, frozenset(), {}) for o in self.conf["outputs"]}
 
+    def plays(self, output: str) -> bool:
+        """Does an output give the whole playlist?"""
+        return bool(self.routes.get(output, {}).get(PLAYLIST))
+
     def _reaches(self, source: str, target: str) -> bool:
         """Does the sound of `source` already come in `target`?"""
         targets, todo, seen = self._targets(), [target], set()
@@ -177,12 +182,12 @@ class Routing:
         return False
 
     def _name(self, id):
-        return {PLAYLIST: "The playlist", CARTS: "The carts"}.get(id) or next((x["name"] for x in [*self.conf["buses"], *self.conf["inputs"], *self.conf["outputs"]] if x["id"] == id), "")
+        return {PLAYLIST: "The playlist", CARTS: "The carts", **{p: f"Player {x}" for x, p in PLAYERS.items()}}.get(id) or next((x["name"] for x in [*self.conf["buses"], *self.conf["inputs"], *self.conf["outputs"]] if x["id"] == id), "")
 
     def set_link(self, source: str, target: str, on: bool = True, level: float = 0):
         with self.engine.lock:
             to = self._targets().get(target)
-            if not to or source not in {PLAYLIST, CARTS, *(x["id"] for x in [*self.conf["inputs"], *self.conf["buses"]])}:
+            if not to or source not in {PLAYLIST, CARTS, *PLAYERS.values(), *(x["id"] for x in [*self.conf["inputs"], *self.conf["buses"]])}:
                 raise Problem("This output or input no longer exists")
             if on and source not in (PLAYLIST, CARTS) and self._reaches(target, source):
                 raise Problem(f"This would go round: {self._name(source)} already gets its sound from {self._name(target)}" if source != target else "An output cannot go to itself")

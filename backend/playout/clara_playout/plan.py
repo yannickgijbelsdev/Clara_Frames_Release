@@ -37,6 +37,7 @@ class Voice:
     env: tuple
     loop: int = 0           # samples after which the file starts again at `offset`
     role: str = "item"
+    letter: str = ""        # of its player
 
     def gain(self, first: int, count: int):
         times, gains = zip(*self.env)
@@ -203,7 +204,7 @@ def _voice(row: _Row) -> Voice:
     level = db(i.get("gain") or 0)
     loop = samples(length(i)) if i["kind"] == "emergency" or i.get("loop") else 0
     return Voice(i["id"], i["media"], row.at, row.end, samples(i["cue_in"] + row.offset), tuple((t, g * level) for t, g in row.env), loop,
-                 "emergency" if i["kind"] == "emergency" else "item")
+                 "emergency" if i["kind"] == "emergency" else "item", i.get("letter") or "")
 
 
 def _blend(rows, prev: _Row, row: _Row):
@@ -263,5 +264,5 @@ def _make_room(rows, item, hard, voices, fills, known, now):
     level = db(gain)
     out = samples(CUT if cut else min(FADE, gap / RATE / 2))
     env = ((start, level), (hard - out, level), (hard, 0.0))
-    voices.append(Voice(f"fill-{item['id']}", media, start, hard, samples(cue_in), env, samples(seconds), "fill"))
+    voices.append(Voice(f"fill-{item['id']}", media, start, hard, samples(cue_in), env, samples(seconds), "fill", item.get("letter") or ""))
     last.note = last.note or "filled"

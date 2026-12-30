@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Mic, Plus, Settings2, Trash2, Volume2 } from "lucide-react";
 import { BLUE, useBallistics } from "@/components/VUMeter";
 import { act, useMeters, useStudio } from "./connection";
-import { Btn, Choice, Dialog, Field, Switch } from "./parts";
+import { Btn, Choice, Dialog, Field, LETTERS, playersOf, Switch } from "./parts";
 import { CardPicker } from "./Cards";
 
 const loud = (v) => `${v > 0 ? "+" : ""}${Math.round(v)} dB`;
@@ -53,11 +53,12 @@ function Level({ id }) {
 }
 
 export default function Routing() {
-  const { outputs, routing } = useStudio();
+  const state = useStudio();
+  const { outputs, routing } = state;
   const { inputs, buses, links } = routing;
   const [dialog, setDialog] = useState(null);
   const close = () => setDialog(null);
-  const sources = [{ id: "playlist", name: "Playlist" }, { id: "carts", name: "Carts" }, ...inputs.map((i) => ({ ...i, input: i })), ...buses.map((b) => ({ ...b, bus: b }))];
+  const sources = [{ id: "playlist", name: "Playlist" }, ...LETTERS.slice(0, playersOf(state).count).map((l) => ({ id: `player-${l.toLowerCase()}`, name: `Player ${l}` })).filter((p) => Object.values(links).some((l) => p.id in l)), { id: "carts", name: "Carts" }, ...inputs.map((i) => ({ ...i, input: i })), ...buses.map((b) => ({ ...b, bus: b }))];
   const targets = [...outputs, ...buses.map((b) => ({ ...b, bus: b }))];
   const press = async (from, to, on) => (on ? setDialog(["link", from, to]) : act("set_link", { source: from.id, target: to.id }));
   return (

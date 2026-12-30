@@ -193,6 +193,7 @@ class Sync:
         self._nobody = {}           # stream -> since when nobody sends it
         self._letters, self._answers = [], {}
         self._stored, self._index, self._refused = set(), None, {}
+        self._told = None, 0        # which files the leader heard of, and when
         self._tidied = time.monotonic() - 86400 + 600
 
     @property
@@ -590,10 +591,11 @@ class Sync:
         self._files_wake.set()
 
     def _send_files(self, cloud, library, stop):
-        rows = [r for r in library.rows("hash<>'' AND state='ok'" + ("" if self.leading else " AND synced=0")) if r["hash"] not in self._stored]
+        every = library.rows("hash<>'' AND state='ok'" + ("" if self.leading else " AND synced=0"))
+        rows = [r for r in every if r["hash"] not in self._stored]
         if not rows:
             self.files["up"] = 0
-            return
+            return self._tell_files(every)
         names = {cloud.name(r["hash"]): r["hash"] for r in rows}
         self._stored |= {names[n] for n in cloud.ask("files/have", {"names": list(names)}, timeout=60)["have"]}
         rows.sort(key=lambda r: self._hurry(r["id"]))
@@ -624,9 +626,17 @@ class Sync:
                 if r["hash"] in self._stored and not r["synced"]:
                     library.set(r["id"], synced=1)
         else:
-            mine = [{**{k: r[k] for k in ROW}, "suffix": Path(r["path"]).suffix.lower()} for r in rows if r["hash"] in self._stored]
-            for i in range(0, len(mine), 200):
-                self._order("_files", {"rows": mine[i:i + 200]})
+            self._tell_files(every)
+
+    def _tell_files(self, rows: list):
+        """The leader puts them in its database, and that comes back here. Until then it is told again: an answer can get lost, or somebody else leads."""
+        mine = [{**{k: r[k] for k in ROW}, "suffix": Path(r["path"]).suffix.lower()} for r in rows if r["hash"] in self._stored]
+        what = self.leader, {r["id"] for r in mine}
+        if not mine or not self.following or not self._ready or (what == self._told[0] and time.monotonic() - self._told[1] < 15):
+            return
+        for i in range(0, len(mine), 200):
+            self._order("_files", {"rows": mine[i:i + 200]})
+        self._told = what, time.monotonic()
 
     def _hurry(self, media: str) -> int:
         """What is on air first comes first, then what makes noise at a fixed moment, then the music."""

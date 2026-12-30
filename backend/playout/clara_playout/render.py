@@ -8,15 +8,17 @@ SWITCH = round(0.02 * RATE)     # when the plan changes under what already plays
 CATCH_UP = round(1.5 * RATE)    # when a stream goes back to its full lead
 
 
-def render(voices, first: int, count: int, pcm) -> np.ndarray:
-    """The sound of the programme from sample `first`. pcm(media) gives (samples, 2) as int16, or None."""
-    out = np.zeros((2, count))
+def render(voices, first: int, count: int, pcm, split=False) -> np.ndarray:
+    """The sound of the programme from sample `first`. pcm(media) gives (samples, 2) as int16, or None.
+    split: the sound of each player apart, A to D, and then what has no player."""
+    parts = np.zeros((5 if split else 1, 2, count))
     for v in voices:
         if v.start >= first + count or v.end <= first:
             continue
         sound = pcm(v.media)
         if sound is None:
             continue
+        out = parts["ABCD".index(v.letter) if v.letter else 4] if split else parts[0]
         a, b = max(first, v.start), min(first + count, v.end)
         gain = v.gain(a, b - a)
         put = a - first
@@ -37,7 +39,7 @@ def render(voices, first: int, count: int, pcm) -> np.ndarray:
             if not v.loop:
                 break
             at = v.offset
-    return out
+    return parts if split else parts[0]
 
 
 def _same(one, two, here):
@@ -54,6 +56,7 @@ class Head:
         self.lead = lead            # how far ahead it is now
         self.plan = None
         self.next = None            # the first sample of the programme that was not made yet
+        self.split = False          # each player apart, see render
         self._tail = None           # (plan, lead, samples done, samples in total): the sound that disappears
 
     def _leave(self, total):
@@ -87,7 +90,7 @@ class Head:
                 self._leave(CATCH_UP)
                 self.lead = target
         self.next = wall + self.lead
-        return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
+        return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
 
     def _change(self, wall, count, plan):
         here = wall + self.lead
@@ -103,10 +106,10 @@ class Head:
         self.plan = plan
 
     def _make(self, wall, count):
-        out = render(self.plan.voices, wall + self.lead, count, self.pcm)
+        out = render(self.plan.voices, wall + self.lead, count, self.pcm, self.split)
         if self._tail:
             plan, lead, done, total = self._tail
-            old = render(plan.voices, wall + lead, count, self.pcm)
+            old = render(plan.voices, wall + lead, count, self.pcm, self.split)
             left = np.clip(1 - np.arange(done, done + count) / total, 0, 1)
             if total == SWITCH:     # the same music may be in both, so together never louder than one
                 out *= 1 - left
