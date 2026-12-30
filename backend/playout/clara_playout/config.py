@@ -10,6 +10,8 @@ OUTPUT_KINDS = ("soundcard", "icecast")
 DEFAULTS = {
     "mode": "auto",
     "outputs": [],
+    "inputs": [],      # see routing.py
+    "buses": [],       # virtual outputs
     "headphones": "",
     "carts": [{"name": "Carts", "slots": [None] * 16}],
     "watchdog": {"silence": 5, "on": {"silence": True, "player": True, "stream": True, "file": True, "device": False}, "backup": ""},

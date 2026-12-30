@@ -1,7 +1,6 @@
 """Where the sound goes: sound cards and webstreams. Each has its own thread, its own lead and its own sound processing."""
 import logging
 import queue
-import sys
 import threading
 import time
 
@@ -10,9 +9,11 @@ from clara_studio import processing
 from clara_studio.gst import Gst, has, set_props
 
 from .clock import RATE
+from .devices import element
 from .icecast import Icecast
 from .plan import Plan
 from .render import Head, render
+from .routing import CARTS, PLAYLIST
 
 log = logging.getLogger("playout")
 
@@ -23,46 +24,11 @@ BEHIND = round(0.1 * RATE)      # so much too late: the computer stood still
 LATE = round(processing.LATENCY * RATE)
 CAPS = f"audio/x-raw,format=F32LE,rate={RATE},channels=2,layout=interleaved"
 SMOOTH = BLOCK / RATE / 0.4     # the meter of the stereo width takes 0.4 seconds to follow
+LIVE = AHEAD + 2 * BLOCK + RATE // 10      # so much later live sound goes out: it is safe against a busy computer too
+SPOKEN = 10 ** (-35 / 20)      # an open microphone is louder than this when somebody uses it
 QUIET = 10 ** (-55 / 20)
 MP3 = ("lamemp3enc", "avenc_libmp3lame", "mfmp3enc")
 AAC = ("fdkaacenc", "avenc_aac", "voaacenc", "mfaacenc")
-
-
-def devices() -> list:
-    """The sound cards that can play, as {id, name}."""
-    monitor = Gst.DeviceMonitor.new()
-    monitor.add_filter("Audio/Sink", None)
-    if not monitor.start():
-        return []
-    try:
-        found = {}
-        for d in monitor.get_devices() or []:
-            props = d.get_properties()
-            api = (props.get_string("device.api") if props else "") or ""
-            if sys.platform == "win32" and api and "wasapi2" not in api and any("wasapi2" in x for x in found):
-                continue
-            found.setdefault(d.get_display_name(), d)
-        return [{"id": name, "name": name, "device": d} for name, d in found.items()]
-    finally:
-        monitor.stop()
-
-
-def _sink(name: str):
-    """The element that plays on this sound card. An empty name is the one Windows uses itself."""
-    if name == "test":
-        return Gst.parse_launch("fakesink name=test sync=true signal-handoffs=true")
-    if name:
-        device = next((d["device"] for d in devices() if d["id"] == name), None)
-        if device is None:
-            raise RuntimeError("The sound card is gone")
-        sink = device.create_element(None)
-    else:
-        sink = Gst.ElementFactory.make(next((s for s in ("wasapi2sink", "pulsesink", "osxaudiosink") if has(s)), "autoaudiosink"), None)
-    if sink is None:
-        raise RuntimeError("The sound card does not work")
-    # Sound is stretched very slightly to stay exact on the clock, instead of a jump now and then.
-    set_props(sink, slave_method="resample", low_latency="false")
-    return sink
 
 
 class Output:
@@ -79,6 +45,7 @@ class Output:
         self._missed = set()
         self.drops = 0
         self.processor = processing.Processor(spec.get("processing") or {})
+        self._levels = {}
         self.on_backup = False
         self._both = self._side = 0.0
         self.wide = 0
@@ -89,7 +56,7 @@ class Output:
     @property
     def target(self) -> int:
         """How much earlier than on the clock the programme has to leave here."""
-        return round(float(self.spec.get("lead") or 0) * RATE)
+        return 0 if self.engine.routing.with_live(self.spec["id"]) else round(float(self.spec.get("lead") or 0) * RATE)
 
     def start(self):
         self._stop.clear()
@@ -137,7 +104,7 @@ class Output:
         else:
             for name in ("audioconvert", "audioresample"):
                 chain.append(Gst.ElementFactory.make(name, None))
-            chain.append(_sink(self.engine.device_for(self)))
+            chain.append(element(self.engine.device_for(self)))
         for e in chain:
             pipeline.add(e)
         for a, b in zip(chain, chain[1:]):
@@ -258,15 +225,31 @@ class Output:
         target = self.target + round((self.engine.clock.offset - offset) * RATE)
         self._missed = set()
         at = self.wall + LATE       # the sound processing gives it back so much later
-        out = self.head.block(at, BLOCK, self.engine.plan, target)
+        routing = self.engine.routing
+        route = routing.routes.get(self.spec["id"], {PLAYLIST: 1.0, CARTS: 1.0})
+        # The playlist always goes on, also where it is not heard now.
+        out = self._loud(PLAYLIST, route.get(PLAYLIST, 0.0), self.head.block(at, BLOCK, self.engine.plan, target))
         self.missing = self._missed
         carts = self.engine.carts_now
         if carts:
-            out = out + render(carts, at, BLOCK, self.engine.library.sound)
-        self.silent = self.silent + BLOCK if np.abs(out).max() < QUIET else 0
+            out = out + self._loud(CARTS, route.get(CARTS, 0.0), render(carts, at, BLOCK, self.engine.library.sound))
+        quiet = np.abs(out).max() < QUIET
+        for id, i in list(routing.inputs.items()):
+            gain = route.get(id, 0.0) if routing.is_open(id) else 0.0
+            if gain or self._levels.get(id):
+                live = self._loud(id, gain, i.read(self.wall - round(offset * RATE) - LIVE, BLOCK))
+                out = out + live
+                quiet = quiet and np.abs(live).max() < SPOKEN
+        self.silent = self.silent + BLOCK if quiet else 0
         out = self.processor.process(out)
         self._measure(out)
         return out
+
+    def _loud(self, id, gain, sound):
+        """As loud as its link says, without a click when that changes."""
+        before = self._levels.get(id, gain)
+        self._levels[id] = gain
+        return sound * np.linspace(before, gain, BLOCK) if before != gain else sound if gain == 1 else sound * gain
 
     def _measure(self, out):
         """How wide the sound really is: 0 is mono, 100 is as much difference between left and right as they have in common."""
@@ -294,7 +277,7 @@ class Output:
         return {"id": s["id"], "name": s["name"], "kind": s["kind"], "device": s.get("device", ""), "url": s.get("url", ""),
                 "user": s.get("user", ""), "has_password": bool(s.get("password")), "format": s.get("format"), "bitrate": s.get("bitrate"),
                 "lead": s.get("lead", 0), "measured": s.get("measured"), "on": s.get("on", True), "processing": self.processor.settings, "state": self.state, "error": self.error,
-                "since": self.since, "catching_up": lead is not None and abs(lead - self.target / RATE) > 0.1, "backup": self.on_backup,
+                "since": self.since, "with_live": self.engine.routing.with_live(s["id"]), "catching_up": lead is not None and abs(lead - self.target / RATE) > 0.1, "backup": self.on_backup,
                 "main": self is self.engine.main}
 
 

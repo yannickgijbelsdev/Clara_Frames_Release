@@ -21,7 +21,10 @@ jobs:
           node-version: 22
       - name: Build the installer
         run: |
-          installer\build.ps1 | Tee-Object built.txt
+          try { installer\build.ps1 *>&1 | Tee-Object built.txt } catch {
+            "::error title=Build::$($_ -replace "`r?`n", '%0A')%0A$((Get-Content built.txt -Tail 25) -join '%0A')"
+            exit 1
+          }
           "::notice title=Installer::$((Get-Content built.txt | Select-Object -Last 1))"
       - name: Install
         run: |

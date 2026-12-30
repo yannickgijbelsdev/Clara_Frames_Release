@@ -15,6 +15,7 @@ from .config import Problem
 from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
+from .routing import PLAYLIST, Routing
 
 log = logging.getLogger("playout")
 
@@ -48,6 +49,7 @@ class Engine:
         self.headphones = None
         self.fed = saved.get("fed", 0)      # until when shows of the scheduler are in the playlist
         self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
+        self.routing = Routing(self)
         self.scheduler = self.planner = self.news = None
         self._letter = "D"          # the player that got the last item
         self._action = None
@@ -61,6 +63,7 @@ class Engine:
         self.library.on_change = self._library_changed
         if outputs is not None:
             self.conf["outputs"] = outputs
+            self.routing.build()
 
     # -- life
     def start(self):
@@ -79,6 +82,8 @@ class Engine:
                 break
             time.sleep(0.02)
         self._replan()
+        self.routing.build()
+        self.routing.start()
         for spec in self.conf["outputs"]:
             self._open(spec)
         self._headphones()
@@ -93,6 +98,7 @@ class Engine:
             o._stop.set()
         for o in list(self.outputs.values()):
             o.stop()
+        self.routing.stop()
         self.library.stop()
         self.clock.stop()
         self._save()
@@ -104,6 +110,7 @@ class Engine:
     # -- outputs
     def _open(self, spec):
         from .outputs import Output
+        self.routing.build()
         output = self.outputs[spec["id"]] = Output(self, spec)
         if spec.get("on", True):
             output.start()
@@ -113,7 +120,8 @@ class Engine:
     def main(self):
         """The output that buttons react to at once: the first sound card, or else the first stream."""
         running = [o for o in list(self.outputs.values()) if o.head and o.head.next]
-        return next((o for o in running if o.spec["kind"] == "soundcard"), running[0] if running else None)
+        running.sort(key=lambda o: (not self.routing.routes.get(o.spec["id"], {}).get(PLAYLIST), o.spec["kind"] != "soundcard"))
+        return running[0] if running else None
 
     def _edge(self) -> int:
         """The first sample of the programme that the main output did not make yet."""
@@ -129,6 +137,9 @@ class Engine:
                 and output.spec.get("device") != dog["backup"] and not output.on_backup:
             output.on_backup = True
             self.event("device", f"{output.spec['name']}: the sound card is gone", "The backup sound card plays")
+        self.on_change()
+
+    def on_input(self):
         self.on_change()
 
     def output_works(self, _output):
@@ -230,6 +241,7 @@ class Engine:
             row = self.plan.rows.get(item["id"])
             if item.get("started") is not None and row and samples(row["end"]) <= now:
                 self._finish(item, row)
+        self.routing.live = any(i["kind"] == "live" and i.get("started") is not None and not i.get("cut") for i in self.items)
         self._watch(now, edge)
         if self._dirty or time.monotonic() - getattr(self, "_planned", 0) > 1:
             self._replan()
@@ -739,6 +751,7 @@ class Engine:
         with self.lock:
             del self.outputs[id]
             self.conf["outputs"] = [o for o in self.conf["outputs"] if o["id"] != id]
+            self.routing.build()
             config.save(self.conf)
         self.on_change()
 
@@ -819,12 +832,22 @@ class Engine:
         self.on_change()
 
     def devices(self) -> list:
-        from .outputs import devices
-        return [{"id": d["id"], "name": d["name"]} for d in devices()]
+        from .devices import listed
+        return listed("Sink")
 
     def microphones(self) -> list:
-        from .measure import microphones
-        return microphones()
+        from .devices import listed
+        return listed("Source")
+
+    def test_card(self, device: str = ""):
+        """A soft tone, but never on a card that is on air."""
+        from .devices import beep
+        if any(self.device_for(o) == device and o.state != "stopped" for o in list(self.outputs.values()) if o.spec["kind"] == "soundcard"):
+            raise Problem("This sound card is on air now")
+        try:
+            beep(device)
+        except RuntimeError as e:
+            raise Problem(str(e)) from e
 
     # -- the database
     def search(self, **args):
@@ -861,6 +884,8 @@ class Engine:
             return getattr(self.planner, name)
         if name in ("save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news") and self.__dict__.get("news"):
             return getattr(self.news, name)
+        if name in ("set_link", "save_bus", "remove_bus", "save_input", "remove_input") and self.__dict__.get("routing"):
+            return getattr(self.routing, name)
         raise AttributeError(name)
 
     # -- what the page shows
@@ -884,7 +909,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):
@@ -911,4 +936,5 @@ class Engine:
 
     def meters(self) -> dict:
         """Ten times a second: the sound processing of the outputs."""
-        return {id: {k: o.processor.stats.get(k) for k in ("in", "out", "level", "bands", "band_limits", "limit", "lufs")} | {"wide": o.wide} for id, o in list(self.outputs.items()) if o.state == "running"}
+        return {id: {k: o.processor.stats.get(k) for k in ("in", "out", "level", "bands", "band_limits", "limit", "lufs")} | {"wide": o.wide} for id, o in list(self.outputs.items()) if o.state == "running"} | {
+            id: {"in": i.level} for id, i in list(self.routing.inputs.items())}

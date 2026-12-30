@@ -58,7 +58,7 @@ def test_programme_of_clara(e, monkeypatch):
     raw = {"days": [{"date": str(date.today()), "shows": [{"title": "Night", "start_time": "00:01", "end_time": "06:00"}, {"title": "Late", "start_time": "22:00", "end_time": "23:59"}]}]}
     e.conf["schedule"] = "http://clara.test/schedule"
     monkeypatch.setattr("clara_playout.scheduler.urllib.request.urlopen", lambda *a, **k: io.BytesIO(j.dumps(raw).encode()))
-    shows = e.week()["days"][0]["shows"]
+    shows = wait(lambda: (lambda found: found if len(found) == 2 else None)(e.week()["days"][0]["shows"]))      # it is asked in the background
     assert [(s["title"], s["from"], s["to"]) for s in shows] == [("Night", 0, 21600), ("Late", 79200, 86400)]
     raw["days"][0]["shows"].pop()
     e.scheduler.refresh()

@@ -6,6 +6,7 @@ import numpy as np
 
 from .clock import RATE
 from .config import Problem
+from .devices import element
 from .render import render
 
 LOW = 8000                  # Hz, enough to recognise music
@@ -13,34 +14,14 @@ LONGEST = 70                # seconds that a stream can be behind
 AFTER = 10
 
 
-def microphones() -> list:
-    from clara_studio.gst import Gst
-    monitor = Gst.DeviceMonitor.new()
-    monitor.add_filter("Audio/Source", None)
-    if not monitor.start():
-        return []
-    try:
-        names = [d.get_display_name() for d in monitor.get_devices() or []]
-        return [{"id": n, "name": n} for n in dict.fromkeys(names)]
-    finally:
-        monitor.stop()
-
-
 def record(clock, device: str, seconds: float) -> tuple:
     """(the time of the first sample, the sound in mono)."""
-    from clara_studio.gst import Gst, has
+    from clara_studio.gst import Gst
     pipeline = Gst.Pipeline.new(None)
-    if device:
-        monitor = Gst.DeviceMonitor.new()
-        monitor.add_filter("Audio/Source", None)
-        monitor.start()
-        found = next((d for d in monitor.get_devices() or [] if d.get_display_name() == device), None)
-        source = found and found.create_element(None)
-        monitor.stop()
-    else:
-        source = Gst.ElementFactory.make(next((s for s in ("wasapi2src", "pulsesrc", "osxaudiosrc") if has(s)), "autoaudiosrc"), None)
-    if not source:
-        raise Problem("This microphone is gone")
+    try:
+        source = element(device, "Source")
+    except RuntimeError as e:
+        raise Problem("This microphone is gone") from e
     rest = Gst.parse_bin_from_description(f"audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate={LOW},channels=1 ! appsink name=out sync=false", True)
     pipeline.add(source)
     pipeline.add(rest)
