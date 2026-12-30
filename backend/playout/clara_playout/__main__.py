@@ -4,7 +4,7 @@ import logging.handlers
 import os
 import sys
 
-from . import editions
+from . import editions, starting
 from .config import PORT, home
 
 
@@ -21,16 +21,26 @@ def _log(name):
 async def _serve():
     from aiohttp import web
 
+    starting.step("engine")
     from .engine import Engine
+    from .library import Library
     from .server import Server
+    starting.step("engine", "Ready", "ok")
 
-    engine = Engine()
+    starting.step("database")
+    library = Library()
+    starting.step("database", starting.count(library.search(limit=1)["total"], "file", "files"), "ok")
+    starting.step("playlist")
+    engine = Engine(library)
+    starting.step("playlist", starting.count(len(engine.items), "item", "items"), "ok")
+    starting.step("music")
     server = Server(engine)
     runner = web.AppRunner(server.app())
     await runner.setup()
     # The door first: a second engine must never play as well.
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
     await asyncio.to_thread(engine.start)
+    starting.follow(engine)
     try:
         await server.quit.wait()
     finally:

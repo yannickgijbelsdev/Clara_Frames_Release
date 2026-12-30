@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
+from . import starting
 from .config import PORT, home
 
 log = logging.getLogger("playout")
@@ -44,6 +45,7 @@ class Supervisor:
 
     def _spawn(self):
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.HIGH_PRIORITY_CLASS} if sys.platform == "win32" else {}
+        starting.clear()
         out = open(home() / "engine.txt", "ab")     # what is not in the log, such as a crash of a driver
         with out:
             self.process = subprocess.Popen(self.command, stdin=subprocess.DEVNULL, stdout=out, stderr=out,

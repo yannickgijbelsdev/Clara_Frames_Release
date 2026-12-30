@@ -1,8 +1,11 @@
 """The window of the program on Windows. The engine is another process, so nothing that happens here can stop the sound."""
 import ctypes
+import json
 import logging
+import time
 from pathlib import Path
 
+from . import starting
 from .config import EDITION, PORT, name
 from .editions import open_others
 from .supervisor import START, Supervisor
@@ -11,8 +14,7 @@ log = logging.getLogger("playout")
 
 PROGRAM = "Clara Studio"
 APP_ID = "Koodh.ClaraStudio"
-WAIT = """<body style="margin:0;height:100vh;display:grid;place-items:center;background:#141516;color:#a3a5aa;
-font:16px 'Segoe UI',sans-serif;text-align:center"><div>%s</div></body>"""
+FAILED = "Clara Studio does not start. Restart the computer. Does it not help? Then install Clara Studio again."
 
 
 def title() -> str:
@@ -40,6 +42,7 @@ def run():
     if ctypes.get_last_error() == 183:      # ERROR_ALREADY_EXISTS
         return _show_running()
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)     # its own icon in the taskbar
+    starting.clear()        # what is there is of the last time
     supervisor = Supervisor()
     supervisor.start()
     open_others()
@@ -56,11 +59,24 @@ def run():
 def _window(supervisor):
     import webview
 
-    window = webview.create_window(title(), html=WAIT % "Clara Studio starts", width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
+    window = webview.create_window(title(), html=starting.page(name()), width=1600, height=960, min_size=(1024, 680), maximized=True, background_color="#141516")
 
     def follow():
-        if not supervisor.ready.wait(START + 15):
-            window.load_html(WAIT % "Clara Studio does not start. Restart the computer.<br><br>Does it not help? Then install Clara Studio again.")
+        window.events.loaded.wait(10)
+        began, since = time.monotonic(), None
+        while not window.events.closed.is_set():
+            rows, up = starting.steps(), supervisor.ready.is_set()
+            since = since or (time.monotonic() if up else None)
+            late = not up and time.monotonic() - began > START + 15
+            try:
+                window.evaluate_js(f"show({json.dumps(rows)}, {json.dumps(FAILED if late else '')})")
+            except Exception:  # noqa: BLE001 - only the picture of the start, the page comes anyway
+                log.exception("The start is not shown")
+            # It is on air already without this window, or everything is there. The last steps never hold it up for long.
+            if up and (supervisor.on_air or starting.ready(rows) or time.monotonic() - since > starting.LONGEST):
+                break
+            window.events.closed.wait(0.1)
+        if window.events.closed.is_set():
             return
         window.load_url(f"http://127.0.0.1:{PORT}/")
         while not window.events.closed.wait(0.5):

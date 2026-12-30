@@ -104,3 +104,22 @@ def test_the_window_on_windows(folder):
         for log in ("window.log", "engine.log", "engine.txt"):
             if (folder / log).exists():
                 print(log, (folder / log).read_text("utf-8", "replace")[-1500:])
+
+
+@pytest.mark.timeout(90)
+def test_the_start_shows_what_it_loads(folder):
+    from clara_playout import starting
+    starting.step("clock", "of the last time", "ok")
+    s = guard.Supervisor()
+    s.start()
+    try:
+        assert s.ready.wait(45)
+        rows = wait(lambda: starting.ready(starting.steps()) and starting.steps(), 20)
+        assert [r["id"] for r in rows] == ["engine", "database", "playlist", "music", "outputs", "clock"]
+        said = {r["id"]: r["text"] for r in rows}
+        assert (said["database"], said["playlist"], said["music"], said["outputs"]) == ("0 files", "0 items", "Nothing planned yet", "Radio")
+        assert said["clock"] != "of the last time"
+    finally:
+        s.stop()
+    page = starting.page("<GRK>")
+    assert "&lt;GRK&gt;" in page and "%TITLE%" not in page
