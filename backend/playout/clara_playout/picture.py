@@ -263,6 +263,7 @@ class Picture:
 
     def run(self):
         pipeline = self._build()
+        log.warning("built")
         source, self._sound = pipeline.get_by_name("v"), pipeline.get_by_name("a")
         bus, step = pipeline.get_bus(), 1 / self.fps
         length = round(step * Gst.SECOND)
@@ -355,7 +356,11 @@ def main():
         import ctypes
         ctypes.windll.winmm.timeBeginPeriod(1)
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)      # the screen stays on
+    import faulthandler
+    faulthandler.dump_traceback_later(8, repeat=False)
+    log.warning("child begins")
     first = unpack(read)
+    log.warning("child has %s", first)
     if not first:
         return
     picture = Picture(json.loads(first[1]), send)

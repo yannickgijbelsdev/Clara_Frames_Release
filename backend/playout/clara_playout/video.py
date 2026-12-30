@@ -99,6 +99,7 @@ class _Child:
         if not self.error and time.monotonic() - self.heard > SILENT:
             self.error = "The picture stood still"
         if self.error:
+            log.warning("child: %s after %s", self.error, self.process.poll())
             raise RuntimeError(self.error)
 
     def close(self):
