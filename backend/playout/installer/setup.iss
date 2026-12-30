@@ -71,8 +71,18 @@ Type: filesandordirs; Name: "{app}\clara_playout"
 
 [Code]
 function Closed: Boolean;
+var
+  Waited: Integer;
 begin
   Result := True;
+  // An update from the program itself: the windows close by themselves.
+  if ExpandConstant('{param:UPDATE|0}') = '1' then
+    for Waited := 1 to 450 do
+    begin
+      if not CheckForMutexes('Koodh.ClaraStudio') then
+        Break;
+      Sleep(200);
+    end;
   while CheckForMutexes('Koodh.ClaraStudio') do
     if SuppressibleMsgBox(CustomMessage('Running'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin

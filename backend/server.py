@@ -4218,6 +4218,10 @@ async def studio_download(user: dict = Depends(allow("studio"))):
 # Clara Studio, the radio automation: another program, with an installer of its own.
 CLARA_STUDIO_INSTALLER = "https://github.com/yannickgijbelsdev/Clara_Frames_Release/releases/download/clara-studio/Clara-Studio-Setup.exe"
 
+@api_router.get("/clara-studio/version")
+async def clara_studio_version(user: dict = Depends(allow("studio"))):
+    return {"version": re.search(r'__version__ = "([^"]+)"', (ROOT_DIR / "playout" / "clara_playout" / "__init__.py").read_text("utf-8"))[1]}
+
 @api_router.get("/clara-studio/download")
 async def clara_studio_download(user: dict = Depends(allow("studio"))):
     return RedirectResponse(CLARA_STUDIO_INSTALLER, status_code=302)

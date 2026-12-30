@@ -52,6 +52,13 @@ jobs:
           $wrong = (@($failed) + @($why)) -join "%0A"
           if ($code) { "::error title=Tests::$wrong" } else { "::notice title=Tests::$text" }
           exit $code
+      - name: Update from the program itself
+        run: |
+          installer\uv\uv.exe run --no-project --with aiohttp tests\update_on_windows.py 2>&1 | Tee-Object update.txt
+          $code = $LASTEXITCODE
+          $text = (Get-Content update.txt -Tail 25) -join "%0A"
+          if ($code) { "::error title=Update::$text" } else { "::notice title=Update::$text" }
+          exit $code
       - name: Remove
         run: |
           $app = "$env:LOCALAPPDATA\Programs\Clara Studio"
@@ -86,10 +93,13 @@ jobs:
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' backend/playout/clara_playout/__init__.py)
           file=$(find studio -name Clara-Studio-Setup.exe)
+          # What the program looks at for updates, see updates.py. It goes online after the installer.
+          echo "{\"version\": \"$version\", \"sha256\": \"$(sha256sum "$file" | cut -d' ' -f1)\", \"size\": $(stat -c %s "$file")}" > version.json
           if gh release view clara-studio > /dev/null 2>&1; then
             gh release upload clara-studio "$file" --clobber
+            gh release upload clara-studio version.json --clobber
             gh release edit clara-studio --title "Clara Studio $version" --latest=false
           else
-            gh release create clara-studio "$file" --target "$GITHUB_SHA" --latest=false --title "Clara Studio $version" \
+            gh release create clara-studio "$file" version.json --target "$GITHUB_SHA" --latest=false --title "Clara Studio $version" \
               --notes "Installer for Windows 10 and 11. Download it on the Clara Studio page of Clara Frames."
           fi

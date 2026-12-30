@@ -1,11 +1,11 @@
-import { GripVertical, Headphones, Plus, X } from "lucide-react";
+import { GripVertical, Headphones, Plus } from "lucide-react";
 import { act, useStudio } from "./connection";
-import { Btn, length } from "./parts";
+import { length } from "./parts";
 import { Finder, useSearch } from "./AddDialog";
 import { SourceIcon, aboutSource, sourcesLike } from "./Sources";
 
 /** The database beside the playlist: drag something to its place, or press plus to put it at the end. */
-export default function Library({ onDrag, onClose }) {
+export default function Library({ onDrag, tabs }) {
   const search = useSearch("song", 300);
   const { video, sources } = useStudio();
   const live = video && search.kind === "sources";
@@ -13,7 +13,7 @@ export default function Library({ onDrag, onClose }) {
   const add = (m) => act("add", { media: [m.id] });
   return (
     <aside className="pane lib" aria-label="Database">
-      <div className="H"><h1>Database</h1><span className="dim el">Drag to the playlist</span><span className="r" /><Btn round aria-label="Close the database" onClick={onClose}><X size={18} /></Btn></div>
+      <div className="H">{tabs()}</div>
       <Finder {...search} calm sources={video} />
       <div className="rows">
         {live && sourcesLike(sources.rows, search.text).map((s) => (

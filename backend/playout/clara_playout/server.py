@@ -41,6 +41,7 @@ class Server:
         app.router.add_post("/import", self.take)
         app.router.add_post("/signed-in", self.signed_in)
         app.router.add_post("/quit", self.stop)
+        app.router.add_post("/leave", self.leave)
         app.router.add_get("/{name:[\\w.-]*}", self.page)
         app.on_startup.append(self._startup)
         app.on_shutdown.append(self._shutdown)
@@ -86,7 +87,7 @@ class Server:
     async def alive(self, request):
         self._check(request)
         ok = self.engine.alive()
-        state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "agreed": self.engine.accounts.agreed, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
+        state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "agreed": self.engine.accounts.agreed, "leaving": self.engine.updates.leaving, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
                  any(i.get("started") is not None for i in self.engine.items)}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)
 
@@ -110,6 +111,14 @@ class Server:
         if "X-Clara" not in request.headers:    # a browser does not let another website send this
             raise web.HTTPForbidden()
         self.quit.set()
+        return web.Response()
+
+    async def leave(self, request):
+        """Another edition installs an update: the window of this one closes."""
+        self._check(request)
+        if "X-Clara" not in request.headers:
+            raise web.HTTPForbidden()
+        self.engine.updates.leaving = True
         return web.Response()
 
     async def preflight(self, request):

@@ -1,6 +1,7 @@
 """The database: every song, jingle, voice track, commercial and video, and what was on air."""
 import json
 import logging
+import os
 import queue
 import random
 import re
@@ -24,6 +25,7 @@ CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int
           "intro": float, "gain": float}
 TRIM = 12               # dB louder or softer at most
 KEEP = 40 * 2**30       # bytes of decoded sound at most
+LATER = 5               # urgency of a file that only has to be read once, see prepare
 IN_MEMORY = 20 * 60     # seconds. Longer files are read from the disk while they play
 
 
@@ -66,18 +68,23 @@ class Library:
             if name not in have:
                 self._do(f"ALTER TABLE {self.shared}.media ADD COLUMN {name} {kind}")
         self._sounds = OrderedDict()    # media id -> samples, the ones that play soon
-        self._todo = queue.PriorityQueue()
+        # What is needed soon never waits for files that are only imported: both have their own threads.
+        self._todo, self._new = queue.PriorityQueue(), queue.PriorityQueue()
+        self._busy = set()
+        self._held = {}         # media id -> until when it stays in memory, because somebody waited for it
         self._waiting = set()
         self._count = 0
         self._stop = threading.Event()
-        self.on_change = lambda: None
+        self.on_change = self.on_ready = lambda: None
         self.version = 0
         self._seen = self._others()
 
     def start(self):
         for row in self._all("SELECT id FROM media WHERE state='new'"):
-            self.prepare(row["id"], 5)
-        threading.Thread(target=self._work, name="library", daemon=True).start()
+            self.prepare(row["id"], LATER)
+        for todo, count in ((self._todo, 2), (self._new, 2 if (os.cpu_count() or 1) > 3 else 1)):
+            for _ in range(count):
+                threading.Thread(target=self._work, args=(todo,), name="library", daemon=True).start()
         threading.Thread(target=self._look, name="library-others", daemon=True).start()
 
     def stop(self):
@@ -218,7 +225,7 @@ class Library:
             title, artist = self._named(name, artist)
         self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner) VALUES (?,?,?,?,?,?,?,'new',?)",
                  media, str(path), title[:200], artist[:200], kind, str(category)[:60], time.time(), EDITION)
-        self.prepare(media, 5)
+        self.prepare(media, LATER)
         self._changed()
         return media
 
@@ -242,7 +249,7 @@ class Library:
         with self._lock, self._db:
             self._db.executemany("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner) VALUES (?,?,?,?,?,?,?,'new',?)", rows)
         for row in rows:
-            self.prepare(row[0], 5)
+            self.prepare(row[0], LATER)
         if rows:
             self._changed()
         return len(rows)
@@ -308,7 +315,18 @@ class Library:
                 return
             self._waiting.add((media, urgency))
             self._count += 1
-            self._todo.put((urgency, self._count, media))
+            (self._todo if urgency < LATER else self._new).put((urgency, self._count, media))
+
+    def wait_for(self, media: str, seconds: float = 5) -> bool:
+        """Loads it now and waits until it can play. Not for an output, and not while the playlist is locked."""
+        end = time.monotonic() + seconds
+        self._held[media] = end + 10
+        while not self.ready(media):
+            if time.monotonic() > end or self.get(media)["state"] in ("error", "away"):
+                return False
+            self.prepare(media, 0)
+            time.sleep(0.01)
+        return True
 
     def decoded(self, media: str, wait: float = 60) -> Path:
         """The file with its plain sound, also when it has to be made again."""
@@ -323,17 +341,29 @@ class Library:
 
     def keep_only(self, wanted: set):
         with self._lock:
-            for media in [m for m in self._sounds if m not in wanted]:
+            now = time.monotonic()
+            self._held = {m: until for m, until in self._held.items() if until > now}
+            for media in [m for m in self._sounds if m not in wanted and m not in self._held]:
                 del self._sounds[media]
 
-    def _work(self):
+    def _work(self, todo):
         while not self._stop.is_set():
             try:
-                urgency, _, media = self._todo.get(timeout=1)
+                urgency, _, media = todo.get(timeout=1)
             except queue.Empty:
                 continue
             with self._lock:
                 self._waiting.discard((media, urgency))
+                busy = media in self._busy
+                if busy:        # another thread reads this file right now
+                    self._waiting.add((media, urgency))
+                else:
+                    self._busy.add(media)
+            if busy:
+                time.sleep(0.02)
+                self._count += 1
+                todo.put((urgency, self._count, media))
+                continue
             try:
                 self._ready(media, urgency)
             except Problem:
@@ -344,6 +374,9 @@ class Library:
                 log.warning("%s: %s", media, e)
                 self._do("UPDATE media SET state='error', error=? WHERE id=?", str(e) or type(e).__name__, media)
                 self._changed()
+            finally:
+                with self._lock:
+                    self._busy.discard(media)
 
     def _ready(self, media, urgency):
         row = self.get(media)
@@ -368,9 +401,10 @@ class Library:
         elif row["state"] != "ok":
             self._do("UPDATE media SET state='ok', error='' WHERE id=?", media)
             self._changed()
-        if urgency < 5:
+        if urgency < LATER and media not in self._sounds:
             pcm.touch()
             self._sounds[media] = sound.load(pcm, pcm.stat().st_size < IN_MEMORY * 48000 * 4)
+            self.on_ready()
 
     def _room(self, needed):
         """The sound that was not used for the longest time makes room."""

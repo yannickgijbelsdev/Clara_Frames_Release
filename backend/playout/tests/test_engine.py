@@ -249,3 +249,17 @@ def test_louder_or_softer(studio, home):
     assert e.search(text="one")["rows"][0]["trim"] == 12
     e.set_trim(ids["one"], 0)
     assert e.library.get(ids["one"])["gain"] == pytest.approx(before, abs=0.02)
+
+
+def test_play_waits_for_a_song_that_is_still_loading(studio, home, monkeypatch):
+    from clara_playout import sound
+    real = sound.decode
+    monkeypatch.setattr(sound, "decode", lambda *a: (time.sleep(0.5), real(*a))[1])
+    path = home / "late.wav"
+    write_wav(path, beep(5, 440))
+    e = studio()
+    media = e.library.add(path, "Late.wav")
+    e.add([media])
+    begun = time.monotonic()
+    e.play()       # not: try again later
+    assert item(e, "Late")["state"] == "playing" and 0.3 < time.monotonic() - begun < 3

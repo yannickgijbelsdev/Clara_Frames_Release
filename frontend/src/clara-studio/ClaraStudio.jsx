@@ -9,7 +9,7 @@ import Scheduler from "./Scheduler";
 import Commercials from "./Commercials";
 import News from "./News";
 import Settings from "./Settings";
-import MixEditor from "./MixEditor";
+import Update from "./Update";
 import Outputs from "./Outputs";
 import Editions from "./Editions";
 import Setup from "./Setup";
@@ -17,14 +17,14 @@ import Login, { rightsOf } from "./Login";
 import mark from "./mark.png";
 import "./style.css";
 
-const PAGES = [["air", "On air"], ["carts", "Carts"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["mix", "Mix editor"], ["outputs", "Outputs"]];
+const PAGES = [["air", "On air"], ["carts", "Carts"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["outputs", "Outputs"]];
 const NEEDS = { settings: "settings", outputs: "settings", commercials: "commercials", news: "news" };
 const MODES = [["auto", "Auto"], ["assist", "Assist"], ["manual", "Manual"]];
 const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, hard starts go by themselves", manual: "Nothing starts by itself" };
 
 const Clock = () => <div className="clk n" data-testid="clock">{clock(useNow(50))}</div>;
 
-function Studio({ back, cloud }) {
+function Studio({ back, cloud, download, latest }) {
   const state = useStudio();
   const [asked, setPage] = useState("air");
   const [mixed, setMixed] = useState(null);
@@ -56,14 +56,15 @@ function Studio({ back, cloud }) {
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
       {login && <Login onClose={() => setLogin(false)} />}
-      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
+      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : <Outputs />}
+      <Update may={may("settings")} download={download} latest={latest} />
     </>
   );
 }
 
 /** `cloud`: makes and removes the keys for locations that work together, for somebody who is signed in.
- * `download`: address of the installer, for somebody who opens this in the browser. */
-export default function ClaraStudio({ back, download, cloud }) {
+ * `download`: address of the installer, for somebody who opens this in the browser. `latest`: asks for the newest version. */
+export default function ClaraStudio({ back, download, cloud, latest }) {
   connection.cloud = cloud || null;
   const { status, state } = useConnection();
   const notice = useNotice();
@@ -76,11 +77,11 @@ export default function ClaraStudio({ back, download, cloud }) {
   }, []);
   return (
     <div className="cs">
-      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} /> : slow && (
+      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} download={download} latest={latest} /> : slow && (
         <div className="hello"><img src={mark} alt="" /><h1>{download ? "Clara Studio runs on your computer" : "Clara Studio starts"}</h1>
           {download && <><p className="dim">Open the program on this computer. This page then connects by itself. It plays on when you close the browser.</p>
             <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn pri" href={download}><Download size={17} />Download for Windows</a></div></>}</div>)}
-      {state && status === "offline" && <div className="veil"><div className="dlg"><h1>Connecting again</h1><p className="dim note2">The connection with Clara Studio is gone. The watchdog starts it again if it stopped.</p></div></div>}
+      {state && status === "offline" && !state.update?.busy && <div className="veil"><div className="dlg"><h1>Connecting again</h1><p className="dim note2">The connection with Clara Studio is gone. The watchdog starts it again if it stopped.</p></div></div>}
       {notice && <div className={`toast ${notice.bad ? "bad" : ""}`} role={notice.bad ? "alert" : "status"}>{notice.bad && <TriangleAlert size={17} />}{notice.text}</div>}
     </div>
   );

@@ -117,14 +117,14 @@ def load(path: Path, whole=True):
 def _loudness(sound) -> float:
     """Integrated loudness in LUFS (ITU-R BS.1770)."""
     taps = np.fft.irfft(processing._WEIGHT_FFT, processing._FFT)[:processing._FFT - processing.BLOCK]
-    size = 1 << 19
+    size = 1 << 16      # small enough for the memory next to the processor
     step = size - len(taps) + 1
-    filter_ = np.fft.rfft(taps, size)
+    filter_ = np.fft.rfft(taps, size).astype(np.complex64)
     hop = RATE // 10
-    powers, rest = [], np.zeros((2, 0))
+    powers, rest = [], np.zeros((2, 0), np.float32)
     for at in range(0, len(sound), step):
         first = max(0, at - len(taps) + 1)
-        part = sound[first:at + step].T / 32768.0
+        part = sound[first:at + step].T.astype(np.float32) / 32768
         done = np.fft.irfft(np.fft.rfft(part, size) * filter_, size)[:, at - first:part.shape[1]]
         rest = np.concatenate((rest, done), axis=1)
         whole = rest.shape[1] // hop

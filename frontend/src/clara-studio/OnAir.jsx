@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, Ellipsis, Hand, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowRight, Blend, Check, Ellipsis, Hand, Library as Books, Lock, Pause, Play, ShieldAlert, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
 import { Live } from "./Video";
 import { aboutSource } from "./Sources";
 import Library from "./Library";
+import MixEditor from "./MixEditor";
 import { rightsOf } from "./Login";
 import { LevelDialog } from "./Trim";
 
@@ -101,13 +102,15 @@ export const note = (i) => (i.trouble ? i.trouble : i.note === "skipped" ? "Skip
 
 const PARTS = { in: "Pub in", between: "In between", out: "Pub out" };
 const OPEN = "clara-studio-database";
+const SIDES = [["database", "Database"], ["mix", "Mix editor"]];
 
 export default function OnAir({ go }) {
   const state = useStudio();
   const time = useNow();
   const [start, setStart] = useState(null);
   const [level, setLevel] = useState(null);
-  const [library, setLibrary] = useState(() => localStorage.getItem(OPEN) !== "closed");
+  const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : kept === "mix" ? "mix" : "database"; }); // what is beside the playlist
+  const [asked, setAsked] = useState(null); // {id} of the item to mix
   const [drag, setDrag] = useState(null); // {id} of the playlist or {media} of the database
   const [over, setOver] = useState(null);
   const [picked, setPicked] = useState([]); // ids of the playlist
@@ -143,7 +146,10 @@ export default function OnAir({ go }) {
   // Commercials and news light up some minutes before they start, as a whole block.
   const near = (i) => { const from = i.ad ? items.find((x) => x.ad === i.ad) : i.news ? i : null; return !!from && i.state === "waiting" && closeBy(state, from, time); };
   const waits = (i, n) => n > 0 && i.state === "waiting" && !i.sure && !items[n - 1].linked;
-  const show = (open) => { setLibrary(open); localStorage.setItem(OPEN, open ? "open" : "closed"); };
+  const show = (what) => { setSide(what); setAsked(null); localStorage.setItem(OPEN, what || "closed"); };
+  const mix = (id) => { show("mix"); setAsked({ id }); };
+  const tabs = (more) => <><div className="seg sides">{SIDES.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
+    <span className="r" />{more}<Btn round aria-label={side === "mix" ? "Close the mix editor" : "Close the database"} onClick={() => show("")}><X size={18} /></Btn></>;
   const drop = (before) => {
     if (drag?.media) act("add", { media: [drag.media], before });
     else if (drag?.source) act("add_live", { source: drag.source, before });
@@ -165,15 +171,15 @@ export default function OnAir({ go }) {
     <>
       <div className="four" data-count={count}>{LETTERS.slice(0, count).map((l, n) => {
         const item = inPlayer(items, l);
-        return <Player key={l} letter={l} films={state.films} use={use[n]} onSettings={rightsOf(state).includes("settings") && (() => go("settings", "players"))} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => go("mix", item.id)} />;
+        return <Player key={l} letter={l} films={state.films} use={use[n]} onSettings={rightsOf(state).includes("settings") && (() => go("settings", "players"))} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => mix(item.id)} />;
       })}</div>
       <Count state={state} time={time} />
-      <div className={`duo ${library ? "with" : ""}`}>
+      <div className={`duo ${side ? "with" : ""}`}>
         <section className="pane" aria-label="Playlist">
           <div className="H"><h1>Playlist</h1><span className="r" />
             {chosenIds.length > 0 && <Btn data-testid="remove" onClick={() => removeItems(chosenIds)}><Trash2 size={16} />{chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove"}</Btn>}
             <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>
-            {!library && <Btn data-testid="open-database" onClick={() => show(true)}><Books size={17} />Database</Btn>}</div>
+            {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn></>}</div>
           <div className="rows" data-testid="playlist" {...target(null, "end")}>
             {!items.length && <p className="hint">The playlist is empty. Drag music here from the database, or plan shows in the scheduler.</p>}
             {items.map((i, n) => {
@@ -195,12 +201,13 @@ export default function OnAir({ go }) {
             {state.more > 0 && <p className="hint">{state.more} more</p>}
           </div>
         </section>
-        {library && <Library onDrag={(what) => { setDrag(what); if (!what) setOver(null); }} onClose={() => show(false)} />}
+        {side === "database" && <Library tabs={tabs} onDrag={(what) => { setDrag(what); if (!what) setOver(null); }} />}
+        {side === "mix" && <MixEditor ask={asked} tabs={tabs} />}
       </div>
       {onMenu && <div className="pop at" role="menu" style={{ left: menu.x, top: menu.y }}>{[
         onMenu.state === "waiting" && (onMenu.media || onMenu.source) && ["Start time", () => setStart(onMenu.id)],
         onMenu.state === "waiting" && onMenu.id !== firstFree && ["Play next", () => act("move", { id: onMenu.id, before: firstFree })],
-        free && items.indexOf(onMenu) > 0 && onMenu.media && ["Mix with the one before", () => go("mix", onMenu.id)],
+        free && items.indexOf(onMenu) > 0 && onMenu.media && ["Mix with the one before", () => mix(onMenu.id)],
         onMenu.media && ["Listen on headphones", () => act("preview", { media: onMenu.media })],
         onMenu.media && onMenu.kind !== "news" && ["Level", () => setLevel(onMenu.id)],
         free && onMenu.part === "spot" && ["Remove only this commercial", () => act("save_ad_block", { key: onMenu.ad, spots: items.filter((i) => i.ad === onMenu.ad && i.part === "spot" && i.id !== onMenu.id).map((i) => i.media) })],

@@ -127,3 +127,30 @@ def test_own_categories(tmp_path):
     one.set_category(ids, "Vlaams")
     one.set_category(ids[:1])
     assert look()["Vlaams"] == 2
+
+
+def test_what_plays_soon_does_not_wait_for_an_import(library, tmp_path, monkeypatch):
+    """Files that are imported take their time. Something for the playlist is there at once, also when it is one of those."""
+    real, busy, most = sound.decode, [], []
+
+    def slow(path, target, stop=lambda: False):
+        busy.append(path)
+        most.append(len(busy))
+        assert busy.count(path) == 1        # never the same file twice at the same time
+        time.sleep(0.4)
+        try:
+            return real(path, target, stop)
+        finally:
+            busy.remove(path)
+    monkeypatch.setattr(sound, "decode", slow)
+    paths = [tmp_path / f"Song {n}.wav" for n in range(12)]
+    for p in paths:
+        write_wav(p, song(seconds=3))
+    library.add_all(paths)
+    last = next(r["id"] for r in library.search(limit=50)["rows"] if r["title"] == "Song 11")
+    begun = time.monotonic()
+    assert library.wait_for(last) and time.monotonic() - begun < 1.5 and library.busy() > 5
+    library.keep_only(set())
+    assert library.ready(last)      # somebody asked for it, so it stays a little
+    wait(lambda: not library.busy(), 20)
+    assert max(most) > 1

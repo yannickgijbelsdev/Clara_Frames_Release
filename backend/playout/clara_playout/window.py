@@ -6,9 +6,9 @@ import threading
 import time
 from pathlib import Path
 
-from . import starting
-from .config import EDITION, PORT, name
-from .editions import open_others
+from . import starting, updates
+from .config import EDITION, MAIN, PORT, name
+from .editions import open_others, opens
 from .supervisor import START, Supervisor
 
 log = logging.getLogger("playout")
@@ -40,6 +40,12 @@ def _to_front():
 
 
 def run():
+    before = updates.reopen() if EDITION == MAIN else None
+    for id in before or []:     # after an update everything opens that was open, and nothing else
+        if id != MAIN:
+            opens(id)
+    if before and MAIN not in before:
+        return
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW(None, False, "Local\\" + APP_ID)      # the installer sees that an edition is open. Windows takes it back when this process ends
     kernel32.CreateMutexW(None, False, f"Local\\{APP_ID}.{EDITION}")
@@ -49,7 +55,8 @@ def run():
     starting.clear()        # what is there is of the last time
     supervisor = Supervisor()
     supervisor.start()
-    open_others()
+    if not before:
+        open_others()
     try:
         _window(supervisor)
     except Exception:  # noqa: BLE001 - the radio must also work on a computer that cannot draw the window
@@ -96,6 +103,10 @@ def _window(supervisor):
         window.load_url(f"http://127.0.0.1:{PORT}/")
         agreed = supervisor.agreed
         while not window.events.closed.wait(0.5):
+            if supervisor.leaving:
+                window.confirm_close = False
+                window.destroy()
+                return
             if supervisor.agreed != agreed:
                 if supervisor.agreed:       # 0: the engine started again
                     _to_front()

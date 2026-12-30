@@ -26,6 +26,7 @@ from .sources import Sources, clean
 from .sound import SILENCE, VIDEO
 from .remote import Remote
 from .sync import Sync
+from .updates import Updates
 
 log = logging.getLogger("playout")
 
@@ -64,19 +65,21 @@ class Engine:
         self.sources = Sources(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
+        self.updates = Updates(self)
         self.sync = Sync(self)
         self.accounts, self.remote, self.console = Accounts(self), Remote(self), Console(self)
         self._saving = threading.Lock()
         self._letter = "D"          # the player that got the last item
         self._action = None
         self._dirty = self._unsaved = True
-        self._saver = threading.Event()
+        self._saver, self._hurry = threading.Event(), threading.Event()
         self._stop = threading.Event()
         self.beat = time.monotonic()
         self.started_at = time.time()
         self.removed = deque(maxlen=50)
         self.on_change = lambda: None
         self.library.on_change = self._library_changed
+        self.library.on_ready = lambda: self.on_change()
         if outputs is not None:
             self.conf["outputs"] = outputs
             self.routing.build()
@@ -89,6 +92,7 @@ class Engine:
         self.clock.start()
         self.library.start()
         self.editions.start()
+        self.updates.start()
         self.scheduler, self.planner, self.news = Scheduler(self), Ads(self), News(self)
         if any(i.get("started") for i in self.items):
             self.event("crash", "Clara Studio started again", "It went on where the programme should be")
@@ -129,6 +133,7 @@ class Engine:
         self.console.stop()
         self.library.stop()
         self.editions.stop()
+        self.updates.stop()
         self.clock.stop()
         self._save()
 
@@ -202,10 +207,14 @@ class Engine:
                 self._stop.wait(0.5)
 
     def _slow_loop(self):
-        while not self._stop.wait(1):
+        fed = 0
+        while not self._stop.wait(0.05):
+            self._hurry.wait(1)     # something new in the playlist is loaded at once
+            self._hurry.clear()
             try:
                 self._warm()
-                if self.scheduler and not self.sync.following:
+                if self.scheduler and not self.sync.following and time.monotonic() - fed > 0.9:
+                    fed = time.monotonic()
                     self.scheduler.feed()
                     self.planner.feed()
             except Exception:  # noqa: BLE001
@@ -235,6 +244,7 @@ class Engine:
     def _changed(self):
         self._dirty = self._unsaved = True
         self._saver.set()
+        self._hurry.set()
         self.sync.wake()
         self.on_change()
 
@@ -655,6 +665,11 @@ class Engine:
 
     def play(self, id: str = None):
         """Starts an item now, or the next one. What plays fades out."""
+        with self.lock:     # one that is still loading starts as soon as it can
+            first = next((i for i in self.items if (i["id"] == id if id else i.get("started") is None)), None)
+            media = first and self._block(first)[0].get("media")
+        if media and self._state({"media": media}) != "gone":
+            self.library.wait_for(media)
         with self.lock:
             item = self._item(id) if id else next((i for i in self.items if i.get("started") is None), None)
             if not item:
@@ -710,10 +725,9 @@ class Engine:
         with self.lock:
             if not self.emergency:
                 return
-            if any(i.get("started") is None for i in self.items):
-                self.play()
-            else:
-                self.stop_item(next(i["id"] for i in self.items if i["kind"] == "emergency"))
+            if all(i.get("started") is not None for i in self.items):
+                return self.stop_item(next(i["id"] for i in self.items if i["kind"] == "emergency"))
+        self.play()
 
     def set_mode(self, mode: str):
         if mode not in planning.MODES:
@@ -726,6 +740,9 @@ class Engine:
     # -- carts
     def cart(self, bank: int, slot: int):
         """Starts a cart, or stops it when it plays. On every output at the same moment."""
+        found = self.conf["carts"][int(bank)]["slots"][int(slot)]
+        if found and self._state(found) != "gone":
+            self.library.wait_for(found["media"])
         with self.lock:
             found = self.conf["carts"][int(bank)]["slots"][int(slot)]
             if not found:
@@ -773,21 +790,25 @@ class Engine:
     def _listen(self, voices):
         if not self.headphones:
             raise Problem("Choose the sound card of your headphones on the page Outputs first")
-        for v in voices:
-            self.library.prepare(v.media, 0)
         self.headphones.voices = tuple(voices)
         self.on_change()
 
     def preview(self, media: str = None, at: float = 0):
         if not media:
             return self._listen(())
+        self.library.wait_for(media)
         row = self.library.get(media)
-        start = self.clock.samples() + samples(0.6 if self.library.ready(media) else 2.5)
+        start = self.clock.samples() + samples(0.6)
         offset = max(row["cue_in"], float(at))
         self._listen([Voice(media, media, start, start + samples(max(0.1, row["cue_out"] - offset)), samples(offset), ((start, planning.db(row["gain"])),))])
 
     def preview_mix(self, id: str, seconds: float = 8):
         """The end of the item before it and the start of this one, as they will sound."""
+        with self.lock:
+            i = self.items.index(self._item(id))
+            both = [x["media"] for x in self.items[max(0, i - 1):i + 1] if x.get("media")]
+        for media in both:
+            self.library.wait_for(media)
         with self.lock:
             i = self.items.index(self._item(id))
             if not i:
@@ -797,7 +818,7 @@ class Engine:
         pair[0].update(started=start, linked=True)
         made = planning.make(pair, start)
         join = samples(made.rows[id]["at"])
-        shift = self.clock.samples() + samples(2.0) - (join - samples(seconds))
+        shift = self.clock.samples() + samples(0.6) - (join - samples(seconds))
         voices = []
         for v in made.voices:
             skip = max(0, join - samples(seconds) - v.start)
@@ -1082,6 +1103,9 @@ class Engine:
     def update_media(self, media: str, **changes):
         return self.library.update(media, **changes)
 
+    def install_update(self):
+        self.updates.install()
+
     def set_trim(self, media: str, trim: float) -> float:
         """Heard at once, also when it plays now."""
         row = self.library.set_trim(media, trim)
@@ -1146,7 +1170,7 @@ class Engine:
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
+            return {"edition": config.EDITION, "ready": self.conf["ready"], "editions": self.editions.state(), "update": self.updates.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),

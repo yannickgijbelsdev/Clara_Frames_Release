@@ -10,6 +10,7 @@ const download = `${process.env.REACT_APP_BACKEND_URL || ""}/api/clara-studio/do
 const ask = async (method, path, data, headers) => {
   try { return (await api({ method, url: `/clara-studio/${path}`, data, headers })).data; } catch (e) { throw Object.assign(new Error(e.response ? apiErr(e.response.data?.detail) : "No connection with Clara Frames"), { response: e.response }); }
 };
+const latest = async () => (await ask("get", "version")).version;
 let made; // a key for Clara Studio, of who is signed in here
 const session = async () => { made = made || (await ask("post", "session")).key; return made; };
 const signed = async (method, path, data) => {
@@ -38,5 +39,5 @@ export default function ClaraStudioPage() {
   const code = asked.get("sign-in"), port = Number(asked.get("port"));
   useEffect(() => { if (code) sessionStorage.removeItem("clara-studio-sign-in"); }, [code]);
   if (code && port >= 47810 && port < 47911) return <Agree code={code} port={port} name={user.name || user.email} session={cloud.session} onClose={() => navigate(home)} />;
-  return <ClaraStudio download={download} back={() => navigate(home)} cloud={cloud} />;
+  return <ClaraStudio download={download} back={() => navigate(home)} cloud={cloud} latest={latest} />;
 }
