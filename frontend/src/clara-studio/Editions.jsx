@@ -24,7 +24,7 @@ function Form({ edition, onBack, onClose }) {
         <Field label="Name"><input value={form.name} maxLength={40} required autoFocus onChange={(e) => set({ name: e.target.value })} /></Field>
         {!edition && <><h2>Database</h2><Choice value={form.own} options={[[false, "Shared"], [true, "Its own"]]} onChange={(own) => set({ own })} />
           <p className="dim hint2">{form.own ? "It starts empty and other editions do not see its music." : "The same music, jingles and commercials as the first edition."} This cannot change later.</p></>}
-        {!first && <div className="row sw-h"><span>Open together with the first edition</span><span className="r" /><Switch label="Open together with the first edition" on={form.start} onChange={(start) => set({ start })} /></div>}
+        {!first && <div className="row sw-h ed-sw"><span>Open together with the first edition</span><span className="r" /><Switch label="Open together with the first edition" on={form.start} onChange={(start) => set({ start })} /></div>}
         <div className="row g10 end">{edition && !first && <Btn disabled={edition.open} title={edition.open ? "Close it first" : undefined} onClick={remove}>Remove</Btn>}<span className="r" /><Btn onClick={onBack}>Back</Btn><button type="submit" className="btn pri">Save</button></div>
       </form>
     </Dialog>
@@ -32,7 +32,7 @@ function Form({ edition, onBack, onClose }) {
 }
 
 function List({ onClose }) {
-  const { editions } = useStudio();
+  const { editions, on_air } = useStudio();
   const [form, setForm] = useState(null); // an edition, or "new"
   if (form) return <Form edition={form === "new" ? null : editions.find((e) => e.id === form)} onBack={() => setForm(null)} onClose={onClose} />;
   const open = async (e) => {
@@ -44,8 +44,8 @@ function List({ onClose }) {
     <Dialog title="Editions" sub="Each one plays on its own, with its own playlist and outputs" onClose={onClose}>
       <div className="rows eds">{editions.map((e) => (
         <div key={e.id} className={`R ed ${e.here ? "now" : ""}`}>
-          <i className={e.on_air ? "dot red" : e.open ? "dot on" : "dot"} />
-          <div className="el"><b className="el blk">{e.name}</b><span className="dim el blk">{e.here ? "This one" : says(e)}{e.own ? ", its own database" : ""}</span></div>
+          <i className={(e.here ? on_air : e.on_air) ? "dot red" : e.open ? "dot on" : "dot"} />
+          <div className="el"><b className="el blk">{e.name}</b><span className="dim el blk">{e.here ? `This one${on_air ? ", on air" : ""}` : says(e)}{e.own ? ", its own database" : ""}</span></div>
           {!e.here && <Btn onClick={() => open(e)}>{e.open ? "Show" : "Open"}</Btn>}
           <Btn round aria-label={`Change ${e.name}`} onClick={() => setForm(e.id)}><Pencil size={16} /></Btn>
         </div>))}</div>
