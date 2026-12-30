@@ -10,6 +10,7 @@ from collections import deque
 from clara_studio import processing
 
 from . import config, folders, plan as planning
+from .accounts import Accounts
 from .clock import RATE, Clock
 from .config import Problem
 from .editions import Editions
@@ -17,6 +18,7 @@ from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
 from .routing import PLAYLIST, Routing
+from .remote import Remote
 from .sync import Sync
 
 log = logging.getLogger("playout")
@@ -56,6 +58,7 @@ class Engine:
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
         self.sync = Sync(self)
+        self.accounts, self.remote = Accounts(self), Remote(self)
         self._saving = threading.Lock()
         self._letter = "D"          # the player that got the last item
         self._action = None
@@ -96,6 +99,8 @@ class Engine:
         self._headphones()
         self.news.start()
         self.sync.start()
+        self.accounts.start()
+        self.remote.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -108,6 +113,8 @@ class Engine:
             o.stop()
         self.routing.stop()
         self.sync.stop()
+        self.accounts.stop()
+        self.remote.stop()
         self.library.stop()
         self.editions.stop()
         self.clock.stop()
@@ -998,7 +1005,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

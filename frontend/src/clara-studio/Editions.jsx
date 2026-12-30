@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Pencil, Plus } from "lucide-react";
 import { act, connection, inWindow, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Switch } from "./parts";
+import { rightsOf } from "./Login";
 import mark from "./mark.png";
 
 const says = (e) => (e.on_air ? "On air" : e.open ? "Open" : "Closed");
@@ -32,7 +33,12 @@ function Form({ edition, onBack, onClose }) {
 }
 
 function List({ onClose }) {
-  const { editions, on_air } = useStudio();
+  const state = useStudio();
+  const { editions, on_air } = state;
+  const may = rightsOf(state).includes("settings");
+  const [others, setOthers] = useState([]); // on other computers
+  const here = connection.away || state.remote?.id;
+  useEffect(() => { connection.cloud?.programs().then((all) => setOthers(all.filter((p) => p.id !== here)), () => {}); }, [here]);
   const [form, setForm] = useState(null); // an edition, or "new"
   if (form) return <Form edition={form === "new" ? null : editions.find((e) => e.id === form)} onBack={() => setForm(null)} onClose={onClose} />;
   const open = async (e) => {
@@ -46,10 +52,14 @@ function List({ onClose }) {
         <div key={e.id} className={`R ed ${e.here ? "now" : ""}`}>
           <i className={(e.here ? on_air : e.on_air) ? "dot red" : e.open ? "dot on" : "dot"} />
           <div className="el"><b className="el blk">{e.name}</b><span className="dim el blk">{e.here ? `This one${on_air ? ", on air" : ""}` : says(e)}{e.own ? ", its own database" : ""}</span></div>
-          {!e.here && <Btn onClick={() => open(e)}>{e.open ? "Show" : "Open"}</Btn>}
-          <Btn round aria-label={`Change ${e.name}`} onClick={() => setForm(e.id)}><Pencil size={16} /></Btn>
-        </div>))}</div>
-      <div className="row end"><Btn primary onClick={() => setForm("new")}><Plus size={17} />New edition</Btn></div>
+          {!e.here && !connection.away && <Btn onClick={() => open(e)}>{e.open ? "Show" : "Open"}</Btn>}
+          {may && !connection.away && <Btn round aria-label={`Change ${e.name}`} onClick={() => setForm(e.id)}><Pencil size={16} /></Btn>}
+        </div>))}
+        {others.map((p) => (
+          <div key={p.id} className="R ed"><i className={p.here ? "dot on" : "dot"} /><div className="el"><b className="el blk">{p.name}</b><span className="dim el blk">{p.here ? "On another computer" : "On another computer, not connected"}</span></div>
+            {p.here && <Btn onClick={() => { onClose(); connection.useAway(p.id); }}>Show</Btn>}</div>))}</div>
+      {may && !connection.away && <div className="row end"><Btn primary onClick={() => setForm("new")}><Plus size={17} />New edition</Btn></div>}
+      {connection.away && <div className="row end"><Btn onClick={() => { onClose(); connection.use(connection.port); }}>Look on this computer</Btn></div>}
     </Dialog>
   );
 }

@@ -10,21 +10,13 @@ from pathlib import Path
 
 from aiohttp import WSCloseCode, WSMsgType, web
 
-from . import __version__
+from . import __version__, accounts
 from .config import EDITION, PORT, Problem, allowed_origins
 from .engine import Engine
 
 log = logging.getLogger("playout")
 
 WEB = Path(__file__).parent / "web"
-COMMANDS = {
-    "add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
-    "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output",
-    "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media",
-    "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
-    "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
-    "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
-    "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key", "finish_setup", "folders", "add_folder"}
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
@@ -34,7 +26,7 @@ LARGEST = 20 * 2**30
 class Server:
     def __init__(self, engine: Engine, port: int = PORT):
         self.engine, self.port = engine, port
-        self.clients = set()
+        self.clients = {}       # connection -> the session of who is signed in on that page
         self.changed = asyncio.Event()
         self.quit = asyncio.Event()
 
@@ -139,36 +131,45 @@ class Server:
         await ws.prepare(request)
         try:
             await ws.send_json({"type": "hello", "version": __version__})
-            await ws.send_json(await self._state())
-            self.clients.add(ws)
+            self.clients[ws] = ""
+            await self._send(ws, (await self._states())(""))
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     asyncio.create_task(self._command(ws, msg.data))
         finally:
-            self.clients.discard(ws)
+            self.clients.pop(ws, None)
         return ws
 
-    async def _state(self) -> dict:
-        state = await asyncio.to_thread(self.engine.state)
-        return {"type": "state", "state": state, "now": self.engine.clock.now()}
+    async def _states(self):
+        """What is new, as text for one page: without what that person may not open."""
+        state, now, made = await asyncio.to_thread(self.engine.state), self.engine.clock.now(), {}
+
+        def text(session: str) -> str:
+            who = self.engine.accounts.who(session)
+            rights = self.engine.accounts.rights(who)
+            key = (rights, session)
+            if key not in made:
+                mine = {k: v for k, v in state.items() if k not in accounts.SHOWS or accounts.SHOWS[k] in rights}
+                me = {"rights": rights, **({k: who[k] for k in ("id", "name", "email", "admin")} if who else {})}
+                made[key] = json.dumps({"type": "state", "state": {**mine, "me": me}, "now": now})
+            return made[key]
+        return text
 
     async def _command(self, ws, raw):
-        reply = {"type": "reply", "id": None, "ok": True}
+        reply = {"type": "reply", "id": None}
         try:
             data = json.loads(raw)
             reply["id"] = data.get("id")
-            name, args = data.get("cmd"), data.get("args") or {}
-            if name not in COMMANDS:
-                raise Problem("Unknown command. Is Clara Studio up to date?")
-            reply["result"] = await asyncio.to_thread(lambda: self.engine.sync.do(name, args))
-        except Problem as e:
-            reply.update(ok=False, error=str(e))
-        except (TypeError, ValueError, AttributeError, KeyError, IndexError):
-            log.exception("Command failed")
-            reply.update(ok=False, error="Clara Studio did not understand this")
-        except Exception as e:  # noqa: BLE001 - tell the user instead of closing the connection
-            log.exception("Command failed")
-            reply.update(ok=False, error=str(e))
+            name, args, session = data.get("cmd"), data.get("args") or {}, self.clients.get(ws, "")
+        except (ValueError, AttributeError):
+            return
+        reply.update(await asyncio.to_thread(lambda: accounts.perform(self.engine, name, args, self.engine.accounts.who(session), session=session)))
+        if reply["ok"] and name in accounts.OWN and ws in self.clients:
+            if name == "sign_out":
+                self.clients[ws] = ""
+            elif isinstance(reply["result"], dict) and "session" in reply["result"]:
+                self.clients[ws] = reply["result"]["session"]
+            await self._send(ws, (await self._states())(self.clients[ws]))      # the page is right before the answer comes
         self.changed.set()
         await self._send(ws, json.dumps(reply))
 
@@ -192,7 +193,8 @@ class Server:
             self.changed.clear()
             if self.clients:
                 try:
-                    await self._broadcast(await self._state())
+                    text = await self._states()
+                    await asyncio.gather(*(self._send(ws, text(session)) for ws, session in list(self.clients.items())))
                 except Exception:  # noqa: BLE001
                     log.exception("The page is not up to date")
             await asyncio.sleep(0.05)

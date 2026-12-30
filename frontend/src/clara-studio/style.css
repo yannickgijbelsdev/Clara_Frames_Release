@@ -100,3 +100,6 @@ position:fixed;inset:0;z-index:40;background:#141516;color:var(--tx);color-schem
 .cs .joins{display:grid;gap:18px;max-width:640px;padding:6px 14px 20px}.cs .joins .fld{margin:0}.cs .joins input{flex:1;min-width:0;width:100%}.cs .joins p{margin:0;line-height:1.45}.cs .joins .small{font-size:14px}.cs .joins>.btn{justify-self:start}
 .cs .R.lo{grid-template-columns:minmax(0,1fr) 90px 150px 170px;min-height:70px;height:auto}.cs .R.lo .ra{justify-content:flex-end}.cs .R.kk{grid-template-columns:200px minmax(0,1fr) 44px}.cs .H.sub{margin-top:14px}
 .cs button.lead{height:38px;padding:0 16px;background:var(--bar);font-size:14px;display:flex;gap:7px;align-items:center;white-space:nowrap}
+.cs .shut{margin:auto;text-align:center;display:grid;gap:10px;padding-bottom:12vh}.cs .shut h1{font-size:26px;font-weight:600;letter-spacing:-.02em}.cs kbd{font:inherit;font-weight:600;color:var(--tx);background:var(--bar);border-radius:9px;padding:4px 10px;margin:0 2px}
+.cs .bad{color:#ff8278}.cs .dlg form>.big:first-child{margin-top:18px}.cs .R.ac{grid-template-columns:minmax(180px,360px) repeat(3,minmax(110px,170px));justify-items:center;height:66px}.cs .R.ac.dim{height:44px}.cs .R.ac>:first-child{justify-self:start;max-width:100%}.cs .R.ac .xp:disabled{opacity:.55}
+.cs .players .joins .two{width:380px;max-width:100%}

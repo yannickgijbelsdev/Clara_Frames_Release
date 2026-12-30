@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Download, Settings2, TriangleAlert } from "lucide-react";
-import { act, useConnection, useNotice, useNow, useStudio } from "./connection";
+import { act, connection, useConnection, useNotice, useNow, useStudio } from "./connection";
 import { clock } from "./parts";
 import OnAir from "./OnAir";
 import Carts from "./Carts";
@@ -13,10 +13,12 @@ import MixEditor from "./MixEditor";
 import Outputs from "./Outputs";
 import Editions from "./Editions";
 import Setup from "./Setup";
+import Login, { Closed, rightsOf } from "./Login";
 import mark from "./mark.png";
 import "./style.css";
 
 const PAGES = [["air", "On air"], ["carts", "Carts"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["mix", "Mix editor"], ["outputs", "Outputs"]];
+const NEEDS = { settings: "settings", outputs: "settings", commercials: "commercials", news: "news" };
 const MODES = [["auto", "Auto"], ["assist", "Assist"], ["manual", "Manual"]];
 const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, hard starts go by themselves", manual: "Nothing starts by itself" };
 
@@ -28,6 +30,13 @@ function Studio({ back, cloud }) {
   const [mixed, setMixed] = useState(null);
   const go = (name, item = null) => { setPage(name); setMixed(item); };
   const { sync } = state;
+  const [login, setLogin] = useState(false);
+  useEffect(() => { // no button for this: who needs it knows the keys
+    const key = (e) => { if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "m") { e.preventDefault(); if (connection.view.state?.me) setLogin(true); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const shut = NEEDS[page] && !rightsOf(state).includes(NEEDS[page]);
   const unsure = !state.clock.synced;
   return (
     <>
@@ -43,7 +52,8 @@ function Studio({ back, cloud }) {
         <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
-      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
+      {login && <Login onClose={() => setLogin(false)} />}
+      {shut ? <Closed title={page[0].toUpperCase() + page.slice(1)} /> : page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
     </>
   );
 }
@@ -51,6 +61,7 @@ function Studio({ back, cloud }) {
 /** `cloud`: makes and removes the keys for locations that work together, for somebody who is signed in.
  * `download`: address of the installer, for somebody who opens this in the browser. */
 export default function ClaraStudio({ back, download, cloud }) {
+  connection.cloud = cloud || null;
   const { status, state } = useConnection();
   const notice = useNotice();
   const [slow, setSlow] = useState(false);

@@ -4,6 +4,7 @@ import { act, useAnswer, useStudio, useVersion } from "./connection";
 import { Btn, Choice, Head, LETTERS, Picker, playersOf, Tabs, USES } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
 import Locations from "./Locations";
+import { Accounts } from "./Login";
 
 const HELP = {
   axia: "Install the Axia IP-Audio Driver on this computer. Its channels then show up here, through Windows Audio and ASIO.",
@@ -41,15 +42,15 @@ function Players() {
 
 export default function Settings({ tab = null, cloud }) {
   const [page, setPage] = useState(tab || "cards");
-  const { outputs, headphones, watchdog } = useStudio();
+  const { outputs, headphones, watchdog, me } = useStudio();
   const [cards, again] = useAnswer("devices", {}, []);
   const radio = outputs.filter((o) => o.kind === "soundcard");
   const change = (o) => (device) => (o.state === "stopped" || window.confirm(`${o.name} is silent for a moment while it changes. Go on?`)) && act("save_output", { id: o.id, device });
   return (
     <div className="page">
       <Head title="Settings" sub={`Version ${useVersion()}`}>{page === "cards" && <Btn onClick={again}>Look for sound cards again</Btn>}</Head>
-      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"], ["locations", "Locations"]]} onChange={setPage} />
-      {page === "players" ? <Players /> : page === "locations" ? <Locations cloud={cloud} /> :
+      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"], ["locations", "Locations"], ...(me?.admin ? [["accounts", "Accounts"]] : [])]} onChange={setPage} />
+      {page === "players" ? <Players /> : page === "locations" ? <Locations cloud={cloud} /> : page === "accounts" && me?.admin ? <Accounts cloud={cloud} /> :
       <div className="duo set2">
         <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
           {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}

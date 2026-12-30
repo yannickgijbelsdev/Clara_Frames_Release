@@ -45,10 +45,13 @@ const ClaraStudio = lazy(() => import("@/pages/ClaraStudio"));
 
 function Protected({ children }) {
   const { user } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { can, home, shows } = useMode();
   if (user === null) return <ShellSkeleton />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    if (pathname === "/clara-studio" && search.includes("sign-in=")) sessionStorage.setItem("clara-studio-sign-in", search); // goes on after signing in
+    return <Navigate to="/login" replace />;
+  }
   // The server refuses everything else until a leaked password or 2FA secret is renewed.
   if (user.security_actions?.length && pathname !== "/settings") return <Navigate to="/settings" replace />;
   if (!shows(pathname)) {
@@ -68,7 +71,8 @@ function Public({ children }) {
 
 function Home() {
   const { home } = useMode();
-  return <Navigate to={home} replace />;
+  const asked = sessionStorage.getItem("clara-studio-sign-in");
+  return <Navigate to={asked ? `/clara-studio${asked}` : home} replace />;
 }
 
 // Flows used to be called sequences.

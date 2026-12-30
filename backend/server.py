@@ -50,6 +50,7 @@ from pymongo.errors import DuplicateKeyError
 
 import cloud
 import noxdock
+import clara_remote
 import clara_sync
 import feeds
 import scope
@@ -4221,6 +4222,163 @@ CLARA_STUDIO_INSTALLER = "https://github.com/yannickgijbelsdev/Clara_Frames_Rele
 async def clara_studio_download(user: dict = Depends(allow("studio"))):
     return RedirectResponse(CLARA_STUDIO_INSTALLER, status_code=302)
 
+# ---- Who may open the settings, commercials and news of Clara Studio, and Clara Studio from another computer ----
+# The program asks this server who somebody is. It then checks itself what they may do, also for commands from here.
+CLARA_RIGHTS = ("settings", "commercials", "news")
+CLARA_KEY, CLARA_PROGRAM = "cfcs_", "cfcp_"
+CLARA_SESSION = timedelta(hours=16)
+
+class ClaraRights(BaseModel):
+    rights: List[Literal["settings", "commercials", "news"]] = Field(max_length=3)
+
+class ClaraProgram(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+class ClaraAnswer(BaseModel):
+    id: str = Field(max_length=40)
+    ok: bool
+    result: Any = None
+    error: Optional[str] = Field(None, max_length=2000)
+
+class ClaraTell(BaseModel):
+    name: str = Field(default="", max_length=60)
+    version: str = Field(default="", max_length=20)
+    now: float = 0
+    parts: dict[Literal["state", "ads", "news"], Annotated[str, Field(max_length=clara_remote.MAX_STATE)]] = {}
+    answers: List[ClaraAnswer] = Field([], max_length=200)
+    knows: bool = False
+    wait: float = Field(default=0, ge=0, le=30)
+
+class ClaraOrder(BaseModel):
+    cmd: str = Field(min_length=1, max_length=40)
+    args: dict = {}
+
+def clara_who(user: dict) -> dict:
+    """What the program has to know of somebody. Admins, and people with an account of their own, may do everything."""
+    every = may(user, "manage")
+    return {"id": user["id"], "name": user.get("name") or user["email"], "email": user["email"], "account": user["account_id"], "staff": user["role"] == "admin",
+            "admin": every, "rights": list(CLARA_RIGHTS) if every else [r for r in CLARA_RIGHTS if r in (user.get("clara") or [])]}
+
+async def _clara_user(user: dict) -> dict:
+    doc = await db.users.find_one({"_id": ObjectId(user["id"])}, {"clara": 1})
+    return {**user, "clara": (doc or {}).get("clara")}
+
+@api_router.post("/clara-studio/session")
+async def clara_session(user: dict = Depends(get_current_user)):
+    """Somebody who is signed in here also signs in to the program, with a key that is only for that."""
+    key, now = CLARA_KEY + secrets.token_urlsafe(32), datetime.now(timezone.utc)
+    await db.clara_keys.delete_many({"expires_at": {"$lt": now}})
+    await db.clara_keys.insert_one({"hash": sha256_hex(key), "user_id": user["id"], "via": user["via"], "tv": await _token_version(user["id"]), "expires_at": now + CLARA_SESSION})
+    return {"key": key, "who": clara_who(await _clara_user(user))}
+
+async def get_clara_user(request: Request) -> dict:
+    key = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    doc = await db.clara_keys.find_one({"hash": sha256_hex(key), "expires_at": {"$gt": datetime.now(timezone.utc)}}) if key.startswith(CLARA_KEY) else None
+    user = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
+    if not user or user.get("disabled") or doc["tv"] != user.get("token_version", 0):
+        raise HTTPException(status_code=401, detail="Sign in again")
+    await noxdock.check_session(everything, user, doc["via"])
+    out = await get_current_user({**account_out(user), **({"security_actions": []} if doc["via"] == noxdock.VIA else {})})
+    return {**out, "clara": user.get("clara")}
+
+@api_router.get("/clara-studio/me")
+async def clara_me(user: dict = Depends(get_clara_user)):
+    return clara_who(user)
+
+@api_router.post("/clara-studio/sign-out")
+async def clara_sign_out(request: Request, user: dict = Depends(get_clara_user)):
+    await db.clara_keys.delete_one({"hash": sha256_hex(request.headers["Authorization"].removeprefix("Bearer "))})
+    return {"ok": True}
+
+def _clara_admin(user: dict) -> dict:
+    if not may(user, "manage"):
+        raise HTTPException(status_code=403, detail="Only an administrator may do this")
+    return user
+
+@api_router.get("/clara-studio/accounts")
+async def clara_accounts(user: dict = Depends(get_clara_user)):
+    """Everybody who works for this account, and what they may open."""
+    _clara_admin(user)
+    docs = await db.users.find({"$or": [{"account_id": user["id"]}, {"_id": ObjectId(user["id"])}, *([{"role": "admin"}] if user["role"] == "admin" else [])]}).to_list(500)
+    return sorted([{k: w[k] for k in ("id", "name", "email", "admin", "rights")} for w in (clara_who({**account_out(d), "clara": d.get("clara")}) for d in docs)],
+                  key=lambda w: (not w["admin"], w["name"].lower()))
+
+@api_router.put("/clara-studio/accounts/{user_id}")
+async def set_clara_account(user_id: str, body: ClaraRights, user: dict = Depends(get_clara_user)):
+    _clara_admin(user)
+    done = await db.users.update_one({"_id": user_oid(user_id), "account_id": user["id"], "role": {"$in": list(MEMBER_RIGHTS)}},
+                                     {"$set": {"clara": [r for r in CLARA_RIGHTS if r in body.rights]}})
+    if not done.matched_count:
+        raise HTTPException(status_code=404, detail="This account cannot be changed here")
+    return {"ok": True}
+
+@api_router.post("/clara-studio/programs")
+async def add_clara_program(body: ClaraProgram, user: dict = Depends(get_clara_user)):
+    """The program gets a key of its own, so the people of this account can use it from another computer."""
+    _clara_admin(user)
+    if await db.clara_programs.count_documents({"user_id": user["account_id"]}) >= 50:
+        raise HTTPException(status_code=400, detail="Too many programs are connected with this account")
+    key, id = CLARA_PROGRAM + secrets.token_urlsafe(32), str(uuid.uuid4())
+    await db.clara_programs.insert_one({"id": id, "user_id": user["account_id"], "name": body.name, "hash": sha256_hex(key), "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"id": id, "key": key}
+
+async def get_clara_program(request: Request) -> dict:
+    key = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    doc = await db.clara_programs.find_one({"hash": sha256_hex(key)}) if key.startswith(CLARA_PROGRAM) else None
+    owner = doc and await db.users.find_one({"_id": ObjectId(doc["user_id"])})
+    if not owner or owner.get("disabled"):
+        raise HTTPException(status_code=401, detail="This program is no longer connected with an account")
+    return doc
+
+@api_router.post("/clara-studio/remote")
+async def clara_program_turn(body: ClaraTell, program: dict = Depends(get_clara_program)):
+    """The program tells what it does and hears what people on other computers want."""
+    if body.name and body.name != program["name"]:
+        await db.clara_programs.update_one({"id": program["id"]}, {"$set": {"name": body.name}})
+    desk = clara_remote.desk(program["id"])
+    desk.tell(body.version, body.now, body.parts, [a.model_dump() for a in body.answers])
+    return await desk.orders(body.knows, body.wait)
+
+@api_router.delete("/clara-studio/remote")
+async def remove_clara_program(program: dict = Depends(get_clara_program)):
+    await db.clara_programs.delete_one({"id": program["id"]})
+    clara_remote.DESKS.pop(program["id"], None)
+    return {"ok": True}
+
+@api_router.get("/clara-studio/programs")
+async def list_clara_programs(user: dict = Depends(allow("studio"))):
+    docs = await db.clara_programs.find({"user_id": user["id"]}).sort("name", 1).to_list(100)
+    return [{"id": d["id"], "name": d["name"], "here": clara_remote.desk(d["id"]).here} for d in docs]
+
+async def _clara_desk(id: str, user: dict) -> clara_remote.Desk:
+    if not await db.clara_programs.find_one({"id": id, "user_id": user["id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="This Clara Studio is no longer connected")
+    return clara_remote.desk(id)
+
+_AWAY = HTTPException(status_code=409, detail="Clara Studio is not running there, or it has no internet")
+
+async def _clara_person(user: dict) -> dict:
+    return clara_who(await _clara_user({**user, "id": user["self_id"]}))
+
+@api_router.get("/clara-studio/programs/{program_id}")
+async def look_at_clara(program_id: str, have: int = 0, wait: float = Query(0, ge=0, le=30), user: dict = Depends(allow("studio"))):
+    desk, who = await _clara_desk(program_id, user), await _clara_person(user)
+    try:
+        found = await desk.look(have, wait)
+    except clara_remote.Away:
+        raise _AWAY
+    if "parts" in found:
+        found = {**found, "parts": {k: v for k, v in found["parts"].items() if k == "state" or {"ads": "commercials"}.get(k, k) in who["rights"]}}
+    return {**found, "me": who}
+
+@api_router.post("/clara-studio/programs/{program_id}")
+async def order_clara(program_id: str, body: ClaraOrder, user: dict = Depends(allow("studio"))):
+    desk, who = await _clara_desk(program_id, user), await _clara_person(user)
+    try:
+        return await desk.order(who, body.cmd, body.args)
+    except clara_remote.Away:
+        raise _AWAY
+
 # ---- Clara Studio at two places, see clara_sync.py ----
 # The key is made in the browser and stays with the two programs: this server only gets a part that lets them in.
 # The music is encrypted with the rest of the key before it goes to the storage.
@@ -6168,6 +6326,9 @@ async def startup():
     await db.streamdeck_keys.create_index("hash")
     await db.studio_keys.create_index("hash")
     await db.clara_sync.create_index("hash")
+    await db.clara_keys.create_index("hash")
+    await db.clara_keys.create_index("expires_at", expireAfterSeconds=0)
+    await db.clara_programs.create_index("hash")
     await db.clara_sync_files.create_index([("group", 1), ("name", 1)])
     await db.studio_live.create_index("seen_at", expireAfterSeconds=86400)
     await db.studio_pictures.create_index("at", expireAfterSeconds=60)

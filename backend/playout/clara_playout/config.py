@@ -27,6 +27,8 @@ DEFAULTS = {
              "parts": [{"id": "news", "name": "News", "words": "", "beds": []}, {"id": "weather", "name": "Weather", "words": "weer, weather", "beds": []}]},
     "players": {"count": 4, "use": [["music", "jingles", "commercials", "news"]] * 4},      # what each player on the page plays, A to D
     "sync": {"key": "", "name": "", "first": False, "place": "", "led": False},     # another location with the same programme, see sync.py
+    "account": "",      # of Clara Frames, that this edition belongs to, see accounts.py
+    "remote": {"on": True, "key": "", "id": ""},     # for the page on another computer, see remote.py
     "warn": 3,          # minutes before commercials and news light up in the playlist, 0: never
     "presets": {},      # own sound processing: name -> settings
     "rules": {"artist_minutes": 90, "song_hours": 4},

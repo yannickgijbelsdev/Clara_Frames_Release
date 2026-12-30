@@ -14,7 +14,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from clara_playout import sync
+from clara_playout import accounts, sync
 from clara_playout.supervisor import ask
 from test_editions import run
 from test_engine import beep
@@ -57,7 +57,9 @@ class Clara:
     async def _door(self, request, handler):
         if self.down:
             return web.Response(status=503)
-        if request.path.startswith("/api") and request.headers.get("Authorization") != "Bearer " + sync.Cloud(KEY).auth:
+        if request.path == "/api/clara-studio/me":
+            return web.json_response({"id": "ann", "name": "Ann", "email": "ann@example.com", "account": "grk", "staff": True, "admin": True, "rights": list(accounts.EVERY)})
+        if request.path.startswith("/api/clara-sync") and request.headers.get("Authorization") != "Bearer " + sync.Cloud(KEY).auth:
             return web.json_response({"detail": "This key is no longer valid"}, status=401)
         return await handler(request)
 
@@ -134,7 +136,7 @@ class Place:
         (home / "editions.json").write_text(json.dumps([{"id": "main", "name": name, "port": port, "own": False, "start": False}]))
         self.env = {**os.environ, "CLARA_PLAYOUT_HOME": str(home), "CLARA_SYNC_URL": f"http://127.0.0.1:{clara.port}",
                     "PYTHONPATH": os.pathsep.join([str(BACKEND / "playout"), str(BACKEND / "studio")])}
-        self.process = None
+        self.process, self.session = None, ""
 
     def start(self):
         self.process = subprocess.Popen([sys.executable, "-m", "clara_playout", "serve"], env=self.env, cwd=self.home, stdout=open(self.home / "out.txt", "ab"), stderr=subprocess.STDOUT)
@@ -146,9 +148,12 @@ class Place:
             self.process.wait()
 
     def do(self, cmd, **args):
-        answers, _ = run(self.port, (cmd, args))
-        assert answers[0]["ok"], answers[0].get("error")
-        return answers[0].get("result")
+        first = [("resume", {"session": self.session}) if self.session else ("sign_in_key", {"key": "x"})] if cmd in accounts.NEEDS else []
+        answers, _ = run(self.port, *first, (cmd, args))
+        if first:
+            self.session = answers[0]["result"]["session"]
+        assert answers[-1]["ok"], answers[-1].get("error")
+        return answers[-1].get("result")
 
     def refuse(self, cmd, **args):
         return run(self.port, (cmd, args))[0][0].get("error", "")
@@ -223,7 +228,7 @@ def test_the_same_at_two_places(two):
     assert started(b, "Second song") == started(a, "Second song")
     assert "no longer in the playlist" in b.refuse("play", id="unknown")
     a.do("save_ad_time", first=9, last=10, minute=30, days=[0])
-    wait(lambda: b.state["ads"]["times"])
+    wait(lambda: json.loads((b.home / "config.json").read_text())["ads"]["times"])
     # One stream, from the first.
     assert radio.now == {"Hasselt"} and ("on", "Genk") not in radio.log
     assert next(o for o in b.state["outputs"] if o["id"] == "web")["state"] == "standby"
