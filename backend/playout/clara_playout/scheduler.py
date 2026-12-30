@@ -39,6 +39,13 @@ def _at(day: date, seconds: int) -> float:
         (datetime(day.year, day.month, day.day) + timedelta(seconds=seconds)).timestamp()
 
 
+def clean_slots(slots) -> list:
+    clean = [{"kind": s["kind"], "category": str(s.get("category") or "")[:60]} for s in (slots or [])[:60]]
+    if not clean or any(s["kind"] not in KINDS for s in clean):
+        raise Problem("Choose at least one kind of music")
+    return clean
+
+
 class Scheduler:
     def __init__(self, engine):
         self.engine, self.library = engine, engine.library
@@ -132,10 +139,7 @@ class Scheduler:
         if slots is None and title:
             templates.pop(title, None)
         else:
-            clean = [{"kind": s["kind"], "category": str(s.get("category") or "")[:60]} for s in (slots or [])[:60]]
-            if not clean or any(s["kind"] not in KINDS for s in clean):
-                raise Problem("Choose at least one kind of music")
-            templates[str(title)[:100]] = clean
+            templates[str(title)[:100]] = clean_slots(slots)
         config.save(self.engine.conf)
         self.engine.on_change()
 

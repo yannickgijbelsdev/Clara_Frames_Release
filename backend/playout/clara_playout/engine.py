@@ -35,6 +35,8 @@ LETTERS = "ABCD"
 USES = {"music": "Music", "jingles": "Jingles", "commercials": "Commercials", "news": "News"}     # what a player can play
 WARM = 15 * 60          # seconds ahead that sound is put in memory
 WARM_ITEMS = 6
+AHEAD = 20              # seconds before the playlist is empty that the template of the watchdog comes in it
+HOLE = 180              # seconds before a hard start that are too long for a filler
 NEAR = 0.05             # an item is fixed this long before it starts
 FROM_MEDIA = ("title", "artist", "kind", "cue_in", "cue_out", "next", "intro", "gain", "trim")
 
@@ -52,6 +54,7 @@ class Engine:
         self.events = deque(saved.get("events", []), maxlen=100)
         self.count = saved.get("count", 0)
         self._warned = False
+        self._dogs, self._dog_at, self._dog_of = deque(), 0, None    # what the watchdog plays next, from its template
         self.quiet_since = None     # clock, when sound disappeared that should be there
         self.plan = planning.Plan()
         self._past = deque([(0, self.plan)], maxlen=400)     # (from when, plan): what was on air, for measuring
@@ -285,6 +288,7 @@ class Engine:
                 self._drop(item)
                 return
             self._begin(item, samples(row["at"]))
+        self._follow_template(edge)
         for item in list(self.items):
             row = self.plan.rows.get(item["id"])
             if item.get("started") is not None and row and samples(row["end"]) <= now:
@@ -299,13 +303,17 @@ class Engine:
         i = self.items.index(item)
         for old in [x for x in self.items[:i] if x.get("started") is None]:
             self.items.remove(old)
-            if old.get("media"):
+            if old.get("media") and not old.get("dog"):
                 self.library.was_played(old, self.clock.now(), 0, "skipped")
         item["started"] = at
         item.pop("paused", None)
         self.quiet_since, self._warned = None, False
         self.title = " - ".join(x for x in (item["artist"], item["title"]) if x) if item["kind"] in ("song", "video") else ""
-        if item["kind"] != "emergency" and self.emergency:
+        if item.get("dog"):
+            if not self.emergency:
+                self.emergency = {"since": at / RATE, "started": at / RATE, "letter": None, "title": "", "test": False, "empty": True}
+                self.event("silence", "Nothing was left to play", "The template of the watchdog started")
+        elif item["kind"] != "emergency" and self.emergency:
             self.emergency = None
         self._changed()
 
@@ -314,7 +322,7 @@ class Engine:
         self.follows = bool(item["linked"]) and self.conf["mode"] == "auto" and not self.items and item["kind"] != "emergency"
         if item.get("media"):
             self.library.was_played(item, item["started"] / RATE, row["end"] - item["started"] / RATE,
-                                    "emergency" if item["kind"] == "emergency" else item.get("why", ""))
+                                    "emergency" if item["kind"] == "emergency" or item.get("dog") else item.get("why", ""))
         self._changed()
 
     def _drop(self, item):
@@ -322,7 +330,7 @@ class Engine:
         i = self.items.index(item)
         started = item.get("started")
         self.items.remove(item)
-        if started is not None and i < len(self.items) and self.items[i].get("started") is None and not self.emergency:
+        if started is not None and i < len(self.items) and self.items[i].get("started") is None and (not self.emergency or item.get("dog")):
             self._begin(self.items[i], self._edge() + samples(0.02))
             self._act()
         self._changed()
@@ -368,6 +376,7 @@ class Engine:
 
     def _warm(self):
         """Everything that can be needed soon is in memory: the next items, the carts, a filler and the emergency music."""
+        self._choose_dogs()
         with self.lock:
             now = self.clock.now()
             soon = [i["media"] for n, i in enumerate(self.items) if i.get("media") and
@@ -375,14 +384,15 @@ class Engine:
             fills = [v.media for v in self.plan.voices if v.role == "fill" and v.start / RATE < now + WARM]
             carts = [s["media"] for bank in self.conf["carts"] for s in bank["slots"] if s]
             emergency = self._emergency_media()
+            dogs = [m for m, _ in self._dogs][:1]
             before = samples(now - 100)
             heard = [v.media for since, p in list(self._past)[-40:] for v in p.at(before, samples(100)) if since > before - samples(3600)]
             heard += [v.media for v in (self.headphones.voices if self.headphones else ())] + [v.media for v in self.carts_now]
-        for urgency, group in enumerate((soon[:2], soon[2:], fills + ([emergency] if emergency else []) + heard, carts)):
+        for urgency, group in enumerate((soon[:2], soon[2:], fills + dogs + ([emergency] if emergency else []) + heard, carts)):
             for media in group:
                 if self._state({"media": media}) != "gone":
                     self.library.prepare(media, urgency)
-        self.library.keep_only({*soon, *fills, *carts, *heard, emergency})
+        self.library.keep_only({*soon, *fills, *carts, *heard, *dogs, emergency})
 
     def _players(self, item) -> str:
         """The players that may play this item. A block plays as a whole, with its jingles."""
@@ -472,9 +482,9 @@ class Engine:
 
     def _watch(self, now, edge):
         main, dog = self.main, self.conf["watchdog"]
-        if not main or self.emergency or self.sync.following:      # the location that leads decides
-            return
         playing = [i for i in self.items if i.get("started") is not None and not i.get("cut")]
+        if not main or self.sync.following or self.emergency and not any(i.get("dog") for i in playing):      # the location that leads decides
+            return
         if main.missing and dog["on"]["player"]:
             for item in [i for i in playing if i.get("media") in main.missing]:
                 if self._state(item) in ("error", "gone") or edge - item["started"] > samples(1.5):
@@ -507,8 +517,106 @@ class Engine:
         found = found or [r for r in self.library.search(kind="song", limit=20)["rows"] if r["state"] == "ok"]
         return found[0]["id"] if found else None
 
-    def _start_emergency(self, culprit, quiet: float, test=False):
-        media = self._emergency_media()
+    # -- the template of the watchdog
+    def _by_template(self) -> bool:
+        """Does the watchdog follow a template? Without a choice only when there is no emergency music."""
+        return (self.conf["watchdog"]["plays"] or ("music" if self.library.search(kind="emergency", limit=1)["rows"] else "template")) == "template"
+
+    def _dog_slots(self) -> list:
+        return self.conf["watchdog"]["template"] or self.conf["templates"][""]
+
+    def _choose_dogs(self):
+        """What the watchdog plays next is chosen and in memory before it is needed."""
+        if self.sync.following:
+            return
+        with self.lock:
+            slots, rules, now = self._dog_slots(), self.conf["rules"], self.clock.now()
+            busy = bool(self.emergency) or any(i.get("dog") for i in self.items)
+            of = json.dumps([slots, self._by_template()])
+            here = {i["media"] for i in self.items if i.get("media")}
+            if of != self._dog_of or not busy and self._dog_at != len(self._dogs):
+                self._dogs.clear()      # it starts at the top of the template
+                self._dog_of, self._dog_at = of, 0
+            if any(m in here or now - at > 900 or self._state({"media": m}) != "ok" for m, at in self._dogs):
+                self._dog_at = max(0, self._dog_at - len(self._dogs))
+                self._dogs.clear()
+            if not self._by_template():
+                return
+            chosen, at = [m for m, _ in self._dogs], self._dog_at
+            artists = [i["artist"] for i in self.items[:10] if i.get("artist")]
+        found = []
+        for _ in range(len(slots) + 2):
+            if len(chosen) + len(found) >= 2:
+                break
+            slot, at = slots[at % len(slots)], at + 1
+            song = slot["kind"] in ("song", "video")
+            taken = {*here, *chosen, *found}
+            for never in (self.never() | taken, self.never()):      # with few songs the same one can come again, but not twice in a row if there is another
+                media = self.library.pick(slot["kind"], self.library.category_now(slot["kind"], slot["category"]), now - rules["artist_minutes"] * 60,
+                                          now - rules["song_hours"] * 3600, taken, artists if song else (), never=never)
+                if media:
+                    break
+            if media:
+                found.append(media)
+        with self.lock:
+            if found and of == self._dog_of:
+                self._dogs += [(m, now) for m in found]
+                self._dog_at = at if busy else len(self._dogs)
+
+    def _take_dog(self):
+        """The next item of the template, ready for the playlist."""
+        while self._dogs:
+            media, _ = self._dogs.popleft()
+            self._hurry.set()
+            if self._state({"media": media}) == "ok":
+                return self._new(self.library.get(media), dog=True)
+        return None
+
+    def _follow_template(self, edge):
+        """Nothing left to play: the watchdog goes on with its template, before it gets silent. What somebody adds goes first."""
+        if self.sync.following:
+            return
+        playing = [i for i in self.items if i.get("started") is not None and not i.get("cut")]
+        waiting = [i for i in self.items if i.get("dog") and i.get("started") is None]
+        if self.emergency and not waiting and not any(i.get("dog") or i["kind"] == "emergency" for i in self.items):
+            self.emergency = None       # the template had nothing more
+            self._changed()
+        last = playing[-1] if playing else None
+        if not last:
+            if waiting:
+                self._no_dogs()
+            elif self.follows and not self.items and not self.emergency and self._by_template() and self._dogs:
+                self._start_emergency(None, 0, empty=True)
+            return
+        mode, on = self.conf["mode"], bool(last.get("dog"))
+        end = self.plan.rows.get(last["id"], {}).get("end")
+        if end is None or not (on or waiting or end * RATE - edge < samples(AHEAD)):
+            return
+        after = next((i for i in self.items[self.items.index(last) + 1:] if not i.get("dog")), None)
+        hard = after and planning.hard_time(after, mode)
+        room = 0 if on or waiting else HOLE if self._fills().get("music") else 5
+        empty = not after or hard is not None and hard - end * RATE > samples(room)
+        if on:
+            wanted = last["linked"] and (empty or not (self.emergency or {}).get("empty"))
+        else:
+            wanted = last["linked"] and mode == "auto" and empty and last["kind"] not in ("emergency", "live") and self._by_template()
+        if not wanted:
+            if waiting:
+                self._no_dogs()
+        elif len(waiting) < 2 and self._dogs:
+            item = self._take_dog()
+            if item:
+                self.items.insert(self.items.index(waiting[-1] if waiting else last) + 1, item)
+                self._changed()
+
+    def _no_dogs(self):
+        self.items = [i for i in self.items if not i.get("dog") or i.get("started") is not None]
+        self._changed()
+
+    def _start_emergency(self, culprit, quiet: float, test=False, empty=False):
+        # Silence in the template itself: then the emergency music.
+        dog = self._take_dog() if not (culprit or {}).get("dog") and self._by_template() else None
+        media = dog["media"] if dog else self._emergency_media()
         if not media:
             if not self._warned:
                 self._warned = True
@@ -517,16 +625,18 @@ class Engine:
         at = self._act()
         since = self.clock.now() - quiet
         info = {"since": since, "started": at / RATE, "letter": culprit.get("letter") if culprit else None,
-                "title": culprit["title"] if culprit else "", "test": test}
+                "title": culprit["title"] if culprit else "", "test": test, "empty": empty}
+        self._no_dogs()
         for item in [i for i in self.items if i.get("started") is not None]:
             item["cut"] = {"at": at, "fade": 0.3}
             if not test:
                 item["why"] = "no sound"
-        item = self._new(self.library.get(media))
-        item.update(kind="emergency", linked=False, started=at)
+        item = dog or self._new(self.library.get(media), kind="emergency", linked=False)
+        item["started"] = at
         self.items.insert(sum(1 for i in self.items if i.get("started") is not None), item)
         self.emergency, self.follows, self.title = info, False, ""
-        self.event("silence", "The watchdog was tested" if test else f"No sound for {quiet:.0f} seconds", "Emergency music started")
+        self.event("silence", "The watchdog was tested" if test else "Nothing was left to play" if empty else f"No sound for {quiet:.0f} seconds",
+                   "The template of the watchdog started" if dog else "Emergency music started")
         self._changed()
 
     # -- what somebody can do
@@ -695,7 +805,7 @@ class Engine:
     def pause(self, id: str):
         with self.lock:
             item = self._item(id)
-            if item.get("started") is None or item.get("cut") or item["kind"] == "emergency":
+            if item.get("started") is None or item.get("cut") or item["kind"] == "emergency" or item.get("dog"):
                 raise Problem("This is not playing")
             at = self._act()
             item["offset"] = max(0.0, (item.get("offset") or 0) + (at - item["started"]) / RATE)
@@ -715,8 +825,9 @@ class Engine:
                 item["offset"] = 0
             else:
                 item["cut"], item["linked"] = {"at": at, "fade": 0.1}, False
-                if item["kind"] == "emergency":
+                if item["kind"] == "emergency" or item.get("dog"):
                     self.emergency = None
+                    self._no_dogs()
                 self.title = ""
             self._changed()
             self._replan()
@@ -725,8 +836,9 @@ class Engine:
         with self.lock:
             if not self.emergency:
                 return
+            self._no_dogs()
             if all(i.get("started") is not None for i in self.items):
-                return self.stop_item(next(i["id"] for i in self.items if i["kind"] == "emergency"))
+                return self.stop_item(next(i["id"] for i in reversed(self.items) if i["kind"] == "emergency" or i.get("dog")))
         self.play()
 
     def set_mode(self, mode: str):
@@ -1013,7 +1125,9 @@ class Engine:
         self.on_change()
         return {"lead": output.spec["lead"], "late": round(late, 3)}
 
-    def set_watchdog(self, silence: float = None, on: dict = None, backup: str = None):
+    def set_watchdog(self, silence: float = None, on: dict = None, backup: str = None, plays: str = None, template: list = None):
+        """plays: music or template. template: what the watchdog plays, again and again, when nothing is left to play."""
+        from .scheduler import clean_slots
         dog = self.conf["watchdog"]
         if silence is not None:
             dog["silence"] = min(60, max(2, round(float(silence))))
@@ -1022,6 +1136,11 @@ class Engine:
                 dog["on"][name] = bool(value)
         if backup is not None:
             dog["backup"] = str(backup)
+        if plays in ("music", "template"):
+            dog["plays"] = plays
+        if template is not None:
+            dog["template"] = clean_slots(template)
+        self._hurry.set()
         config.save(self.conf)
         self.on_change()
 
@@ -1094,9 +1213,11 @@ class Engine:
 
     def _templates(self) -> dict:
         """With the categories as they are called now."""
-        key = (self.library.version, json.dumps(self.conf["templates"]))
+        key = (self.library.version, json.dumps([self.conf["templates"], self.conf["watchdog"]]))
         if getattr(self, "_templates_of", None) != key:
-            self._templates_now = {t: [{**s, "category": self.library.category_now(s["kind"], s["category"])} for s in slots] for t, slots in self.conf["templates"].items()}
+            now = lambda slots: [{**s, "category": self.library.category_now(s["kind"], s["category"])} for s in slots]  # noqa: E731
+            self._templates_now = {t: now(slots) for t, slots in self.conf["templates"].items()}
+            self._watchdog_now = {**self.conf["watchdog"], "plays": "template" if self._by_template() else "music", "template": now(self.conf["watchdog"]["template"])}
             self._templates_of = key
         return self._templates_now
 
@@ -1163,7 +1284,7 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix"), "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
@@ -1174,7 +1295,7 @@ class Engine:
                     "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
-                    "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
+                    "carts": carts, "carts_now": playing, "watchdog": self._templates() and self._watchdog_now, "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
                     "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 

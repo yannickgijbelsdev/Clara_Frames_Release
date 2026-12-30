@@ -19,7 +19,8 @@ DEFAULTS = {
     "buses": [],       # virtual outputs
     "headphones": "",
     "carts": [{"name": "Carts", "slots": [None] * 16}],
-    "watchdog": {"silence": 5, "on": {"silence": True, "player": True, "stream": True, "file": True, "device": False}, "backup": ""},
+    "watchdog": {"silence": 5, "on": {"silence": True, "player": True, "stream": True, "file": True, "device": False}, "backup": "",
+                 "plays": "", "template": []},     # plays: music, template, or empty: a template when there is no emergency music
     "templates": {"": [{"kind": "jingle", "category": ""}] + [{"kind": "song", "category": ""}] * 4},    # title of a show -> what it is filled with
     "schedule": "https://clr.koodh.com/api/public/schedule/grk/grk",
     "ads": {"sounds": {"in": "", "between": "", "out": ""}, "times": [], "spots": []},      # commercials, see ads.py

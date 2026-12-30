@@ -263,3 +263,78 @@ def test_play_waits_for_a_song_that_is_still_loading(studio, home, monkeypatch):
     begun = time.monotonic()
     e.play()       # not: try again later
     assert item(e, "Late")["state"] == "playing" and 0.3 < time.monotonic() - begun < 3
+
+
+def test_the_watchdog_follows_a_template_when_nothing_is_left(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 3), ("ding", "jingle", 1), ("a", "song", 2), ("b", "song", 2), ("bed", "emergency", 3), ("new", "song", 30)])
+    e.library.save_category("song", "Night")
+    e.set_category([ids["a"], ids["b"]], "Night")
+    assert e.state()["watchdog"]["plays"] == "music"        # there is emergency music and nobody chose something else
+    e.set_watchdog(plays="template", template=[{"kind": "jingle"}, {"kind": "song", "category": "Night"}])
+    e.add([ids["one"]])
+    warm(e)
+    wait(lambda: len(e._dogs) == 2)
+    e.play()
+    wait(lambda: [i["title"] for i in e.state()["items"]][:2] == ["one", "ding"], 3)      # before it gets silent
+    assert not e.emergency
+    wait(lambda: e.emergency and item(e, "ding"), 5)
+    assert e.state()["emergency"]["empty"]
+    wait(lambda: item(e, "ding")["state"] == "playing", 2)
+    assert item(e, "ding")["dog"]
+    seen = []
+    end = time.monotonic() + 6
+    while time.monotonic() < end:
+        now = next((i["title"] for i in reversed(e.state()["items"]) if i["state"] == "playing"), None)
+        if now and (not seen or seen[-1] != now):
+            seen.append(now)
+        assert e.outputs["main"].silent < 0.3 * RATE
+        time.sleep(0.05)
+    assert "bed" not in seen and "new" not in seen and "ding" in seen and {"a", "b"} & set(seen), seen
+    e.add([ids["new"]])         # what somebody adds goes first, after the song that plays
+    wait(lambda: item(e, "new")["state"] == "playing" and not e.emergency, 5)
+    assert not any(i["dog"] and i["state"] == "waiting" for i in e.state()["items"])
+    assert [x["what"] for x in e.events].count("Nothing was left to play") == 1
+
+
+def test_the_template_after_silence_and_back_to_the_playlist(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 30), ("two", "song", 20), ("a", "jingle", 4)])
+    e.set_watchdog(silence=2, template=[{"kind": "jingle"}])
+    assert e.state()["watchdog"]["plays"] == "template"     # without emergency music
+    with pytest.raises(Problem):
+        e.set_watchdog(template=[])
+    e.add([ids["one"], ids["two"]])
+    warm(e)
+    wait(lambda: e._dogs)
+    e.play()
+    time.sleep(0.5)
+    e.library._sounds[ids["one"]] = np.zeros((30 * RATE, 2), np.int16)
+    wait(lambda: e.emergency, 5)
+    assert e.state()["emergency"]["title"] == "one" and not e.state()["emergency"]["empty"] and item(e, "a")["dog"]
+    time.sleep(6)       # the playlist waits until somebody goes back to it
+    assert e.emergency and item(e, "two")["state"] == "waiting" and e.outputs["main"].silent < RATE
+    e.back_to_playlist()
+    wait(lambda: item(e, "two")["state"] == "playing" and not e.emergency, 3)
+
+
+def test_the_template_ends_for_a_hard_start_and_stops_when_somebody_stops_it(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 2), ("a", "song", 5), ("b", "song", 5), ("two", "song", 3)])
+    e.library.save_category("song", "Night")
+    e.set_category([ids["a"], ids["b"]], "Night")
+    e.set_watchdog(template=[{"kind": "song", "category": "Night"}])
+    e.add([ids["one"], ids["two"]])
+    at = e.clock.now() + 14
+    e.set_start(item(e, "two")["id"], hard=at)
+    warm(e)
+    wait(lambda: len(e._dogs) == 2)
+    e.play()
+    wait(lambda: e.emergency, 5)
+    wait(lambda: item(e, "two")["state"] == "playing", 14)
+    assert abs(item(e, "two")["at"] - at) < 0.01 and not e.emergency
+    wait(lambda: e.emergency, 6)
+    time.sleep(1)
+    e.stop_item([i["id"] for i in e.state()["items"] if i["state"] == "playing"][-1])
+    time.sleep(2)
+    assert not e.items and not e.emergency

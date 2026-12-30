@@ -44,7 +44,7 @@ export default function Setup() {
       body: <><Card title="On air" value={device} onChange={setDevice} /><Card title="Headphones, to listen before it is on air" value={headphones} onChange={setHeadphones} none="Off" windows="default" /></> },
     { title: "Where is your music?", text: "Choose the folder with your music. The files stay where they are. Clara Studio reads them while you go on.", ready: true, later: !songs?.total,
       body: <><Btn onClick={() => setFolder(true)}><FolderPlus size={18} />Choose a folder</Btn><Count n={songs?.total} one="song in the database" more="songs in the database" /></> },
-    { title: "What plays when it goes silent?", text: "The watchdog plays this emergency music by itself, until the playlist goes on. A long, quiet mix works best.", ready: !busy, later: !emergency?.total,
+    { title: "What plays when it goes silent?", text: "The watchdog plays this emergency music by itself, until the playlist goes on. A long, quiet mix works best. Without it, the watchdog follows a template.", ready: !busy, later: !emergency?.total,
       body: <><Btn disabled={!!busy} onClick={() => input.current.click()}><Upload size={17} />{busy || "Choose emergency music"}</Btn>
         <input ref={input} type="file" multiple hidden accept="audio/*,.flac,.opus,.wma" data-testid="emergency" onChange={(e) => { take(e.target.files); e.target.value = ""; }} /><Count n={emergency?.total} one="file is ready" more="files are ready" /></> },
   ];

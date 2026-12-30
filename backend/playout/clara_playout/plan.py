@@ -156,6 +156,7 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
         prev = next((r for r in reversed(rows) if not r.skipped), None)
         note = ""
         block = bool(prev and item.get("ad") and prev.item.get("ad") == item["ad"])     # commercials of one block are never split
+        block = block or bool(prev and item.get("dog") and prev.item.get("dog"))      # the watchdog goes on in every mode
         before = "ads" if prev and prev.item.get("ad") else "news" if prev and prev.item.get("news") and item.get("show") else ""
         after = bool(hard is not None and started is None and (item.get("show") or item.get("news")) and before and prev.known
                      and (prev.at <= hard or prev.note.startswith("after")) and hard < prev.end and mode != "manual")

@@ -5,6 +5,7 @@ import { act, say, useAnswer, useNow, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from "./parts";
 import { CardPicker, cardName } from "./Cards";
 import Routing from "./Routing";
+import { TemplateDialog } from "./Scheduler";
 import { Live, Shows, VideoFields, videoText } from "./Video";
 import { LargeMeters, SmallMeters } from "./Meters";
 
@@ -148,11 +149,14 @@ function Watchdog() {
   const state = useStudio();
   const time = useNow(1000);
   const { watchdog: dog, events, outputs } = state;
+  const [editing, setEditing] = useState(false);
+  const template = dog.plays === "template";
   const broken = (o) => o.on && !["running", "standby"].includes(o.state);
-  const wrong = state.emergency ? "Emergency music is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no emergency music yet" : "";
+  const wrong = state.emergency ? "The watchdog is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no music yet" : "";
   const Shield = wrong ? ShieldAlert : ShieldCheck;
   const rows = [
-    ["silence", "No sound for", <Picker key="s" label="Seconds without sound" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => act("set_watchdog", { silence: Number(silence) })} />, "Emergency music starts"],
+    ["silence", "No sound for", <Picker key="s" label="Seconds without sound" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => act("set_watchdog", { silence: Number(silence) })} />, template ? "The template starts" : "Emergency music starts"],
+    [null, "Nothing is left to play", template ? "At once" : `After ${dog.silence} seconds`, template ? "The template starts" : "Emergency music starts"],
     ["player", "A player stops by itself", "At once", "The next item starts"],
     [null, "Clara Studio crashes", "At once", "Restarts and goes on at the right place"],
     ["stream", "A stream drops", "At once", "Warns you, and connects again until it works"],
@@ -161,12 +165,16 @@ function Watchdog() {
   return (
     <div className="scroll">
       <section className="outb"><div className="out"><Shield size={34} color={wrong ? "#e5453a" : undefined} /><div className="grow"><b className="on1">{wrong || "Everything is running"}</b>
-        <div className="dim">{!state.emergency_ready ? "Import music on the page Database under Emergency" : state.since ? `Clara Studio runs for ${lasting(time - state.since)}` : ""}</div></div>
-        <Btn disabled={!state.emergency_ready || !!state.emergency} onClick={() => window.confirm("The emergency music starts for real, on every output. Go on?") && act("test_watchdog")}>Test the watchdog</Btn></div></section>
+        <div className="dim">{!state.emergency_ready ? "Import music on the page Database" : state.since ? `Clara Studio runs for ${lasting(time - state.since)}` : ""}</div></div>
+        <Btn disabled={!state.emergency_ready || !!state.emergency} onClick={() => window.confirm("The watchdog starts for real, on every output. Go on?") && act("test_watchdog")}>Test the watchdog</Btn></div>
+        {dog.plays && <div className="out dogs"><div className="grow"><b>What the watchdog plays</b><div className="dim">{template ? "Chosen from the database with your template, until there is something to play again" : "The files under Emergency, until the playlist goes on"}</div></div>
+          {template && <Btn onClick={() => setEditing(true)}>Edit template</Btn>}
+          <Choice value={template} options={[[false, "Emergency music"], [true, "Template"]]} onChange={(on) => (on && !dog.template.length ? setEditing(true) : act("set_watchdog", { plays: on ? "template" : "music" }))} /></div>}</section>
       <div className="rows">{rows.map(([key, what, when, then]) => <div key={what} className="R dg"><b>{what}</b><span className="dim">{when}</span><span>{then}</span>{key ? <Switch label={what} on={dog.on[key]} onChange={(on) => act("set_watchdog", { on: { [key]: on } })} /> : <span className="dim">Always</span>}</div>)}</div>
       <div className="H sub"><h1>Last events</h1></div>
       <div className="rows">{!events.length && <p className="hint">Nothing happened yet.</p>}
         {events.map((e, n) => <div key={`${e.at}-${n}`} className="R ev"><span className="dim n">{new Date(e.at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long" })} {clock(e.at)}</span><b className="el">{e.what}</b><span className="dim el">{e.then}</span></div>)}</div>
+      {editing && <TemplateDialog watchdog onClose={() => setEditing(false)} />}
     </div>
   );
 }

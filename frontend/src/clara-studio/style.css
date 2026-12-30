@@ -115,3 +115,5 @@ position:fixed;inset:0;z-index:40;background:#141516;color:var(--tx);color-schem
 .cs .shows{height:40px;width:170px;flex:0 1 170px;min-width:110px;background:var(--mid);border-radius:14px;padding:0 12px}.cs .rows.vs .R{grid-template-columns:22px minmax(0,1.2fr) minmax(0,1fr)}
 .cs .sides{flex-wrap:nowrap;margin-left:-8px}.cs .lib .seg.sides button{height:38px;padding:0 16px;font-size:16px;font-weight:600}.cs .mix{overflow-y:auto}.cs .mix .tracks{flex:1 0 auto;min-height:210px}.cs .mixn{display:flex;align-items:center;gap:2px;min-width:0}.cs .mixn .el{min-width:66px;text-align:center}.cs .mixn .ib{width:36px;height:36px;background:none}.cs .mix .set .dim{font-size:14px}.cs .mix .btn{padding:0 16px!important}.cs .mix .set{margin:0;gap:8px}
 .cs .upd{display:flex;align-items:center;gap:10px;flex:none;background:#35373b;border-radius:24px;padding:10px 12px 10px 24px;min-height:62px}.cs .upd>.el{display:flex;gap:14px;align-items:baseline}
+.cs .out.dogs{min-height:84px;box-shadow:inset 0 1px #ffffff0f}.cs .R.emr.later{background:none}.cs .R.emr.later .dim{color:var(--dim)}
+.cs .out.dogs .two{flex:none;width:330px}

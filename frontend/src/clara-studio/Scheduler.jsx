@@ -30,19 +30,19 @@ function ShowDialog({ show, day, onClose, onDone }) {
   );
 }
 
-/** What a show is filled with: an endless circle of kinds of music. */
-function TemplateDialog({ title, onClose }) {
+/** What a show is filled with, or what the watchdog plays: an endless circle of kinds of music. */
+export function TemplateDialog({ title, watchdog, onClose }) {
   const state = useStudio();
   const { templates } = state;
   const kinds = kindsOf(state).filter(([k]) => k !== "filler" && k !== "emergency");
-  const [slots, setSlots] = useState(templates[title] || templates[""]);
+  const [slots, setSlots] = useState((watchdog ? state.watchdog.template.length && state.watchdog.template : templates[title]) || templates[""]);
   const [drag, setDrag] = useState(null);
   const set = (n, change) => setSlots(slots.map((s, i) => (i === n ? { ...s, ...change } : s)));
-  const save = async (value) => { if ((await act("save_template", { title, slots: value })) !== undefined) onClose(); };
+  const save = async (value) => { if ((await (watchdog ? act("set_watchdog", { plays: "template", template: value }) : act("save_template", { title, slots: value }))) !== undefined) onClose(); };
   const drop = (n) => { const l = [...slots]; const [x] = l.splice(drag, 1); l.splice(n, 0, x); setSlots(l); setDrag(null); };
   return (
-    <Dialog title="Template" sub={title ? `For ${title}` : "For every show without its own template"} onClose={onClose}>
-      <p className="dim note2">This order is repeated until the show is full.</p>
+    <Dialog title="Template" sub={watchdog ? "For the watchdog" : title ? `For ${title}` : "For every show without its own template"} onClose={onClose}>
+      <p className="dim note2">{watchdog ? "This order is repeated until there is something to play again." : "This order is repeated until the show is full."}</p>
       <div className="slots">{slots.map((s, n) => (
         <div key={n} className="slot" onDragOver={(e) => e.preventDefault()} onDrop={() => drag !== null && drop(n)}>
           <span className="grip" draggable onDragStart={(e) => { e.dataTransfer.setData("text/plain", ""); setDrag(n); }}><GripVertical size={16} /></span>

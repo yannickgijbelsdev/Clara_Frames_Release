@@ -400,7 +400,7 @@ class Sync:
             live = {"items": [{k: v for k, v in i.items() if k != "letter"} for i in engine.items], "follows": engine.follows, "emergency": engine.emergency, "fed": engine.fed,
                     "ads_fed": engine.ads_fed, "count": engine.count, "action": engine._action, "title": engine.title, "fill": getattr(engine, "_fill", {}),
                     "carts": [[v.key, v.media, v.start, v.end, v.offset, v.env, v.loop, v.role] for v in engine.carts_now if v.end > engine.clock.samples()]}
-            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "news": engine.news.status if engine.news else None}
+            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "dog": {k: engine.conf["watchdog"][k] for k in ("plays", "template")}, "news": engine.news.status if engine.news else None}
             live, conf = json.dumps(live), json.dumps(conf)
         parts = {"live": live, "conf": conf}
         version = engine.library.version
@@ -431,7 +431,7 @@ class Sync:
         elif key == "conf":
             with engine.lock:
                 engine.conf.update({k: v for k, v in value["conf"].items() if k in CONF})
-                engine.conf["watchdog"]["silence"] = value["silence"]
+                engine.conf["watchdog"].update(value.get("dog") or {}, silence=value["silence"])
                 if engine.news and value["news"]:
                     engine.news.status = value["news"]
                 config.save(engine.conf)

@@ -58,7 +58,7 @@ export function Dialog({ title, sub, wide, onClose, extra, children }) {
 export function Badge({ item, onLink, fixed }) {
   return (
     <span className="lk">
-      {item.letter && item.kind !== "live" ? <span className={`B ${item.state === "playing" ? "w" : ""} ${item.kind === "emergency" ? "e" : ""}`}>{item.letter}</span> : <span className="B none"><Hand size={18} /></span>}
+      {item.letter && item.kind !== "live" ? <span className={`B ${item.state === "playing" ? "w" : ""} ${item.kind === "emergency" || (item.dog && item.state === "playing") ? "e" : ""}`}>{item.letter}</span> : <span className="B none"><Hand size={18} /></span>}
       {fixed ? <span className="ar"><ArrowDown size={17} strokeWidth={2.4} /><span className="tip">Commercials stay linked</span></span> : onLink && <button type="button" className={`ar ${item.linked ? "" : "off"}`} aria-label={item.linked ? "Linked to the next. Click to stop after this" : "Click to link to the next"} aria-pressed={item.linked}
         onClick={(e) => { e.stopPropagation(); onLink(!item.linked); }}><ArrowDown size={17} strokeWidth={2.4} /><span className="tip">{item.linked ? "Click to stop after this" : "Click to link to the next"}</span></button>}
     </span>
