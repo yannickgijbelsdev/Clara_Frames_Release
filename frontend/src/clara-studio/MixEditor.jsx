@@ -69,12 +69,13 @@ function Recorder({ before, onDone }) {
 }
 
 /** The mixes of the playlist, beside it: the next one, and the one after it as soon as something else plays.
- * `ask`: {id} of an item somebody wants to mix with the one before it. */
+ * `ask`: {id} of an item somebody wants to mix with the one before it, or with the one after it when `first`. */
 export default function MixEditor({ ask, tabs }) {
   const { items } = useStudio();
   const pairs = items.map((item, n) => [items[n - 1], item]).filter(([a, b]) => a && b.state === "waiting" && a.media && b.media && a.kind !== "emergency");
-  const [chosen, setChosen] = useState(ask?.id || null);
-  useEffect(() => { if (ask) setChosen(ask.id); }, [ask]);
+  const [chosen, setChosen] = useState(null);
+  // The last item has nothing after it: then the mix with the one before it.
+  useEffect(() => { if (ask) setChosen(((ask.first && pairs.find(([a]) => a.id === ask.id)) || pairs.find(([, b]) => b.id === ask.id))?.[1].id || null); }, [ask]); // eslint-disable-line react-hooks/exhaustive-deps
   const busy = useRef(false); // somebody drags
   const plays = items.filter((i) => i.state === "playing").pop()?.id;
   const heard = useRef(plays);

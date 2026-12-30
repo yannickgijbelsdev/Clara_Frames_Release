@@ -111,7 +111,7 @@ export default function OnAir({ go }) {
   const [start, setStart] = useState(null);
   const [level, setLevel] = useState(null);
   const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : kept === "mix" ? "mix" : "database"; }); // what is beside the playlist
-  const [asked, setAsked] = useState(null); // {id} of the item to mix
+  const [asked, setAsked] = useState(null); // {id, first} of the item to mix, see MixEditor
   const [drag, setDrag] = useState(null); // {id} of the playlist or {media} of the database
   const [over, setOver] = useState(null);
   const [picked, setPicked] = useState([]); // ids of the playlist
@@ -128,7 +128,7 @@ export default function OnAir({ go }) {
       const from = items.findIndex((i) => i.id === picked[picked.length - 1]);
       setPicked([...items.slice(Math.min(from, n), Math.max(from, n) + 1).map((i) => i.id).filter((id) => id !== items[from]?.id), ...(items[from] ? [items[from].id] : [])]);
     } else if (e.ctrlKey || e.metaKey) setPicked((l) => (l.includes(item.id) ? l.filter((x) => !together(item).includes(x)) : [...l, ...together(item)]));
-    else setPicked(together(item));
+    else { setPicked(together(item)); setAsked({ id: item.id, first: true }); }
   };
   useEffect(() => {
     const key = (e) => {
@@ -147,7 +147,8 @@ export default function OnAir({ go }) {
   // Commercials and news light up some minutes before they start, as a whole block.
   const near = (i) => { const from = i.ad ? items.find((x) => x.ad === i.ad) : i.news ? i : null; return !!from && i.state === "waiting" && closeBy(state, from, time); };
   const waits = (i, n) => n > 0 && i.state === "waiting" && !i.sure && !items[n - 1].linked;
-  const show = (what) => { setSide(what); setAsked(null); localStorage.setItem(OPEN, what || "closed"); };
+  const last = picked[picked.length - 1];
+  const show = (what) => { setSide(what); setAsked(last ? { id: last, first: true } : null); localStorage.setItem(OPEN, what || "closed"); };
   const mix = (id) => { show("mix"); setAsked({ id }); };
   const tabs = (more) => <><div className="seg sides">{SIDES.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
     <span className="r" />{more}<Btn round aria-label={side === "mix" ? "Close the mix editor" : "Close the database"} onClick={() => show("")}><X size={18} /></Btn></>;
