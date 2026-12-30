@@ -537,7 +537,9 @@ class Engine:
             if of != self._dog_of or not busy and self._dog_at != len(self._dogs):
                 self._dogs.clear()      # it starts at the top of the template
                 self._dog_of, self._dog_at = of, 0
-            if any(m in here or now - at > 900 or self._state({"media": m}) != "ok" for m, at in self._dogs):
+            fresh = here != getattr(self, "_dog_here", None)     # with few songs one that is in the playlist can be the only one
+            self._dog_here = here
+            if any(m in here and fresh or now - at > 900 or self._state({"media": m}) != "ok" for m, at in self._dogs):
                 self._dog_at = max(0, self._dog_at - len(self._dogs))
                 self._dogs.clear()
             if not self._by_template():

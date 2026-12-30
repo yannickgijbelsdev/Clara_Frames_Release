@@ -89,6 +89,8 @@ def main():
         wait(lambda: (alive(second["port"]) or {}).get("pages"), 90, "the second edition does not open")
         song = asyncio.run(bring(home / "song.wav"))
         do("add", media=[song])
+        # A new file of a quarter of an hour takes some seconds to read, more than Play waits for.
+        wait(lambda: do("state")["items"][0]["file"] == "ok", 90, "the song is not read")
         do("play")
         wait(lambda: alive()["on_air"], 20, "it is not on air")
         playing = lambda: next(i for i in do("state")["items"] if i["state"] == "playing")
