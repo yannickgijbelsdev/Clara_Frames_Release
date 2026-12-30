@@ -44,7 +44,7 @@ jobs:
           $env:CLARA_PLAYOUT_APP = "$env:LOCALAPPDATA\Programs\Clara Studio"
           $python = "$env:CLARA_PLAYOUT_APP\python\python.exe"
           installer\uv\uv.exe pip install --quiet --python $python --system pytest pytest-timeout pillow
-          & $python -m pytest tests/test_video.py -q -rA --timeout 150 2>&1 | Tee-Object out.txt
+          & $python -m pytest tests/test_video.py tests/test_frames_studio.py -q -rA --timeout 150 2>&1 | Tee-Object out.txt
           $code = $LASTEXITCODE
           $text = ((Select-String -Path out.txt -Pattern "^(E  |On air again|a picture of the screen|FAILED|PASSED|ERROR|WARNING|SKIPPED|\d+ (passed|failed))" | Select-Object -Last 70 | ForEach-Object { $_.Line }) -join "%0A")
           $failed = Select-String -Path out.txt -Pattern "^(FAILED|\d+ (passed|failed))" | ForEach-Object { $_.Line }
