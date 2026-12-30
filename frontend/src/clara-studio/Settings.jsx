@@ -3,6 +3,7 @@ import { Check, LoaderCircle, Volume2 } from "lucide-react";
 import { act, useAnswer, useStudio, useVersion } from "./connection";
 import { Btn, Choice, Head, LETTERS, Picker, playersOf, Tabs, USES } from "./parts";
 import { CardPicker, MAKES } from "./Cards";
+import Locations from "./Locations";
 
 const HELP = {
   axia: "Install the Axia IP-Audio Driver on this computer. Its channels then show up here, through Windows Audio and ASIO.",
@@ -38,7 +39,7 @@ function Players() {
   );
 }
 
-export default function Settings({ tab = null }) {
+export default function Settings({ tab = null, cloud }) {
   const [page, setPage] = useState(tab || "cards");
   const { outputs, headphones, watchdog } = useStudio();
   const [cards, again] = useAnswer("devices", {}, []);
@@ -47,8 +48,8 @@ export default function Settings({ tab = null }) {
   return (
     <div className="page">
       <Head title="Settings" sub={`Version ${useVersion()}`}>{page === "cards" && <Btn onClick={again}>Look for sound cards again</Btn>}</Head>
-      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"]]} onChange={setPage} />
-      {page === "players" ? <Players /> :
+      <Tabs value={page} options={[["cards", "Sound cards"], ["players", "Players"], ["locations", "Locations"]]} onChange={setPage} />
+      {page === "players" ? <Players /> : page === "locations" ? <Locations cloud={cloud} /> :
       <div className="duo set2">
         <section className="pane" aria-label="Sound cards"><div className="H"><h1>Sound cards</h1></div><div className="rows">
           {radio.map((o) => <Card key={o.id} name={o.name} about="Output on air" value={o.device} onChange={change(o)} test={o.state === "stopped"} />)}

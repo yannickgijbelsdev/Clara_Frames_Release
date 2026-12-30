@@ -96,7 +96,7 @@ class Room:
     def answer(self, id: str, have: int, boot: str, known: str) -> dict:
         """What this place does not know yet. `have`: the last number that it has. `known`: who led, as far as it knew."""
         me = self.places[id]
-        fresh = {} if self.leader == id else {k: d for k, (n, d) in self.docs.items() if n > have or boot != self.boot}
+        fresh = {} if self.leader == id else {k: (n, d) for k, (n, d) in self.docs.items() if n > have or boot != self.boot}
         mail, me.mail, me.size = me.mail, [], 0
         return {"boot": self.boot, "leader": self.leader, "number": self.number, "docs": fresh, "mail": mail, "new": bool(fresh or mail or known != self.leader),
                 "places": [{"id": i, "name": p.name, "version": p.version, "first": p.first, "sending": p.sending, "here": p.here,

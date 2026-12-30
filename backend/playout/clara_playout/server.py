@@ -24,7 +24,7 @@ COMMANDS = {
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour",
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
-    "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "finish_setup", "folders", "add_folder"}
+    "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key", "finish_setup", "folders", "add_folder"}
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
         "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
@@ -160,7 +160,7 @@ class Server:
             name, args = data.get("cmd"), data.get("args") or {}
             if name not in COMMANDS:
                 raise Problem("Unknown command. Is Clara Studio up to date?")
-            reply["result"] = await asyncio.to_thread(lambda: getattr(self.engine, name)(**args))
+            reply["result"] = await asyncio.to_thread(lambda: self.engine.sync.do(name, args))
         except Problem as e:
             reply.update(ok=False, error=str(e))
         except (TypeError, ValueError, AttributeError, KeyError, IndexError):

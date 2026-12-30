@@ -17,6 +17,7 @@ from .icecast import target as icecast_target
 from .library import Library
 from .plan import Voice, samples
 from .routing import PLAYLIST, Routing
+from .sync import Sync
 
 log = logging.getLogger("playout")
 
@@ -54,6 +55,7 @@ class Engine:
         self.routing = Routing(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
+        self.sync = Sync(self)
         self._saving = threading.Lock()
         self._letter = "D"          # the player that got the last item
         self._action = None
@@ -93,6 +95,7 @@ class Engine:
             self._open(spec)
         self._headphones()
         self.news.start()
+        self.sync.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -104,6 +107,7 @@ class Engine:
         for o in list(self.outputs.values()):
             o.stop()
         self.routing.stop()
+        self.sync.stop()
         self.library.stop()
         self.editions.stop()
         self.clock.stop()
@@ -178,7 +182,7 @@ class Engine:
         while not self._stop.wait(1):
             try:
                 self._warm()
-                if self.scheduler:
+                if self.scheduler and not self.sync.following:
                     self.scheduler.feed()
                     self.planner.feed()
             except Exception:  # noqa: BLE001
@@ -208,6 +212,7 @@ class Engine:
     def _changed(self):
         self._dirty = self._unsaved = True
         self._saver.set()
+        self.sync.wake()
         self.on_change()
 
     def _library_changed(self):
@@ -242,7 +247,7 @@ class Engine:
             row = self.plan.rows.get(item["id"])
             if item.get("started") is not None or not row or not row["sure"] or row["note"] == "skipped" or samples(row["at"]) > edge + samples(NEAR):
                 continue
-            if self._state(item) in ("error", "gone") and self.conf["watchdog"]["on"]["file"]:
+            if self._state(item) in ("error", "gone") and self.conf["watchdog"]["on"]["file"] and not self.sync.following:
                 self.event("file", f"{item['title']} could not play", "Skipped")
                 self._drop(item)
                 return
@@ -251,7 +256,7 @@ class Engine:
             row = self.plan.rows.get(item["id"])
             if item.get("started") is not None and row and samples(row["end"]) <= now:
                 self._finish(item, row)
-        self.routing.live = any(i["kind"] == "live" and i.get("started") is not None and not i.get("cut") for i in self.items)
+        self.routing.live = not self.sync.following and any(i["kind"] == "live" and i.get("started") is not None and not i.get("cut") for i in self.items)
         self._watch(now, edge)
         if self._dirty or time.monotonic() - getattr(self, "_planned", 0) > 1:
             self._replan()
@@ -310,6 +315,8 @@ class Engine:
 
     def _fills(self) -> dict:
         """What fills a gap before a hard start. The same choice until it was used, so the plan stays the same."""
+        if self.sync.following:
+            return getattr(self, "_fill", {})       # what the other location chose
         if not any(planning.hard_time(i, self.conf["mode"]) for i in self.items):
             return {}
         if time.monotonic() - getattr(self, "_filled", -99) > 60 and not any(v.role == "fill" and v.start < self._edge() + samples(60) for v in self.plan.voices):
@@ -409,7 +416,7 @@ class Engine:
 
     def _watch(self, now, edge):
         main, dog = self.main, self.conf["watchdog"]
-        if not main or self.emergency:
+        if not main or self.emergency or self.sync.following:      # the location that leads decides
             return
         playing = [i for i in self.items if i.get("started") is not None and not i.get("cut")]
         if main.missing and dog["on"]["player"]:
@@ -964,6 +971,8 @@ class Engine:
             return getattr(self.news, name)
         if name in ("set_link", "save_bus", "remove_bus", "save_input", "remove_input") and self.__dict__.get("routing"):
             return getattr(self.routing, name)
+        if name in ("join_sync", "leave_sync", "take_lead", "sync_key") and self.__dict__.get("sync"):
+            return getattr(self.sync, name)
         if name in ("save_edition", "open_edition", "remove_edition") and self.__dict__.get("editions"):
             return getattr(self.editions, name)
         raise AttributeError(name)
@@ -989,7 +998,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self.conf["watchdog"], "events": list(self.events)[:20], "since": self.started_at,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self.conf["templates"], "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "emergency_ready": bool(self._emergency_media())}
 
     def _cached_state(self, item):

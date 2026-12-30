@@ -22,11 +22,12 @@ const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for 
 
 const Clock = () => <div className="clk n" data-testid="clock">{clock(useNow(50))}</div>;
 
-function Studio({ back }) {
+function Studio({ back, cloud }) {
   const state = useStudio();
   const [page, setPage] = useState("air");
   const [mixed, setMixed] = useState(null);
   const go = (name, item = null) => { setPage(name); setMixed(item); };
+  const { sync } = state;
   const unsure = !state.clock.synced;
   return (
     <>
@@ -35,19 +36,21 @@ function Studio({ back }) {
         <Editions />
         <nav className="tabs">{PAGES.map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
         <span className="r" />
+        {sync?.on && !sync.leading && <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{!sync.following && <TriangleAlert size={16} />}{sync.following ? `${sync.places.find((p) => p.id === sync.leader)?.name || "Another location"} leads` : "Alone, no connection"}</button>}
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
         <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <Clock />
         <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>
         <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
       </header>
-      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
+      {page === "air" ? <OnAir go={go} /> : page === "carts" ? <Carts /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : page === "mix" ? <MixEditor id={mixed} /> : <Outputs />}
     </>
   );
 }
 
-/** `download`: address of the installer, for somebody who opens this in the browser. */
-export default function ClaraStudio({ back, download }) {
+/** `cloud`: makes and removes the keys for locations that work together, for somebody who is signed in.
+ * `download`: address of the installer, for somebody who opens this in the browser. */
+export default function ClaraStudio({ back, download, cloud }) {
   const { status, state } = useConnection();
   const notice = useNotice();
   const [slow, setSlow] = useState(false);
@@ -59,7 +62,7 @@ export default function ClaraStudio({ back, download }) {
   }, []);
   return (
     <div className="cs">
-      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} /> : slow && (
+      {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} /> : slow && (
         <div className="hello"><img src={mark} alt="" /><h1>{download ? "Clara Studio runs on your computer" : "Clara Studio starts"}</h1>
           {download && <><p className="dim">Open the program on this computer. This page then connects by itself. It plays on when you close the browser.</p>
             <div className="row g10">{back && <button type="button" className="btn" onClick={back}>Back</button>}<a className="btn pri" href={download}><Download size={17} />Download for Windows</a></div></>}</div>)}

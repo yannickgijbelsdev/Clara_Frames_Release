@@ -97,3 +97,6 @@ position:fixed;inset:0;z-index:40;background:#141516;color:var(--tx);color-schem
 .cs .R.ad.soon{background:#47211f}.cs .R.ad.soon:hover{background:#52262399}.cs .R.ad.soon>.n:first-child,.cs .count.soon .cn{color:#ff8278}.cs .R.ad.soon .B{background:#6e302b}.cs .R.ad.soon .dim{color:#e0b5b0}.cs .R.ad.soon.picked{background:#623330}
 .cs .R.pw{grid-template-columns:minmax(0,1fr) 210px;max-width:860px;min-height:76px;height:auto;margin-top:14px}.cs .R.pw select{height:44px;background:var(--mid);border-radius:14px;padding:0 14px}
 .cs .lvlset{display:grid;gap:16px;margin-top:22px;max-width:380px}.cs .lvlset .trim{height:56px;width:220px}.cs .lvlset .trim button{height:56px;width:56px}.cs .lvlset .trim .val{width:auto;font-size:18px}
+.cs .joins{display:grid;gap:18px;max-width:640px;padding:6px 14px 20px}.cs .joins .fld{margin:0}.cs .joins input{flex:1;min-width:0;width:100%}.cs .joins p{margin:0;line-height:1.45}.cs .joins .small{font-size:14px}.cs .joins>.btn{justify-self:start}
+.cs .R.lo{grid-template-columns:minmax(0,1fr) 90px 150px 170px;min-height:70px;height:auto}.cs .R.lo .ra{justify-content:flex-end}.cs .R.kk{grid-template-columns:200px minmax(0,1fr) 44px}.cs .H.sub{margin-top:14px}
+.cs button.lead{height:38px;padding:0 16px;background:var(--bar);font-size:14px;display:flex;gap:7px;align-items:center;white-space:nowrap}

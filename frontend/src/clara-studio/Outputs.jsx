@@ -100,7 +100,7 @@ function MeasureDialog({ output, onClose }) {
   );
 }
 
-const STATES = { running: ["Running", Check], starting: ["Connecting", LoaderCircle], stopped: ["Off", null], retrying: ["Connecting again", TriangleAlert] };
+const STATES = { running: ["Running", Check], starting: ["Connecting", LoaderCircle], stopped: ["Off", null], retrying: ["Connecting again", TriangleAlert], standby: ["Stands by", null] };
 
 function Streams() {
   const { outputs, headphones } = useStudio();
@@ -120,7 +120,7 @@ function Streams() {
               <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
               <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>
               <span className="row g10 ap"><Switch label={`Audio processing of ${o.name}`} on={o.processing.on} onChange={(on) => act("set_processing", { id: o.id, on })} /><b>Audio processing</b></span>
-              <span className={`ok ${o.state === "running" ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
+              <span className={`ok ${["running", "standby"].includes(o.state) ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
               <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn><Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
               {o.processing.on && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
             </section>
@@ -141,7 +141,8 @@ function Watchdog() {
   const state = useStudio();
   const time = useNow(1000);
   const { watchdog: dog, events, outputs } = state;
-  const wrong = state.emergency ? "Emergency music is playing" : outputs.find((o) => o.on && o.state !== "running") ? `${outputs.find((o) => o.on && o.state !== "running").name} is not running` : !state.emergency_ready ? "There is no emergency music yet" : "";
+  const broken = (o) => o.on && !["running", "standby"].includes(o.state);
+  const wrong = state.emergency ? "Emergency music is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no emergency music yet" : "";
   const Shield = wrong ? ShieldAlert : ShieldCheck;
   const rows = [
     ["silence", "No sound for", <Picker key="s" label="Seconds without sound" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => act("set_watchdog", { silence: Number(silence) })} />, "Emergency music starts"],

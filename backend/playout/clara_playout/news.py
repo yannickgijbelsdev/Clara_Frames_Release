@@ -543,7 +543,7 @@ class News:
             self._wake.wait(2)
             self._wake.clear()
             try:
-                if self._due():
+                if not self.engine.sync.following and self._due():
                     self.refresh_news()
             except Problem:
                 pass

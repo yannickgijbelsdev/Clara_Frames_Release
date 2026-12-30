@@ -53,13 +53,17 @@ class Library:
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA {self.shared}.journal_mode=WAL; PRAGMA {self.shared}.synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
-              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '');
+              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
             CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
             CREATE TABLE IF NOT EXISTS shows (id TEXT PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
         """)
+        have = {r["name"] for r in self._all(f"PRAGMA {self.shared}.table_info(media)")}
+        for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0")):       # not in the first version
+            if name not in have:
+                self._do(f"ALTER TABLE {self.shared}.media ADD COLUMN {name} {kind}")
         self._sounds = OrderedDict()    # media id -> samples, the ones that play soon
         self._todo = queue.PriorityQueue()
         self._waiting = set()
@@ -271,6 +275,8 @@ class Library:
 
     def _ready(self, media, urgency):
         row = self.get(media)
+        if row["state"] == "away":
+            return      # it still has to come from another location
         pcm = self._pcm(media)
         if not pcm.exists():
             path = Path(row["path"])
@@ -280,9 +286,11 @@ class Library:
             tags = sound.decode(path, pcm, self._stop.is_set)
             if row["state"] == "new" and tags.get("title"):
                 self._do("UPDATE media SET title=?, artist=? WHERE id=?", tags["title"], tags.get("artist", row["artist"]), media)
-        if not row["seconds"]:
+        if not row["seconds"] or not self.wave(media):
             data = sound.load(pcm, False)
             found = sound.analyse(data, row["kind"])
+            if row["seconds"]:      # it came from another location with its own points: only the drawing is made here
+                found = {"wave": found["wave"]}
             self._do("UPDATE media SET " + ",".join(f"{k}=?" for k in found) + ", state='ok', error='' WHERE id=?", *found.values(), media)
             self._changed()
         elif row["state"] != "ok":
@@ -309,6 +317,37 @@ class Library:
         if free < needed:
             raise RuntimeError("The disk is full")
 
+    # -- another location with the same files, see sync.py
+    def rows(self, where: str = "1", *args) -> list:
+        return self._all(f"SELECT {','.join(FIELDS)},owner,hash,synced FROM media WHERE {where}", *args)
+
+    def set(self, media: str, **values):
+        """Without telling anybody: the caller does that once at the end."""
+        self._do(f"UPDATE media SET {','.join(k + '=?' for k in values)} WHERE id=?", *values.values(), media)
+
+    def put(self, row: dict):
+        """A file of another location. State `away`: it still has to come."""
+        self._do(f"INSERT OR REPLACE INTO media ({','.join(row)}) VALUES ({','.join('?' * len(row))})", *row.values())
+
+    def rename(self, old: str, new: str):
+        """The same file is known under another id at the other location."""
+        self._do("UPDATE media SET id=? WHERE id=?", new, old)
+        self._sounds.pop(old, None)
+        try:
+            self._pcm(old).replace(self._pcm(new))
+        except OSError:
+            pass    # it is made again
+
+    def planning(self, since: float) -> dict:
+        return {"shows": self._all("SELECT * FROM shows"), "hours": self._all("SELECT * FROM hours WHERE start>=?", since)}
+
+    def set_planning(self, planning: dict, since: float):
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM shows")
+            self._db.execute("DELETE FROM hours WHERE start>=?", (since,))
+            self._db.executemany("INSERT OR REPLACE INTO shows VALUES (?,?)", [(r["id"], r["data"]) for r in planning["shows"]])
+            self._db.executemany("INSERT OR REPLACE INTO hours VALUES (?,?,?)", [(r["key"], r["start"], r["data"]) for r in planning["hours"]])
+
     # -- choices
     def pick(self, kind: str, category: str = "", artist_since: float = 0, song_since: float = 0, avoid=(), avoid_artists=(), longest=None, never=()):
         """The one that was not heard for the longest time, with some luck, and that follows the rules. The rules give way when nothing is left."""
@@ -326,6 +365,8 @@ class Library:
                 return random.choice(left[:max(1, len(left) // 3)])["id"]
 
     def was_played(self, item: dict, at: float, seconds: float, note: str = ""):
+        if self._all("SELECT 1 FROM log WHERE at=? AND media IS ? AND note=?", at, item.get("media"), note):
+            return      # another location told it again
         self._do("INSERT INTO log VALUES (?,?,?,?,?,?,?)", at, item.get("media"), item["title"], item["artist"], item["kind"], seconds, note)
         self._do("UPDATE media SET played=? WHERE id=?", at, item.get("media"))
 

@@ -73,6 +73,11 @@ class Output:
     def _loop(self):
         wait = 0.2
         while not self._stop.is_set():
+            because = self._standby()
+            if because:     # another location sends this stream
+                self.state, self.error, self.head, self.wall, self.beat = "standby", because, None, None, time.monotonic()
+                self._stop.wait(1)
+                continue
             began = time.monotonic()
             try:
                 self._run()
@@ -92,6 +97,9 @@ class Output:
             while time.monotonic() < end and not self._stop.wait(0.2):
                 self.beat = time.monotonic()
         self.state = "stopped"
+
+    def _standby(self) -> str:
+        return self.engine.sync.standby(self.spec) if self.spec["kind"] == "icecast" else ""
 
     # -- one connection
     def _build(self):
@@ -181,6 +189,8 @@ class Output:
                     self._raise(pipeline, msg)
                 if sender:
                     sender.check()
+                    if self._standby():
+                        return
                     self._send_title(icecast)
                 if self.state != "running" and running > (0.5 if sender else 1.5):
                     if sender and not sender.sent:

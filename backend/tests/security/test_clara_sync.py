@@ -43,6 +43,10 @@ def program(api, secret=SECRET):
     return c
 
 
+def docs(answer):
+    return {k: data for k, (_, data) in answer["docs"].items()}
+
+
 def turn(c, place, **more):
     r = c.post("/api/clara-sync/turn", json={"place": place, "name": place, **more})
     assert r.status_code == 200, r.text
@@ -64,11 +68,11 @@ def test_the_second_hears_what_the_first_tells(two):
     assert turn(a, "A", first=True, ready=True)["leader"] == "A"
     turn(a, "A", docs={"live": "one"})
     got = turn(b, "B", ready=True)
-    assert got["leader"] == "A" and got["docs"] == {"live": "one"}
+    assert got["leader"] == "A" and docs(got) == {"live": "one"}
     turn(b, "B", docs={"live": "from somebody who does not lead"})
     assert turn(b, "B", have=got["number"], boot=got["boot"], leader="A")["docs"] == {}
     turn(a, "A", docs={"live": "two"})
-    assert turn(b, "B", have=got["number"], boot=got["boot"])["docs"] == {"live": "two"}
+    assert docs(turn(b, "B", have=got["number"], boot=got["boot"])) == {"live": "two"}
     turn(b, "B", mail=[{"to": "leader", "data": "please play"}])
     assert turn(a, "A")["mail"] == [{"from": "B", "data": "please play"}]
     assert turn(a, "A")["mail"] == []
@@ -91,8 +95,6 @@ def test_after_a_restart_of_the_server_the_same_one_leads(two):
     turn(a, "A", first=True, ready=True)
     turn(b, "B", ready=True)
     turn(b, "B", ready=True, take=True)
-    clara_sync.ROOMS.close(group)
-    assert turn(a, "A", first=True, ready=True)["leader"] == "A" or True
     clara_sync.ROOMS.close(group)
     assert turn(b, "B", ready=True, leads=True)["leader"] == "B"
     assert turn(a, "A", first=True, ready=True)["leader"] == "B"
