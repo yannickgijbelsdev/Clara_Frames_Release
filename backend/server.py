@@ -6578,15 +6578,16 @@ async def cloud_add_clara_endpoint(body: CloudClaraInput, user: dict = Depends(a
 # ---- The page that the browser on the server shows ----
 CLOUD_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
-iframe{position:absolute;border:0;transform-origin:0 0;background:transparent}
+iframe{position:absolute;border:0;background:transparent}
 </style></head><body><script>
 var frame=null, shown='', sound=null, playing='';
 function place(now){
   if(!frame) return;
   var s=Math.min(innerWidth/now.width, innerHeight/now.height);
   frame.style.width=now.width+'px'; frame.style.height=now.height+'px';
-  frame.style.left=(innerWidth-now.width*s)/2+'px'; frame.style.top=(innerHeight-now.height*s)/2+'px';
-  frame.style.transform='scale('+s+')';
+  frame.style.left=(innerWidth/s-now.width)/2+'px'; frame.style.top=(innerHeight/s-now.height)/2+'px';
+  // Not transform: then the page draws itself in its full size first, and that is most of the work without a graphics card.
+  frame.style.zoom=s;
 }
 function show(now){
   document.body.style.background=now.background;
