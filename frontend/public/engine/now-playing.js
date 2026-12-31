@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '14';
+  var VERSION = '15';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -436,6 +436,7 @@
 
     var box = document.createElement('div');
     box.style.cssText = 'position:absolute;inset:0;overflow:hidden;transition:opacity .6s;opacity:0';
+    if (!view) box.setAttribute('data-np-shown', '');  // 'yes' as soon as there is something to see
     var canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute';
     // Only for a design with something between the background and the cover: the background gets a canvas of its own then.
@@ -1009,6 +1010,7 @@
       if (shown && !was && s.introOn && !held && !introHeld && !introing) { shown = false; startIntro(); shown = true; }
       if (!shown && introing && !introHeld) endIntro(true);
       box.style.opacity = shown ? 1 : 0;
+      if (!view) box.setAttribute('data-np-shown', shown ? 'yes' : '');
       if (phase === 'none') return;  // it fades out as it was
       songText.el.style.opacity = songText.loose.style.opacity = presenter || schedule || introing ? 0 : 1;
       guide.el.style.opacity = schedule && !introing ? 1 : 0; mid.style.opacity = introing ? 0 : 1;
@@ -1423,6 +1425,49 @@
       playIntro: function () { if (!shown || introHeld) return; endIntro(true); startIntro(); show(); } };
   }
 
+  /** Calls `go` once everything in `node` can be seen: pictures, videos, pages and designs. Never later than `patience` ms. Returns a way to stop waiting. */
+  function whenReady(node, go, patience) {
+    var until = Date.now() + (patience || 2000), timer, gone = false, all = function (q) { return [].slice.call(node.querySelectorAll(q)); };
+    all('iframe').forEach(function (f) { f.addEventListener('load', function () { f._loaded = true; }); });
+    var look = function () {
+      var ready = all('img').every(function (i) { return i.complete; }) && all('video').every(function (v) { return v.readyState > 1 || v.error; })
+        && all('iframe').every(function (f) { return f._loaded; }) && all('[data-np-shown]').every(function (b) { return b.getAttribute('data-np-shown') === 'yes'; });
+      if (!ready && Date.now() < until) { timer = setTimeout(look, 25); return; }
+      // It comes in as a whole, so a design does not fade in on its own as well.
+      all('[data-np-shown]').forEach(function (b) { b.style.transition = 'none'; void b.offsetWidth; setTimeout(function () { b.style.transition = 'opacity .6s'; }, 50); });
+      // Two frames, so a canvas is painted too. A page that nobody looks at has no frames.
+      var once = function () { clearTimeout(timer); if (!gone) { gone = true; go(); } };
+      timer = setTimeout(once, 300);
+      root.requestAnimationFrame(function () { root.requestAnimationFrame(once); });
+    };
+    look();
+    return function () { gone = true; clearTimeout(timer); };
+  }
+
+  /**
+   * `next` takes the place of `old`, which lies right under it in the same parent, without anything of the background coming through.
+   * `moves` is the animation of `next` ('' for none), `sec` its length. Calls `done` when `old` can go. Returns a way to end it at once.
+   */
+  function takeOver(old, next, moves, sec, done) {
+    var fades = moves === 'clara-in-fade', adds = !!(root.CSS && CSS.supports && CSS.supports('mix-blend-mode', 'plus-lighter')), timer;
+    var end = function () { clearTimeout(timer); next.style.mixBlendMode = ''; next.parentNode && (next.parentNode.style.isolation = ''); done(); };
+    next.style.opacity = '';
+    if (!moves) { next.style.animation = 'none'; end(); return function () {}; }
+    next.style.animation = moves + ' ' + sec + 's ease-out both';
+    // Both together are always exactly one whole picture: what the new one still lacks, the old one has.
+    if (fades && adds) { next.parentNode.style.isolation = 'isolate'; next.style.mixBlendMode = 'plus-lighter'; old.style.animation = 'clara-ex-fade ' + sec + 's ease-out both'; }
+    // One that moves leaves the edges open, so the old one stays until it is nearly there.
+    else if (!fades) old.style.animation = 'clara-ex-fade ' + sec * 0.4 + 's ease-in ' + sec * 0.6 + 's both';
+    else old.style.animation = 'none';
+    // From the very same moment. Left alone, a busy browser can start one a few frames before the other.
+    if (next.getAnimations && root.document.timeline) {
+      var from = document.timeline.currentTime;
+      [old, next].forEach(function (n) { n.getAnimations().forEach(function (a) { a.startTime = from; }); });
+    }
+    timer = setTimeout(end, sec * 1000 + 60);
+    return end;
+  }
+
   // The song in the values of a scene ({"source:field": value}), for the source and fields of a design,
   // and who is live when the design shows that.
   function songOf(design, values) {
@@ -1443,5 +1488,5 @@
     return out;
   }
 
-  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, isStation: isStation, showName: showName, slotOf: slotOf, isMixed: isMixed, isOneShow: isOneShow, showOf: showOf, dayWords: dayWords, songOf: songOf, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
+  root.ClaraNowPlaying = { VERSION: VERSION, EXTRA: EXTRA, fillIn: fillIn, introPage: introPage, isNarrow: isNarrow, DEFAULTS: DEFAULTS, LIMITS: LIMITS, RINGS: RINGS, settings: settings, pulseAt: pulseAt, bounce: bounce, phaseOf: phaseOf, progressAt: progressAt, span: span, clockAt: clockAt, timesOf: timesOf, placesOf: placesOf, pagesOf: pagesOf, isStation: isStation, showName: showName, slotOf: slotOf, isMixed: isMixed, isOneShow: isOneShow, showOf: showOf, dayWords: dayWords, songOf: songOf, whenReady: whenReady, takeOver: takeOver, loadFonts: loadFonts, imageUrl: imageUrl, mount: mount };
 })(typeof window !== 'undefined' ? window : globalThis);

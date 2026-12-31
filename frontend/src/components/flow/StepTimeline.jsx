@@ -4,10 +4,56 @@ import PancarteView from "@/components/PancarteView";
 import { OverlaySurface } from "@/components/SceneCanvas";
 import { flowEntranceStyle } from "@/lib/elementRender";
 import { flowAfter, hasPart, pickRound, stepsSeconds } from "@/lib/flow";
+import { useEngine } from "@/lib/nowPlaying";
 import { fmtCountdown, fmtLength } from "@/lib/schedule";
 
 const PART_LABEL = { intro: "Intro", transition: "Transition", outro: "Outro" };
 const NICE = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+
+/** The overlay `pan`, that takes the place of the one before it like on the real screen: the old one stays until the new one is there. */
+function Turns({ flow, id, pan, sourceValues }) {
+  const engine = useEngine();
+  const [before, setBefore] = useState([]); // what is still on screen, the oldest first
+  const last = useRef(null);
+  const nodes = useRef({});
+  const style = useRef(flow);
+  style.current = flow;
+  if (last.current?.id !== id) {
+    const old = last.current;
+    last.current = { id, pan, seen: false };
+    // One that never got on screen can go.
+    if (!id) { if (before.length) setBefore([]); } else if (old?.id && !before.some((x) => x.id === old.id)) setBefore((l) => (old.seen || !l.length ? [old] : l));
+  }
+  const under = id ? before.filter((x) => x.id !== id) : [], from = under[0]?.id;
+  useLayoutEffect(() => {
+    const me = last.current, node = nodes.current[id], old = nodes.current[from];
+    if (!id || !node || me.seen) return undefined;
+    const { animation = "" } = flowEntranceStyle(style.current);
+    if (!old || !engine) { me.seen = true; node.style.animation = animation; return undefined; }
+    node.style.opacity = 0;
+    return undefined;
+    // Only when another one comes on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, from]);
+  // Not in the layout effect: the designs in it are only drawn after that.
+  useEffect(() => {
+    const me = last.current, node = nodes.current[id], old = nodes.current[from];
+    if (!id || !node || !old || !engine || me.seen) return undefined;
+    const { animation = "" } = flowEntranceStyle(style.current);
+    let end;
+    const stop = engine.whenReady(node, () => {
+      me.seen = true;
+      end = engine.takeOver(old, node, animation.split(" ")[0], style.current.entranceDuration || 0.6, () => { end = null; setBefore((l) => l.filter((x) => x.id !== from)); });
+    });
+    return () => { stop(); if (end) end(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, from]);
+  return (
+    <div className="absolute inset-0">
+      {[...under, ...(id ? [{ id, pan }] : [])].map((x) => <div key={x.id} ref={(n) => { nodes.current[x.id] = n; }} style={{ position: "absolute", inset: 0 }}><PancarteView pancarte={x.pan} sourceValues={sourceValues} /></div>)}
+    </div>
+  );
+}
 
 /** What is on screen at step `i`; `late` = past the middle of a transition. */
 function Stage({ flow, steps, i, late, picks, panById, sourceValues }) {
@@ -17,7 +63,7 @@ function Stage({ flow, steps, i, late, picks, panById, sourceValues }) {
   const part = step && step.kind !== "overlay" ? flow[step.kind] : null;
   return (
     <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-zinc-900" data-testid="flow-preview">
-      {pan && <div key={`${shown.index}-${shown.start}`} style={{ position: "absolute", inset: 0, ...flowEntranceStyle(flow) }}><PancarteView pancarte={pan} sourceValues={sourceValues} /></div>}
+      <Turns flow={flow} id={pan ? `${shown.index}-${shown.start}` : ""} pan={pan} sourceValues={sourceValues} />
       {part?.pancarteId && panById[part.pancarteId] && <div key={`${step.kind}-${step.start}`} style={{ position: "absolute", inset: 0, ...flowEntranceStyle(flow) }}><PancarteView pancarte={panById[part.pancarteId]} sourceValues={sourceValues} /></div>}
       {part?.url && <div key={`${step.kind}-${step.start}`} className="absolute inset-0"><OverlaySurface ov={part} /></div>}
       {!step && <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-400">{steps.length ? "Nothing on screen" : "Add an overlay to see it here"}</div>}

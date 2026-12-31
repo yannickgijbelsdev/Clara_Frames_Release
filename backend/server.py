@@ -2585,7 +2585,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=14"></script>
+<script src="/engine/now-playing.js?v=15"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -3180,16 +3180,55 @@ var placements = [];
     return Math.max(0.2, d);
   }
   function playoutFor(i){ var pos=panPos(i); return !!(flow && flow.playouts && pos>=0 && flow.playouts[pos]); }
-  var shown=-1;
+  // The overlay that is seen, and the one that is still getting ready behind it. The old one only goes when the new one is there.
+  var shown=-1, front=null, coming=null, stopWait=null, endSwap=null;
+  function drop(node){ if(!node) return; (node._songs||[]).forEach(function(n){ n.view.destroy(); }); if(node.parentNode) node.parentNode.removeChild(node); }
+  function clearSeries(){
+    if(stopWait) stopWait(); if(endSwap) endSwap();
+    drop(coming); drop(front); front=coming=stopWait=endSwap=null; seriesLayer.innerHTML=''; cur={clocks:[],apis:[],images:[],songs:[]};
+  }
+  function hideSeries(){ seriesLayer.style.display='none'; clearSeries(); }
+  // An overlay about one show that is not in the coming days has nothing to show.
+  function isEmpty(pan){
+    var bg=pan.background||{}, els=(pan.elements||[]).filter(function(el){ return !el.hidden; });
+    if(!window.ClaraNowPlaying || !Object.keys(lastValues).length || bg.src || (bg.color && bg.color!=='transparent') || !els.length) return false;
+    return els.every(function(el){ return el.type==='now_playing' && el._design && ClaraNowPlaying.isOneShow(el._design.style) && lastValues[el._design.show_source_id+':programme'] && !ClaraNowPlaying.songOf(el._design, lastValues).onAir; });
+  }
+  // The pictures of the next overlay, so it is there at once when its turn comes.
+  var early={};
+  function fetchEarly(pan){
+    if(!pan || !window.ClaraNowPlaying) return;
+    var urls=[];
+    (pan.elements||[]).forEach(function(el){
+      if(el.type==='now_playing' && el._design){ var on=ClaraNowPlaying.songOf(el._design, lastValues); urls=urls.concat((on.onAir && on.onAir.photos)||[], on.artwork||[]); }
+    });
+    var next={};
+    urls.forEach(function(u){ var src=ClaraNowPlaying.imageUrl(u); if(!src) return; next[src]=early[src]; if(!next[src]){ var i=next[src]=new Image(); i.crossOrigin='anonymous'; i.src=src; } });
+    early=next;
+  }
   function renderPan(i){
     shown=i;
-    seriesLayer.innerHTML='';
-    if(!pans.length){ cur={clocks:[],apis:[],images:[],songs:[]}; return null; }
+    if(!pans.length){ clearSeries(); return null; }
     var pan = pans[((i%pans.length)+pans.length)%pans.length];
     var r = renderPancarte(pan, pl.w, pl.h);
     var ea = entranceAnim({entrance: flow?flow.entrance:'none', entranceDuration: flow?flow.entranceDuration:0.6});
-    if(ea) r.node.style.animation = ea;
+    if(stopWait) stopWait(); if(endSwap) endSwap();
+    stopWait=null; drop(coming); coming=null;
+    r.node._songs=r.songs;
+    if(front && window.ClaraNowPlaying){
+      var old=front, node=coming=r.node;
+      node.style.opacity=0;
+      stopWait=ClaraNowPlaying.whenReady(node, function(){
+        stopWait=null; coming=null; front=node;
+        var over=false, end=ClaraNowPlaying.takeOver(old, node, ea ? ea.split(' ')[0] : '', (flow && flow.entranceDuration)||0.6, function(){ over=true; endSwap=null; drop(old); });
+        if(!over) endSwap=end;
+      }, 2000);
+    } else {
+      drop(front); front=r.node;
+      if(ea) r.node.style.animation = ea;
+    }
     seriesLayer.appendChild(r.node);
+    fetchEarly(pans[(i+1)%pans.length]);
     cur = {clocks:r.clocks, apis:r.apis, images:r.images, songs:r.songs};
     cur.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
     updateApis(cur.apis, lastValues);
@@ -3209,7 +3248,7 @@ var placements = [];
       updateApis(cur.apis, lastValues); updateImages(cur.images, lastValues);
     } else restartPart(node);
   }
-  function showPart(node, o){ seriesLayer.style.display='none'; openPart(node, o); }
+  function showPart(node, o){ hideSeries(); openPart(node, o); }
   // Calls next when the part is over: after its seconds, or when its video ends.
   function afterPart(node, o, sec, next){
     if(o.playout && o.kind==='video') mediaCleanup=waitMediaEnd(node, next, sec); else tmr=setTimeout(next, sec*1000);
@@ -3247,6 +3286,8 @@ var placements = [];
     if(!pans.length) return;
     if(k>=stepArr.length){ onEnd(); return; }
     sIdx=k; var st=stepArr[k];
+    var to=st.t==='pan' ? st.i : st.trans ? st.nextPan : -1;
+    if(to>=0 && isEmpty(pans[to]) && pans.some(function(p){ return !isEmpty(p); })){ play(k+1); return; }
     if(st.t==='part'){
       if(st.trans){
         // Overlap transition: keep the current overlay (A) visible underneath, play the
@@ -3273,7 +3314,7 @@ var placements = [];
       else { tmr=setTimeout(function(){ play(sIdx+1); }, durFor(st.i)*1000); }
     }
   }
-  function hideEverything(){ hideParts(); seriesLayer.style.display='none'; }
+  function hideEverything(){ hideParts(); hideSeries(); }
   // nextTimed: next clock trigger. waitUntil: end of the pause when the flow repeats by itself.
   var waitUntil=0, nextTimed=null, stopped=false, playing=false, delays=[];
   // Only while one of the chosen programmes is on. Until the programme is known, nothing starts by itself.
@@ -3346,7 +3387,7 @@ var placements = [];
       if(l.state==='auto'){
         // From here on the clock takes over; what is on screen stays, for its own time.
         var at=liveIndex(); live=null; byHand=true; stepArr=buildSteps();
-        if(shown===at && seriesLayer.style.display!=='none'){ preRendered=at; preRenderedNode=seriesLayer.firstChild; }
+        if(shown===at && seriesLayer.style.display!=='none'){ preRendered=at; preRenderedNode=coming||front; }
         for(var k=0;k<stepArr.length;k++) if(stepArr[k].t==='pan' && stepArr[k].i===at) break;
         play(k);
       } else {
@@ -5387,7 +5428,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=14"></script>
+<script src="/engine/now-playing.js?v=15"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>

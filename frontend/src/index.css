@@ -345,6 +345,7 @@ iframe { color-scheme: light; }
 @keyframes clara-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6%)}}
 @keyframes clara-blink{0%,49%{opacity:1}50%,100%{opacity:0}}
 @keyframes clara-slide{0%{transform:translateX(-18%)}100%{transform:translateX(18%)}}
+@keyframes clara-ex-fade{from{opacity:1}to{opacity:0}}
 @keyframes clara-in-fade{from{opacity:0}to{opacity:1}}
 @keyframes clara-in-up{from{opacity:0;transform:translateY(40px)}to{opacity:1;transform:translateY(0)}}
 @keyframes clara-in-down{from{opacity:0;transform:translateY(-40px)}to{opacity:1;transform:translateY(0)}}
