@@ -89,7 +89,7 @@ function Editor({ id }) {
   useEffect(() => {
     api.get(`/flows/${id}`).then(({ data: d }) => reset(prepare(d))).catch(() => { toast.error("Flow not found"); nav("/flows"); });
   }, [id, nav, reset]);
-  useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []))).catch(() => {}); }, []);
+  useEffect(() => { api.get("/overlays").then(({ data: d }) => setAssets((d || []).filter((a) => !a.empty))).catch(() => {}); }, []);
 
   // The schedule of Clara can be made here, when the first programme is chosen.
   const { reload, loaded } = data, follows = flow?.during?.sourceId;

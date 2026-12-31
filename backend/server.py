@@ -1250,11 +1250,51 @@ async def delete_overlay(overlay_id: str, user: dict = Depends(allow("edit"))):
     if not doc:
         raise HTTPException(status_code=404, detail="Overlay not found")
     try:
-        await asyncio.to_thread(get_s3().delete_object, Bucket=S3_BUCKET, Key=doc["key"])
+        if doc.get("key"):
+            await asyncio.to_thread(get_s3().delete_object, Bucket=S3_BUCKET, Key=doc["key"])
     except Exception as e:
         logger.error(f"S3 overlay delete failed: {e}")
     await db.overlays.delete_one({"id": overlay_id})
     return {"ok": True}
+
+# ---- An empty asset: no file, it shows a flow ----
+# For everything that uses assets it is a page in HTML with an address that stays the same, whatever flow is chosen later.
+class EmptyAsset(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    flow_id: Optional[str] = Field(None, max_length=64)
+
+class NewEmptyAsset(EmptyAsset):
+    workspace_id: str = Field(max_length=64)
+
+async def _check_asset_flow(flow_id: Optional[str], workspace_id: str, user: dict):
+    if flow_id and not await db.flows.find_one({"id": flow_id, "user_id": user["id"], "workspace_id": workspace_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Flow not found")
+
+@api_router.post("/overlays/empty")
+async def create_empty_asset(body: NewEmptyAsset, user: dict = Depends(allow("edit"))):
+    if not await db.workspaces.find_one({"id": body.workspace_id, "user_id": user["id"]}, {"_id": 1}):
+        scope.refuse()
+    await _check_asset_flow(body.flow_id, body.workspace_id, user)
+    token, now = secrets.token_urlsafe(16), datetime.now(timezone.utc).isoformat()
+    doc = {
+        "id": str(uuid.uuid4()), "user_id": user["id"], "workspace_id": body.workspace_id, "name": body.name.strip() or "Empty asset",
+        "kind": "html", "empty": True, "flow_id": body.flow_id or None, "public_token": token,
+        "url": f"{os.environ.get('FRONTEND_URL', '').rstrip('/')}/api/public/asset/{token}/overlay",
+        "size": 0, "created_at": now, "updated_at": now,
+    }
+    await db.overlays.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.put("/overlays/{overlay_id}")
+async def update_empty_asset(overlay_id: str, body: EmptyAsset, user: dict = Depends(allow("edit"))):
+    doc = await db.overlays.find_one({"id": overlay_id, "user_id": user["id"], "empty": True}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    await _check_asset_flow(body.flow_id, doc["workspace_id"], user)
+    change = {"name": body.name.strip() or doc["name"], "flow_id": body.flow_id or None, "updated_at": datetime.now(timezone.utc).isoformat()}
+    await db.overlays.update_one({"id": overlay_id}, {"$set": change})
+    return {**doc, **change}
 
 # ---- Large videos, in parts ----
 # The web server in front refuses a request of more than about 50 MB, and a part that fails can be sent again on its own.
@@ -2661,9 +2701,25 @@ async def _get_public_now_playing(token: str) -> dict:
         {"id": design["id"], "type": "now_playing", "x": 0, "y": 0, "w": design["width"], "h": design["height"],
          "props": {"name": "now_playing", "designId": design["id"]}}]})
 
+async def _get_public_asset(token: str) -> dict:
+    """An empty asset: a transparent scene with only its flow."""
+    asset = await db.overlays.find_one({"public_token": token, "empty": True}, {"_id": 0})
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    scene = _pancarte_as_scene({**asset, "background": {"mode": "transparent"}})
+    if asset.get("flow_id"):
+        scene["flows"] = [{"id": asset["id"], "flow_id": asset["flow_id"], "x": 0, "y": 0, "w": scene["width"], "h": scene["height"], "enabled": True}]
+    return scene
+
+# Whoever shows the asset decides when: its flow starts with it and goes on until it is gone, whatever it does in a scene.
+ASSET_FLOW = {"triggers": [{"id": "asset", "type": "always"}], "after": "loop", "during": None, "live": None, "paused": False, "overTalk": True}
+
 async def _render_overlay_html(scene: dict, token: str, pubkind: str) -> str:
     owner = scene.get("user_id")
     scene = without_owner(await expand_scene_flows(scene))
+    if pubkind == "asset":
+        for pl in scene["flows"]:
+            pl["_flow"] = pl["_flow"] and {**pl["_flow"], **ASSET_FLOW}
     # Escaped, so no text in a scene can close the <script> tag it is written into.
     scene_json = (json.dumps(scene).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     backend = os.environ.get("FRONTEND_URL", "")
@@ -2690,6 +2746,19 @@ async def public_overlay_single(token: str):
     scene = await _get_public_overlay_scene(token)
     html = await _render_overlay_html(scene, token, "overlay")
     return HTMLResponse(html, headers=OVERLAY_HEADERS)
+
+@api_router.get("/public/asset/{token}/overlay", response_class=HTMLResponse)
+async def public_asset(token: str):
+    return HTMLResponse(await _render_overlay_html(await _get_public_asset(token), token, "asset"), headers=OVERLAY_HEADERS)
+
+@api_router.get("/public/asset/{token}/values.json")
+async def public_asset_values(token: str):
+    return JSONResponse(await _scene_values(await _get_public_asset(token)))
+
+@api_router.get("/public/asset/{token}/version")
+async def public_asset_version(token: str):
+    v, *_ = await _scene_control(await _get_public_asset(token))
+    return JSONResponse({"v": v}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 @api_router.get("/public/now-playing/{token}/overlay", response_class=HTMLResponse)
 async def public_now_playing(token: str):
@@ -3667,6 +3736,7 @@ var placements = [];
       ['clocks','apis','images','songs'].forEach(function(k){ all[k]=on.reduce(function(l,n){ return l.concat(n._r[k]); }, cur[k]); });
       return all;
     }, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
+    early:function(){ if(slots.length) fetchEarly(slots[0]._pool[0]); },
     boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now(), windows); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
     _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
     _lastStop:(flow && flow.manual_stop) || 0, stopNow:stopNow,
@@ -3694,7 +3764,14 @@ function askHold(cb){
     .catch(function(){})
     .then(done);
 }
-placements.forEach(function(f){ f.boot(); });
+// An empty asset that a scene loaded beforehand waits for its turn, with the pictures already there.
+var waiting=PUBKIND==='asset' && location.hash==='#wait';
+if(waiting) window.addEventListener('message', function(e){
+  if(!waiting || e.source!==window.parent || e.data!=='clara:go') return;
+  waiting=false; location.replace('#go');  // when it loads again after a change it does not wait
+  placements.forEach(function(f){ f.boot(); });
+});
+else placements.forEach(function(f){ f.boot(); });
 function showTimedPart(node, on){
   if(!node) return;
   if(on){ if(node.style.display!=='block'){ node.style.display='block'; node.style.animation='clara-in-fade .4s ease-out both'; } }
@@ -3799,6 +3876,7 @@ async function poll(){
     const r = await fetch(PUBBASE + '/values.json');
     const data = await r.json();
     lastValues = data;
+    if(waiting) placements.forEach(function(f){ f.early(); });
     updateApis(apiEls, data);
     updateImages(imageApis, data);
     updateSongs(songs, data);
@@ -3860,7 +3938,8 @@ function showClara(d){
       node.onplaying=see;
     } else if(kind==='iframe'){
       node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.setAttribute('sandbox','allow-scripts');
-      node.onload=function(){ if(node.src) see(); };
+      node.onload=function(){ if(!node.src) return; if(c.empty){ o.there=true; if(!o.due) return; node.contentWindow.postMessage('clara:go','*'); } see(); };
+      if(c.empty) node.src=url+'#wait';  // a flow of this program: it is loaded before and starts exactly on time
     } else node.src=url;
     stage.insertBefore(node, c.under ? claraSpot() : null);
     function begin(){
@@ -3873,7 +3952,8 @@ function showClara(d){
           var p=node.play(); if(p) p.catch(function(){});
         };
         if(node.readyState>0) go(); else node.onloadedmetadata=go;
-      } else if(kind==='iframe'){ node.src=url; setTimeout(see, 1500); } // an animation starts when it is loaded
+      } else if(c.empty){ o.due=true; if(o.there) node.onload(); }
+      else if(kind==='iframe'){ node.src=url; setTimeout(see, 1500); } // an animation starts when it is loaded
       else see();
     }
     setTimeout(begin, Math.max(0, at-Date.now()));
@@ -4721,7 +4801,8 @@ async def clara_overlays(body: ClaraCues, place: dict = Depends(get_clara_place)
     """What is seen now or very soon. The whole list every time."""
     now = _now_ms()
     assets = {a["id"]: a for a in await _place_assets(place, **{"id": {"$in": [c.asset for c in body.cues]}})} if body.cues else {}
-    homes = {d["id"]: await _customer_of(place["user_id"], d.get("workspace_id")) for d in await everything.overlays.find({"user_id": place["user_id"], "id": {"$in": list(assets)}}, {"id": 1, "workspace_id": 1}).to_list(20)} if assets else {}
+    docs = {d["id"]: d for d in await everything.overlays.find({"user_id": place["user_id"], "id": {"$in": list(assets)}}, {"id": 1, "workspace_id": 1, "empty": 1}).to_list(20)} if assets else {}
+    homes = {id: await _customer_of(place["user_id"], d.get("workspace_id")) for id, d in docs.items()}
     before = {c["id"]: c for c in CLARA_SEEN.get(place["id"], {"cues": []})["cues"]}
     cues = []
     for c in body.cues:
@@ -4730,7 +4811,7 @@ async def clara_overlays(body: ClaraCues, place: dict = Depends(get_clara_place)
         at, old = now + round(c.starts * 1000), before.get(c.id)
         if old and abs(old["at"] - at) < 250:       # only the internet was a bit slower
             at = old["at"]
-        cues.append({"id": c.id, "kind": a["kind"], "url": a["url"], "at": at, "until": now + round(c.ends * 1000), "loop": c.loop, "under": c.under, "customer": homes.get(c.asset)})
+        cues.append({"id": c.id, "kind": a["kind"], "url": a["url"], "at": at, "until": now + round(c.ends * 1000), "loop": c.loop, "under": c.under, "customer": homes.get(c.asset), **({"empty": True} if docs.get(c.asset, {}).get("empty") else {})})
     CLARA_SEEN[place["id"]] = {"user_id": place["user_id"], "cues": cues}
     if not cues:
         del CLARA_SEEN[place["id"]]

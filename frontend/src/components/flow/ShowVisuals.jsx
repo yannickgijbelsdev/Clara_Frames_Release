@@ -49,7 +49,7 @@ export default function ShowVisuals({ workspace, scenes, onClose, onDone }) {
   const made = useRef({}); // file -> its overlay, when a later step failed
 
   useEffect(() => {
-    api.get(`/overlays?workspace_id=${workspace}`).then(({ data }) => setFiles(data)).catch(() => {});
+    api.get(`/overlays?workspace_id=${workspace}`).then(({ data }) => setFiles(data.filter((a) => !a.empty))).catch(() => {});
     api.get(`/pancartes?workspace_id=${workspace}`).then(({ data }) => setOverlays(data)).catch(() => {});
   }, [workspace]);
 

@@ -44,7 +44,7 @@ export default function PancarteEditor() {
 
   useEffect(() => {
     if (!pan?.workspace_id) return;
-    api.get(`/overlays?workspace_id=${pan.workspace_id}`).then(({ data }) => setOverlays(data)).catch(() => {});
+    api.get(`/overlays?workspace_id=${pan.workspace_id}`).then(({ data }) => setOverlays(data.filter((a) => !a.empty))).catch(() => {});
     api.get(`/fonts?workspace_id=${pan.workspace_id}`).then(({ data }) => { setCustomFonts(data); injectFontFaces(data); }).catch(() => {});
     api.get(`/forms?workspace_id=${pan.workspace_id}`).then(({ data }) => setFormsList(data)).catch(() => {});
     const fetchVals = () => api.get(`/sources/values?workspace_id=${pan.workspace_id}`).then(({ data }) => setSourceValues(data)).catch(() => {});
