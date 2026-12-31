@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var VERSION = '15';
+  var VERSION = '16';
 
   // The rings of the grk.fm home banner (heroRings.json in the GRK repo): [radius, path around 0,0].
   // Their movement below (speed, delay per ring, 4% pulse) is that of HeroBackdrop.jsx there.
@@ -428,6 +428,7 @@
     var W, H, V, s, flakes, paths = null, shapes = {}, CX = 0, CY = 0;
     var song = null, cover = null, oldCover = null, blurs = {}, asked = 0, first = true, settled = false, songAt = -1e9;
     var onAir = null, wanted = '', people = null, peopleKey = '', peopleAsked = 0, retryAt = 0, barAt = -1e9;
+    var waiting = false;  // behind the intro of a flow: the time of the pages does not run yet
     var introAt = 0, introing = false, introHeld = false;  // the words before the rest, and those words kept still for the editor
     // What is in the ring now and before the change: {kind: 'song' | 'presenter', pic}
     var phase = 'song', held = null, art = { kind: 'song', pic: null }, old = null, changedAt = -1e9;
@@ -987,6 +988,7 @@
         },
         tick: function (t) {
           if (kept) return;
+          if (waiting) { since = t; return; }
           if (t - since < s.gSec) { if (t - looked > 5) { looked = t; refresh(t, true); } return; }
           // The last page was on: a flow that waits for it goes on, and this page stays until it is gone.
           if (at + 1 >= pages.length && !el.dispatchEvent(new CustomEvent('clara-series-end', { bubbles: true, cancelable: true }))) { kept = true; return; }
@@ -1412,6 +1414,7 @@
     setDesign(design, view);
     raf = root.requestAnimationFrame(loop);
     return { update: update, setDesign: setDesign, destroy: destroy, parts: parts, 
+      standBy: function (on) { waiting = !!on; },
       // 'intro' keeps the words of the intro still.
       hold: function (what) {
         var still = what === 'intro';

@@ -2586,7 +2586,7 @@ async def public_now_playing(token: str):
 OVERLAY_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"/>
 <script src="/vendor/hls-1.7.5.min.js"></script>
-<script src="/engine/now-playing.js?v=15"></script>
+<script src="/engine/now-playing.js?v=16"></script>
 <script src="/engine/messages.js?v=3"></script>
 <style>
   __FONTFACES__
@@ -3221,7 +3221,7 @@ var placements = [];
     urls.forEach(function(u){ var src=ClaraNowPlaying.imageUrl(u); if(!src) return; next[src]=early[src]; if(!next[src]){ var i=next[src]=new Image(); i.crossOrigin='anonymous'; i.src=src; } });
     early=next;
   }
-  function renderPan(i){
+  function renderPan(i, covered){
     shown=i;
     if(!pans.length){ clearSeries(); return null; }
     var pan = pans[((i%pans.length)+pans.length)%pans.length];
@@ -3240,7 +3240,7 @@ var placements = [];
       }, 2000);
     } else {
       drop(front); front=r.node;
-      if(ea) r.node.style.animation = ea;
+      if(ea && !covered) r.node.style.animation = ea;
     }
     seriesLayer.appendChild(r.node);
     fetchEarly(pans[(i+1)%pans.length]);
@@ -3250,20 +3250,58 @@ var placements = [];
     updateImages(cur.images, lastValues);
     return r.node;
   }
-  function hideParts(){ if(introNode)introNode.style.display='none'; if(transNode)transNode.style.display='none'; if(outroNode)outroNode.style.display='none'; }
-  // Puts an intro, transition or outro on top. One that is an overlay is drawn anew each time.
-  function openPart(node, o){
-    hideParts(); node.style.display='block';
-    if(o._pan){
-      var r=renderPancarte(o._pan, pl.w, pl.h);
-      node.innerHTML=''; node.appendChild(r.node);
-      var ea=entranceAnim({entrance:flow.entrance, entranceDuration:flow.entranceDuration}); if(ea) r.node.style.animation=ea;
-      cur={clocks:r.clocks, apis:r.apis, images:r.images, songs:r.songs};
-      cur.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
-      updateApis(cur.apis, lastValues); updateImages(cur.images, lastValues);
-    } else restartPart(node);
+  var partSecs=entranceAnim({entrance: flow?flow.entrance:'none'}) ? (flow.entranceDuration||0.6) : 0;
+  var partNodes=[introNode, transNode, outroNode].filter(Boolean);
+  function isUp(node){ return !!node && node.style.display!=='none'; }
+  function hidePart(node){
+    clearTimeout(node._leave); node.style.display='none'; node.style.animation='';
+    if(node._r) node._r.songs.forEach(function(n){ n.view.destroy(); });
+    node._r=null;
   }
-  function showPart(node, o){ hideSeries(); openPart(node, o); }
+  function hideParts(but){ partNodes.forEach(function(n){ if(n!==but) hidePart(n); }); }
+  // An intro or outro goes, and shows what is behind it.
+  function leavePart(node){
+    hideParts(node);
+    if(!isUp(node) || !partSecs){ hidePart(node); return; }
+    node.style.animation='clara-ex-fade '+partSecs+'s ease-in-out both';
+    clearTimeout(node._leave); node._leave=setTimeout(function(){ hidePart(node); }, partSecs*1000);
+  }
+  // Puts an intro, transition or outro on top. One that is an overlay is drawn anew each time.
+  // `under`: a part that is still on top of it, which goes as soon as this one is there.
+  function openPart(node, o, under){
+    hideParts(under); node.style.display='block';
+    if(o._pan){
+      var r=node._r=renderPancarte(o._pan, pl.w, pl.h);
+      node.innerHTML=''; node.appendChild(r.node);
+      var ea=entranceAnim({entrance:flow.entrance, entranceDuration:flow.entranceDuration}); if(ea && !under) r.node.style.animation=ea;
+      r.clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
+      updateApis(r.apis, lastValues); updateImages(r.images, lastValues);
+    } else restartPart(node);
+    if(under) goWhenReady(node, under);
+  }
+  function goWhenReady(node, part){
+    var go=function(){ if(!isUp(part)) return; part.style.animation='clara-ex-fade '+partSecs+'s ease-in-out both'; clearTimeout(part._leave); part._leave=setTimeout(function(){ hidePart(part); }, partSecs*1000); };
+    if(window.ClaraNowPlaying) ClaraNowPlaying.whenReady(node, go, 2000); else go();
+  }
+  // Calls back as soon as this part covers what is behind it.
+  function whenOver(node, o, go){
+    var frame=node.querySelector('iframe');
+    if(!frame || o._pan){ transMidTmr=setTimeout(go, o._pan ? partSecs*1000 : 150); return; }
+    var mine=transMidTmr=setTimeout(go, 1500);  // a page has to load first
+    frame.onload=function(){ if(transMidTmr!==mine || frame.src==='about:blank') return; clearTimeout(mine); transMidTmr=setTimeout(go, 200); };
+  }
+  // The first overlay is already behind the intro. Its own time only starts when the intro is over.
+  function showIntro(i){
+    seriesLayer.style.display='block'; preRendered=-1; preRenderedNode=null;
+    openPart(introNode, fIntro, isUp(outroNode) ? outroNode : null); fetchEarly(pans[i]);
+    whenOver(introNode, fIntro, function(){ preRenderedNode=renderPan(i); preRendered=i; standBy(true); });
+  }
+  function standBy(on){ cur.songs.forEach(function(n){ if(n.view.standBy) n.view.standBy(on); }); }
+  // The overlay stays until the outro covers it.
+  function showOutro(){
+    openPart(outroNode, fOutro);
+    whenOver(outroNode, fOutro, hideSeries);
+  }
   // Calls next when the part is over: after its seconds, or when its video ends.
   function afterPart(node, o, sec, next){
     if(o.playout && o.kind==='video') mediaCleanup=waitMediaEnd(node, next, sec); else tmr=setTimeout(next, sec*1000);
@@ -3317,19 +3355,24 @@ var placements = [];
           play(sIdx+1);
         }, st.sec*1000);
       } else {
-        showPart(st.node, st.o); afterPart(st.node, st.o, st.sec, function(){ play(sIdx+1); });
+        if(st.node===introNode){ var first=0; while(first<pans.length-1 && isEmpty(pans[first])) first++; showIntro(isEmpty(pans[first]) ? 0 : first); }
+        else showOutro();
+        afterPart(st.node, st.o, st.sec, function(){ play(sIdx+1); });
       }
     }
     else {
-      hideParts(); seriesLayer.style.display='block';
+      var ending=isUp(outroNode);  // the outro of the round before, over this one until it is there
+      if(isUp(introNode)) leavePart(introNode); else hideParts(ending ? outroNode : null);
+      seriesLayer.style.display='block';
       var node;
-      if(preRendered===st.i){ node=preRenderedNode; preRendered=-1; preRenderedNode=null; }
-      else { node=renderPan(st.i); }
+      if(preRendered===st.i){ node=preRenderedNode; preRendered=-1; preRenderedNode=null; standBy(false); }
+      else { node=renderPan(st.i, ending); }
+      if(ending) goWhenReady(node, outroNode);
       if(playoutFor(st.i)){ mediaCleanup=waitMediaEnd(node, function(){ play(sIdx+1); }, durFor(st.i)); }
       else { tmr=setTimeout(function(){ play(sIdx+1); }, durFor(st.i)*1000); }
     }
   }
-  function hideEverything(){ hideParts(); hideSeries(); }
+  function hideEverything(){ if(isUp(outroNode)) leavePart(outroNode); else hideParts(); hideSeries(); }
   // nextTimed: next clock trigger. waitUntil: end of the pause when the flow repeats by itself.
   var waitUntil=0, nextTimed=null, stopped=false, playing=false, delays=[];
   // Only while one of the chosen programmes is on. Until the programme is known, nothing starts by itself.
@@ -3395,7 +3438,7 @@ var placements = [];
         clearTmr(); waitUntil=0; preRendered=-1; preRenderedNode=null; cdNode.style.display='none'; playing=true; runSeed=String(l.run); round=0;
         pans=pickPans(runSeed, 1, null, false);
         if(flow) flowEvent(flow.id, 'start', runSeed);
-        if(introNode && !booting){ showPart(introNode, fIntro); afterPart(introNode, fIntro, partSec(fIntro,3), function(){ showLive(false); }); return; }
+        if(introNode && !booting){ showIntro(Math.max(0, liveIndex())); afterPart(introNode, fIntro, partSec(fIntro,3), function(){ showLive(false); }); return; }
       }
       showLive(!fresh);
     } else if(live){
@@ -3408,7 +3451,7 @@ var placements = [];
       } else {
         live=null; clearTmr();
         var done=function(){ clearTmr(); playing=false; if(flow) flowEvent(flow.id, 'end', runSeed); arm(); };
-        if(outroNode){ showPart(outroNode, fOutro); afterPart(outroNode, fOutro, partSec(fOutro,3), done); } else done();
+        if(outroNode){ showOutro(); afterPart(outroNode, fOutro, partSec(fOutro,3), done); } else done();
       }
     }
   }
@@ -3422,13 +3465,18 @@ var placements = [];
       openPart(transNode, fTrans);
       transMidTmr=setTimeout(function(){ renderPan(i); }, sec*500);
       tmr=setTimeout(function(){ hideParts(); }, sec*1000);
-    } else { hideParts(); seriesLayer.style.display='block'; renderPan(i); }
+    } else {
+      if(isUp(introNode)) leavePart(introNode); else hideParts();
+      seriesLayer.style.display='block';
+      if(preRendered===i) standBy(false); else renderPan(i);
+      preRendered=-1; preRenderedNode=null;
+    }
   }
   // Interrupt: break off whatever is on screen now, play the outro (if any), then stay hidden.
   function stopNow(){
     stopped=true; playing=false; live=null; clearTmr(); clearDelays(); waitUntil=0; cdNode.style.display='none';
-    if(outroNode){ showPart(outroNode, fOutro);
-      tmr=setTimeout(function(){ if(outroNode) outroNode.style.display='none'; hideEverything(); }, partSec(fOutro,3)*1000); }
+    if(outroNode){ showOutro();
+      tmr=setTimeout(function(){ hideEverything(); }, partSec(fOutro,3)*1000); }
     else { hideEverything(); }
   }
   var always=triggers.some(function(t){ return t.type==='always'; });
@@ -3447,7 +3495,7 @@ var placements = [];
     if(st && st.t==='part' && st.node===outroNode) return;  // already leaving
     var gone=function(){ playing=false; if(flow) flowEvent(flow.id, 'end', runSeed); idle(); };
     clearTmr();
-    if(outroNode){ showPart(outroNode, fOutro); afterPart(outroNode, fOutro, partSec(fOutro,3), gone); } else gone();
+    if(outroNode){ showOutro(); afterPart(outroNode, fOutro, partSec(fOutro,3), gone); } else gone();
   }
   // Ready for the triggers again; an "always" flow starts right away.
   function arm(){
@@ -3489,7 +3537,11 @@ var placements = [];
   }
 
   var me={pl:pl, flow:flow, cont:cont, seriesLayer:seriesLayer,
-    getCur:function(){return cur;}, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
+    getCur:function(){
+      var all={}, on=partNodes.filter(function(n){ return n._r; });
+      ['clocks','apis','images','songs'].forEach(function(k){ all[k]=on.reduce(function(l,n){ return l.concat(n._r[k]); }, cur[k]); });
+      return all;
+    }, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
     boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now(), windows); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
     _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
     _lastStop:(flow && flow.manual_stop) || 0, stopNow:stopNow,
@@ -5466,7 +5518,7 @@ async def fixed_screen_page(token: Annotated[str, PathParam(pattern=_ITEM_ID)], 
 TV_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><title>Clara Frames screen</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<script src="/engine/now-playing.js?v=15"></script>
+<script src="/engine/now-playing.js?v=16"></script>
 <script src="/engine/screens.js?v=__VERSION__"></script>
 <style id="fonts"></style>
 <style>
