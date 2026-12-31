@@ -16,13 +16,15 @@ STREAMS = 1000                               # numbers (SID) of streams on one s
 def target(url: str, server: str = "icecast") -> tuple:
     """(tls, host, port, mount) of an address like http://server:8000/live"""
     shout, url = server in SHOUTCAST, str(url).strip()
-    parts = urllib.parse.urlsplit(url if "://" in url or not shout else f"http://{url}")
+    if shout:       # it knows no https, whatever somebody pastes
+        url = "http://" + url.split("://", 1)[-1]
+    parts = urllib.parse.urlsplit(url)
     try:
         port = parts.port
     except ValueError:
         port = -1
-    if parts.scheme not in ("http", "https") or not parts.hostname or port == -1 or (len(parts.path) < 2 and not shout) or (shout and parts.scheme == "https") or parts.username or any(c in url for c in "\r\n "):
-        raise Problem("The address must look like http://server:8000" + ("" if shout else "/live"))
+    if parts.scheme not in ("http", "https") or not parts.hostname or port == -1 or (len(parts.path) < 2 and not shout) or parts.username or any(c in url for c in "\r\n "):
+        raise Problem("Write the server and its port, like stream.example.com:8000" if shout else "The address must look like http://server:8000/live")
     return parts.scheme == "https", parts.hostname, port or (443 if parts.scheme == "https" else 8000), parts.path
 
 

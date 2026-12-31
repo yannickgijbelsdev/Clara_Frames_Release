@@ -1142,8 +1142,7 @@ class Engine:
                     raise Problem("These settings do not exist")
                 icecast_target(new["url"], new["server"])
                 if new["server"] in SHOUTCAST:
-                    if "://" not in new["url"]:
-                        new["url"] = f"http://{new['url']}"
+                    new["url"] = "http://" + new["url"].split("://", 1)[-1]
                     if not 1 <= new.setdefault("sid", 1) <= STREAMS:
                         raise Problem("The stream number (SID) is 1 or higher")
                 heard = {i.get("url") for i in self.conf["inputs"] if i.get("url")}

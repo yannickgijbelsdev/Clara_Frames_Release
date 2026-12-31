@@ -5,7 +5,7 @@ import { Btn, Dialog } from "./parts";
 const LATER = "clara-studio-later";
 const DAY = 24 * 3600e3;
 const LOOK = 10 * 60e3;
-const newer = (a, b) => { const [p, q] = [a, b].map((v) => String(v || "0").split(".").map(Number)); for (let i = 0; i < 4; i += 1) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) > (q[i] || 0); return false; };
+export const newer = (a, b) => { const [p, q] = [a, b].map((v) => String(v || "0").split(".").map(Number)); for (let i = 0; i < 4; i += 1) if ((p[i] || 0) !== (q[i] || 0)) return (p[i] || 0) > (q[i] || 0); return false; };
 const read = () => { try { return JSON.parse(localStorage.getItem(LATER)) || {}; } catch { return {}; } };
 const script = (page) => [...page.querySelectorAll("script[src]")].map((s) => s.getAttribute("src")).find((s) => /\/main\.[^/]*\.js$/.test(s));
 

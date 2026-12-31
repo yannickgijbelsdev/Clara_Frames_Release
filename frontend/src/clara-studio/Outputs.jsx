@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Globe, Headphones, LoaderCircle, Mic, Plus, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { BANDS, LOUDNESS, PRESETS, preset } from "@/lib/processing";
-import { act, say, useAnswer, useNow, useStudio } from "./connection";
+import { act, say, useAnswer, useNow, useStudio, useVersion } from "./connection";
+import { newer } from "./Update";
 import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from "./parts";
 import { CardPicker, cardName } from "./Cards";
 import { NeedsProgram } from "./Browser";
@@ -68,6 +69,8 @@ function OutputDialog({ output, onClose }) {
   const video = form.kind === "video";
   const browser = form.kind === "browser";
   const shout = form.server !== "icecast";
+  const version = useVersion();
+  const old = form.kind === "icecast" && form.server === "shoutcast2" && !!version && newer("1.11.0", version); // the page on the site can be newer than the program that it steers
   const screen = video && form.goes === "screen";
   const save = async (e) => {
     e.preventDefault();
@@ -91,11 +94,12 @@ function OutputDialog({ output, onClose }) {
           {shout && <Field label="Stream number (SID)"><input className="n" value={form.sid ?? 1} inputMode="numeric" onChange={set("sid")} /></Field>}
           <Field label={form.server === "shoutcast" ? "User, not needed" : shout ? "User, only for a DJ account" : "User"}><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
           <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div>
+        {old && <p className="note" role="status"><b>SHOUTcast 2 needs Clara Studio 1.11 or newer.</b> <span className="dim">The computer of the studio still has version {version}. Install the update there first.</span></p>}
         <div className="row g10 chk"><Switch label="Watch the quality" on={form.check} onChange={set("check")} /><span><b>Watch the quality</b><span className="dim blk">Clara Studio listens to the stream itself, and warns you when nobody can hear it</span></span></div>
         {form.check && <Field label={shout ? "Link where people listen" : "Link where people listen, if it is another one"}><input value={form.listen} placeholder={shout ? "Without it Clara Studio only watches what it sends" : form.url || "https://stream.example.com/radio.mp3"} spellCheck={false} onChange={set("listen")} /></Field>}</>}
       {!browser && <><Field label={`Delay until people ${video ? "see" : "hear"} it, in seconds`}><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
       <p className="dim note2">{form.goes === "frames" ? "Picture and sound start so much earlier there. Use 0 when Clara Frames Studio is heard at the same time." : screen ? "The picture starts so much earlier. Its sound comes from the other outputs." : video ? "Picture and sound start so much earlier, together. With Measure delay a microphone finds it for you." : web ? "This output starts so much earlier." : "This output starts so much earlier. With Measure delay a microphone finds it for you."}</p></>}
-      <div className="row g10 end">{output && !browser && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy}>Save</Btn></div>
+      <div className="row g10 end">{output && !browser && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy || old}>Save</Btn></div>
     </form></Dialog>
   );
 }

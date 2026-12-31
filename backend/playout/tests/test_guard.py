@@ -226,7 +226,7 @@ def test_shoutcast_2(studio, home):  # noqa: F811
     assert len(scramble("a longer password", b"foobar")) == 48 and scramble("", b"foobar") == ""
     server, e = Dnas(), studio()
     about = {"kind": "icecast", "server": "shoutcast2", "password": "secret", "bitrate": 320}
-    id = e.save_output(name="Remote", url=f"127.0.0.1:{server.port}", sid=3, user="source", **about)
+    id = e.save_output(name="Remote", url=f"https://127.0.0.1:{server.port}", sid=3, user="source", **about)
     wait(lambda: e.outputs[id].state == "running" and len(server.sound) > 100_000, 20)
     told = dict(server.told)
     assert [k for k, _ in server.told] == [0x1009, 0x1001, 0x1040, 0x1002, 0x1003, 0x1008, 0x1100, 0x1103, 0x1004]
