@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, GripVertical, ListPlus, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
-import { act, now, say, useAnswer, useStudio } from "./connection";
+import { ChevronLeft, ChevronRight, GripVertical, ListPlus, Mic, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { act, connection, now, say, useAnswer, useStudio } from "./connection";
 import { Badge, Btn, Choice, Dialog, Field, Head, Picker, clock, dayTime, kindName, kindsOf, length } from "./parts";
 import AddDialog from "./AddDialog";
+import { RecordDialog } from "./Recorder";
 import { PushDialog } from "./ShowBar";
 import { nextTime } from "./StartDialog";
 import { DAYS, long, parse, shift, text, weekday } from "./dates";
@@ -80,6 +81,10 @@ function Show({ block, onBack }) {
   const [drag, setDrag] = useState(null);
   const [over, setOver] = useState(null);
   const [time, setTime] = useState(null); // {n, text}
+  const [record, setRecord] = useState(null); // {n}: a voice track before this item
+  const { sync } = useStudio();
+  const watch = !!sync?.watch;
+  const mic = !connection.away; // that is on the computer where the page is
   if (!show) return <div className="page" />;
   const items = show.items;
   const load = async () => { if (await act("load_hour", { key: block.key })) { say(`${show.title} is in the playlist`); again(); } };
@@ -98,23 +103,26 @@ function Show({ block, onBack }) {
   return (
     <div className="page">
       <Head title={show.title} sub={`${long(show.key.split("/")[0])}, ${dayTime(show.from)} to ${dayTime(show.to)}. ${!items.length ? "Empty" : Math.abs(short) < 30 ? "Full" : short > 0 ? `${length(short)} left to fill` : `${length(-short)} too long, the next show starts on time`}`}>
-        <Btn onClick={onBack}><ChevronLeft size={17} />Week</Btn>{show.own && <Btn onClick={() => setDialog("show")}>Times</Btn>}<Btn onClick={() => setDialog("template")}>Template</Btn><Btn disabled={show.fed} onClick={fill}>Fill</Btn>
+        <Btn onClick={onBack}><ChevronLeft size={17} />Week</Btn>{mic && <Btn disabled={show.fed} onClick={() => setRecord({ n: items.length })}><Mic size={17} />{items.length ? "Record at the end" : "Record"}</Btn>}{!watch && <>{show.own && <Btn onClick={() => setDialog("show")}>Times</Btn>}<Btn onClick={() => setDialog("template")}>Template</Btn><Btn disabled={show.fed} onClick={fill}>Fill</Btn>
         <Btn primary={!show.live} disabled={show.fed} onClick={() => setDialog("add")}><Plus size={17} />Add</Btn>
         {show.live && <Btn primary disabled={!items.length} title={items.length ? undefined : "Fill this show first"} onClick={() => { again(); setDialog("push"); }}><ListPlus size={17} />Send to playlist</Btn>}
-        {!show.live && !show.fed && items.length > 0 && show.start > now() && show.start < now() + 86400 && <Btn title="It goes there by itself 10 minutes before it starts" onClick={load}><ListPlus size={17} />Send to playlist</Btn>}</Head>
+        {!show.live && !show.fed && items.length > 0 && show.start > now() && show.start < now() + 86400 && <Btn title="It goes there by itself 10 minutes before it starts" onClick={load}><ListPlus size={17} />Send to playlist</Btn>}</>}</Head>
       {show.fed && <p className="hint">This show is already in the playlist. Change it on the page On air.</p>}
       <div className="rows scroll">
         {!items.length && !show.fed && <p className="hint">Nothing in this show yet. Fill it with the template, or add music yourself.</p>}
         {items.map((i, n) => (
-          <div key={`${n}-${i.media}`} className="R hr" data-over={over === n || undefined} draggable={!show.fed} onDragStart={(e) => { e.dataTransfer.setData("text/plain", i.title); setDrag(n); }} onDragEnd={() => { setDrag(null); setOver(null); }}
+          <div key={`${n}-${i.media}`} className="R hr" data-over={over === n || undefined} draggable={!show.fed && !watch} onDragStart={(e) => { e.dataTransfer.setData("text/plain", i.title); setDrag(n); }} onDragEnd={() => { setDrag(null); setOver(null); }}
             onDragOver={(e) => { e.preventDefault(); if (over !== n) setOver(n); }} onDrop={() => drop(n)}>
-            <button type="button" className={`n tm ${i.hard ? "strong" : "dim"}`} disabled={show.fed} title="Hard start" onClick={() => setTime({ n, text: i.hard ? clock(i.hard) : "" })}>{clock(i.at)}</button>
-            <Badge item={{ ...i, letter: "ABCD"[n % 4], state: "waiting" }} onLink={n < items.length - 1 && !show.fed ? (linked) => save(items.map((x, k) => (k === n ? { ...x, linked } : x))) : null} />
+            <button type="button" className={`n tm ${i.hard ? "strong" : "dim"}`} disabled={show.fed || watch} title="Hard start" onClick={() => setTime({ n, text: i.hard ? clock(i.hard) : "" })}>{clock(i.at)}</button>
+            <Badge item={{ ...i, letter: "ABCD"[n % 4], state: "waiting" }} onLink={n < items.length - 1 && !show.fed && !watch ? (linked) => save(items.map((x, k) => (k === n ? { ...x, linked } : x))) : null} />
             <b className="el">{i.title}</b><span className="el dim">{i.artist || kindName[i.kind]}</span><span className={i.hard ? "" : "dim"}>{i.hard ? "Hard start" : n === 0 ? "Starts on time" : i.linked ? "" : "Stops after this"}</span>
-            <span className="n ra">{length(i.seconds)}</span><button type="button" className="more" disabled={show.fed} aria-label={`Remove ${i.title}`} onClick={() => save(items.filter((_, k) => k !== n))}><Trash2 size={16} /></button>
+            <span className="n ra">{length(i.seconds)}</span>{mic ? <button type="button" className="more" disabled={show.fed} aria-label={`Record before ${i.title}`} title="Record a voice track before this" onClick={() => setRecord({ n })}><Mic size={16} /></button> : <span />}
+            {!watch && <button type="button" className="more" disabled={show.fed} aria-label={`Remove ${i.title}`} onClick={() => save(items.filter((_, k) => k !== n))}><Trash2 size={16} /></button>}
           </div>))}
         {items.length > 0 && drag !== null && <div className="tail" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(items.length)} />}
       </div>
+      {record && <RecordDialog sub={!items.length ? show.title : record.n >= items.length ? `After ${items[items.length - 1].title}` : record.n ? `Between ${items[record.n - 1].title} and ${items[record.n].title}` : `Before ${items[0].title}`} onClose={() => setRecord(null)}
+        put={async (media) => { await connection.send("record_in_hour", { key: block.key, media, ...(record.n < items.length ? { before: items[record.n].n, next: items[record.n].media } : {}) }); again(); }} />}
       {dialog === "push" && <PushDialog show={show} onClose={() => setDialog(null)} onDone={again} />}
       {dialog === "add" && <AddDialog title={`Add to ${show.title}`} onClose={() => setDialog(null)} onAdd={(media) => save([...items, ...media.map((m) => ({ media: m, linked: true }))])} />}
       {dialog === "template" && <TemplateDialog title={show.title} onClose={() => setDialog(null)} />}
@@ -126,7 +134,7 @@ function Show({ block, onBack }) {
 }
 
 export default function Scheduler() {
-  const { library } = useStudio();
+  const { library, sync } = useStudio();
   const today = text(new Date(now() * 1000));
   const [first, setFirst] = useState(today);
   const [open, setOpen] = useState(null);
@@ -140,7 +148,7 @@ export default function Scheduler() {
     <div className="page">
       <Head title={`${long(first)} to ${long(shift(first, 6))}`} sub={week?.error}>
         <Btn round aria-label="A week earlier" onClick={() => setFirst(shift(first, -7))}><ChevronLeft size={18} /></Btn>{first !== today && <Btn onClick={() => setFirst(today)}>Today</Btn>}<Btn round aria-label="A week later" onClick={() => setFirst(shift(first, 7))}><ChevronRight size={18} /></Btn>
-        <Btn onClick={() => setDialog("rules")}><SlidersHorizontal size={16} />Rules</Btn><Btn onClick={() => setDialog("show")}><Plus size={17} />New show</Btn><Btn primary disabled={busy} onClick={fill}>{busy ? "Filling" : "Fill the week"}</Btn></Head>
+        {!sync?.watch && <><Btn onClick={() => setDialog("rules")}><SlidersHorizontal size={16} />Rules</Btn><Btn onClick={() => setDialog("show")}><Plus size={17} />New show</Btn><Btn primary disabled={busy} onClick={fill}>{busy ? "Filling" : "Fill the week"}</Btn></>}</Head>
       <div className="wk scroll">
         <span className="day" />{week?.days.map((d) => <span key={d.date} className={`day ${d.date === today ? "strong" : ""}`}>{DAYS[weekday(d.date)]} {parse(d.date).getDate()}</span>)}
         <div className="col" style={{ height: HOUR * 24 }}>{[0, 3, 6, 9, 12, 15, 18, 21].map((h) => <span key={h} className="n dim hour" style={{ top: h * HOUR }}>{dayTime(h * 3600)}</span>)}</div>

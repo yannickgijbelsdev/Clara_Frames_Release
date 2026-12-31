@@ -28,6 +28,7 @@ class Place:
     version: str = ""
     first: bool = False             # the main location: it leads when nobody does
     ready: bool = False             # it has what it needs to lead
+    watch: bool = False             # only monitors and records: it never leads
     sending: list = field(default_factory=list)     # streams that leave from here now
     seen: float = float("-inf")
     mail: list = field(default_factory=list)
@@ -63,7 +64,7 @@ class Room:
             self.docs = {}          # from another leader
             self._tell()
 
-    def tell(self, id: str, name="", version="", first=False, ready=False, leads=False, take=False, sending=(), docs=None, mail=()):
+    def tell(self, id: str, name="", version="", first=False, ready=False, leads=False, take=False, sending=(), docs=None, mail=(), watch=False):
         """What a place says."""
         now = time.monotonic()
         if id not in self.places:
@@ -73,8 +74,10 @@ class Room:
                 raise Refused(f"Not more than {MAX_PLACES} locations can work together")
             self.places[id] = Place()
         me = self.places[id]
+        if watch:       # whatever it says
+            first = ready = leads = take = False
         new = (name, version, first, list(sending)) != (me.name, me.version, me.first, me.sending) or not me.here
-        me.name, me.version, me.first, me.ready, me.sending, me.seen = name, version, first, ready, list(sending), now
+        me.name, me.version, me.first, me.ready, me.sending, me.seen, me.watch = name, version, first, ready, list(sending), now, watch
         self._lead(id, leads, take)
         if docs and self.leader == id:
             for key, data in docs.items():
@@ -99,7 +102,7 @@ class Room:
         fresh = {} if self.leader == id else {k: (n, d) for k, (n, d) in self.docs.items() if n > have or boot != self.boot}
         mail, me.mail, me.size = me.mail, [], 0
         return {"boot": self.boot, "leader": self.leader, "number": self.number, "docs": fresh, "mail": mail, "new": bool(fresh or mail or known != self.leader),
-                "places": [{"id": i, "name": p.name, "version": p.version, "first": p.first, "sending": p.sending, "here": p.here,
+                "places": [{"id": i, "name": p.name, "version": p.version, "first": p.first, "sending": p.sending, "here": p.here, "watch": p.watch,
                             "ago": round(time.monotonic() - p.seen, 1)} for i, p in self.places.items()]}
 
     async def wait(self, id: str, have: int, boot: str, known: str, seconds: float) -> dict:

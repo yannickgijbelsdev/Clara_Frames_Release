@@ -19,6 +19,7 @@ import "./style.css";
 
 const PAGES = [["air", "On air"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["outputs", "Outputs"]];
 const NEEDS = { settings: "settings", outputs: "settings", commercials: "commercials", news: "news" };
+const WATCHES = ["air", "scheduler", "outputs", "settings"]; // what is left on a computer that only monitors and records
 const MODES = [["auto", "Auto"], ["assist", "Live"], ["manual", "Manual"]];
 const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, unless you link it. Commercials and hard starts go by themselves", manual: "Nothing starts by itself" };
 
@@ -37,9 +38,10 @@ function Studio({ back, cloud, download, latest }) {
     return () => window.removeEventListener("keydown", key);
   }, []);
   // What somebody may not open is not there at all, also when the rights change while it is open.
-  const may = (id) => !NEEDS[id] || rightsOf(state).includes(NEEDS[id]);
+  const watch = !!sync?.watch;
+  const may = (id) => (!watch || WATCHES.includes(id)) && (!NEEDS[id] || rightsOf(state).includes(NEEDS[id]));
   const page = may(asked) ? asked : "air";
-  const alone = sync?.on && !sync.leading && <>{!sync.following && <TriangleAlert size={16} />}{sync.following ? `${sync.places.find((p) => p.id === sync.leader)?.name || "Another location"} leads` : "Alone, no connection"}</>;
+  const alone = sync?.on && !watch && !sync.solo && !sync.leading && <>{!sync.following && <TriangleAlert size={16} />}{sync.following ? `${sync.places.find((p) => p.id === sync.leader)?.name || "Another location"} leads` : "Alone, no connection"}</>;
   const unsure = !state.clock.synced;
   return (
     <>
@@ -49,12 +51,13 @@ function Studio({ back, cloud, download, latest }) {
         <nav className="tabs">{PAGES.filter(([id]) => may(id)).map(([id, label]) => <button type="button" key={id} className={id === page ? "on" : ""} aria-current={id === page ? "page" : undefined} onClick={() => go(id)}>{label}</button>)}</nav>
         <span className="r" />
         {alone && (may("settings") ? <button type="button" className={sync.following ? "lead" : "lead warn"} onClick={() => go("settings", "locations")}>{alone}</button> : <span className={sync.following ? "lead" : "lead warn"}>{alone}</span>)}
+        {watch && (sync.contact && sync.allowed ? <span className="lead dim">Only monitoring and recording</span> : <span className="lead warn"><TriangleAlert size={16} />{sync.allowed ? "No connection" : "Not allowed any more"}</span>)}
         {unsure && <span className="warn" title="The internet time could not be read. Clara Studio follows the clock of this computer."><TriangleAlert size={16} />Clock not checked</span>}
-        <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        {!watch && <select className="auto" aria-label="How it runs" title={HINTS[state.mode]} value={state.mode} onChange={(e) => act("set_mode", { mode: e.target.value })}>{MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
         {state.web && <Listen />}
         <Clock />
         {may("settings") && <button type="button" className={`ib ${page === "settings" ? "pri" : ""}`} aria-label="Settings" title="Settings" aria-current={page === "settings" ? "page" : undefined} onClick={() => go("settings")}><Settings2 size={18} /></button>}
-        <div className={state.on_air ? "lamp" : "lamp off"} role="status">{state.on_air ? "On air" : "Off air"}</div>
+        <div className={state.on_air && !watch ? "lamp" : "lamp off"} role="status">{watch ? "Monitor" : state.on_air ? "On air" : "Off air"}</div>
       </header>
       {login && <Login onClose={() => setLogin(false)} />}
       {page === "air" ? <OnAir go={go} /> : page === "database" ? <Database /> : page === "scheduler" ? <Scheduler /> : page === "commercials" ? <Commercials /> : page === "news" ? <News /> : page === "settings" ? <Settings tab={mixed} cloud={cloud} /> : <Outputs />}
@@ -90,7 +93,7 @@ export default function ClaraStudio({ back, download, cloud, latest }) {
     return () => { window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop); };
   }, []);
   return (
-    <div className="cs">
+    <div className={state?.sync?.watch ? "cs watching" : "cs"}>
       {state ? !state.ready ? <Setup key={state.edition} /> : <Studio key={state.edition} back={back} cloud={cloud} download={download} latest={latest} /> : connection.web ? <Starting now={starting} back={back} download={download} /> : slow && (
         <div className="hello"><img src={mark} alt="" /><h1>{download ? "Open Clara Studio" : "Clara Studio starts"}</h1>
           {download && <><p className="dim">Use it in this browser, without installing anything. You cannot add sound cards or a mixing console there: for that you need the program on a Windows computer. When the program is open on this computer, this page connects by itself.</p>

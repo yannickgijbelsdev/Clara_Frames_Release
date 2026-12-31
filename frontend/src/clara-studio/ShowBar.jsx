@@ -21,7 +21,8 @@ export function PushDialog({ show, onClose, onDone }) {
 
 /** Above the playlist: which show it is for, and the next one. That comes by itself some minutes before it starts, or with the button. */
 export default function ShowBar() {
-  const { shows } = useStudio();
+  const { shows, sync } = useStudio();
+  const watch = !!sync?.watch;
   const [asking, setAsking] = useState(null);
   const [busy, setBusy] = useState(false);
   const { now, next } = shows || {};
@@ -31,10 +32,10 @@ export default function ShowBar() {
   return (
     <div className="showbar" data-testid="show">
       <CalendarClock size={19} /><span className="el sb-now">{now ? <><b>{now.title}</b><span className="n dim">{hours(now)}</span></> : <b>No show now</b>}</span>
-      {now && !now.loaded && now.full && <Btn onClick={() => setAsking(now)}><ListPlus size={16} />Load</Btn>}
+      {!watch && now && !now.loaded && now.full && <Btn onClick={() => setAsking(now)}><ListPlus size={16} />Load</Btn>}
       <span className="r" />
       {next && <span className="el sb-next"><span className="dim el">Next, {comes}</span><span className="el"><b>{next.title}</b> <span className="n dim">{hours(next)}</span></span></span>}
-      {next && !next.loaded && next.full && <Btn disabled={busy} title="Put it in the playlist now" onClick={load}><ListPlus size={16} />Load now</Btn>}
+      {!watch && next && !next.loaded && next.full && <Btn disabled={busy} title="Put it in the playlist now" onClick={load}><ListPlus size={16} />Load now</Btn>}
       {asking && <PushDialog show={asking} onClose={() => setAsking(null)} />}
     </div>
   );

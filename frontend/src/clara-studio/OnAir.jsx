@@ -19,7 +19,7 @@ const closeBy = (state, item, time) => item.at > 0 && item.at - time < (state.wa
 /** What a player shows: what started last on it, or else what is next for it. */
 const inPlayer = (items, letter) => { const own = items.filter((i) => i.letter === letter); return own.filter((i) => i.state === "playing").pop() || own[0]; };
 
-function Player({ letter, films, use, item, time, onSettings, onLevel, onStart, onMix, target }) {
+function Player({ watch, letter, films, use, item, time, onSettings, onLevel, onStart, onMix, target }) {
   if (!item) return <div className="P empty" {...target}><div className="row"><span className="L">{letter}</span><div className="el name"><div className="pt dim">Empty</div>{use.length < USES.length && <div className="el">{USES.filter(([u]) => use.includes(u)).map(([, label]) => label).join(", ")}</div>}</div>{onSettings && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[["What this player plays", onSettings]]} />}</div><div className="time n">--:--</div><div className="bar" /><div className="row g8"><button type="button" className="play" disabled aria-label={`Play ${letter}`}><Play size={19} fill="currentColor" /></button><button type="button" className="stop" disabled aria-label={`Stop ${letter}`}><Square size={15} fill="currentColor" /></button></div></div>;
   const playing = item.state === "playing" || item.state === "stopping";
   const loop = item.kind === "emergency";
@@ -36,7 +36,7 @@ function Player({ letter, films, use, item, time, onSettings, onLevel, onStart, 
         <span className="L">{letter}</span>
         <div className="el name"><div className="el pt">{item.title}{!playing && item.asset && <Film className="hasclip" size={15} aria-label="Has a video" />}</div><div className="el dim">{under}</div></div>
         {emergency && <span className="eml">Emergency/Watchdog</span>}
-        {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[
+        {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={watch ? [item.media && ["Listen on headphones", () => act("preview", { media: item.media })]] : [
           !playing && ["Start time", onStart], !playing && ["Mix with the one before", onMix], item.media && ["Listen on headphones", () => act("preview", { media: item.media })],
           !playing && ["Remove", () => act("remove", { id: item.id })], item.media && item.kind !== "news" && ["Level", onLevel], onSettings && ["What this player plays", onSettings]]} />}
       </div>
@@ -122,6 +122,7 @@ export const note = (i) => (i.trouble ? i.trouble : i.note === "skipped" ? "Skip
 
 const PARTS = { in: "Pub in", between: "In between", out: "Pub out" };
 const OPEN = "clara-studio-database";
+const RECORDS = ["mix", "database"]; // beside the playlist of a computer that only monitors and records
 const SIDES = [["database", "Database"], ["mix", "Mix editor"], ["carts", "Carts"], ["history", "History"]];
 
 /** What was heard last stays in sight, above the playlist. Drag it back to play it again. */
@@ -135,19 +136,24 @@ function Last({ item, onDrag, onMore }) {
   );
 }
 
+const watchFirst = () => !!connection.view.state?.sync?.watch;
+
 export default function OnAir({ go }) {
   const state = useStudio();
   const time = useNow();
   const [start, setStart] = useState(null);
   const [level, setLevel] = useState(null);
-  const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : SIDES.some(([id]) => id === kept) ? kept : "database"; }); // what is beside the playlist
+  const [side, setSide] = useState(() => { const kept = localStorage.getItem(OPEN); return kept === "closed" ? "" : SIDES.some(([id]) => id === kept) ? kept : watchFirst() ? "mix" : "database"; }); // what is beside the playlist
   const [asked, setAsked] = useState(null); // {id, first} of the item to mix, see MixEditor
   const [drag, setDrag] = useState(null); // {id} of the playlist or {media} of the database
   const [over, setOver] = useState(null);
   const [picked, setPicked] = useState([]); // ids of the playlist
   const [menu, setMenu] = useState(null); // {x, y, item}
   const { items } = state;
-  const chosenIds = picked.filter((id) => items.some((i) => i.id === id && i.state !== "playing" && i.state !== "stopping"));
+  const watch = !!state.sync?.watch;
+  const sides = SIDES.filter(([id]) => !watch || RECORDS.includes(id));
+  const own = (i) => !watch || i.kind === "voice"; // what may change from here
+  const chosenIds = picked.filter((id) => items.some((i) => i.id === id && i.state !== "playing" && i.state !== "stopping" && own(i)));
   const removeItems = (ids) => {
     if (!ids.length) return;
     connection.send("remove", { ids }).then(() => { setPicked([]); say(`${ids.length > 1 ? `${ids.length} items are` : `${items.find((i) => i.id === ids[0])?.title} is`} out of the playlist. Ctrl+Z brings it back`); }, (e) => say(e.message, true));
@@ -180,7 +186,7 @@ export default function OnAir({ go }) {
   const last = picked[picked.length - 1];
   const show = (what) => { setSide(what); setAsked(last ? { id: last, first: true } : null); localStorage.setItem(OPEN, what || "closed"); };
   const mix = (id) => { show("mix"); setAsked({ id }); };
-  const tabs = () => <><div className="seg sides">{SIDES.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
+  const tabs = () => <><div className="seg sides">{sides.map(([id, label]) => <button type="button" key={id} className={side === id ? "on" : ""} aria-pressed={side === id} onClick={() => show(id)}>{label}</button>)}</div>
     <span className="r" /><Btn round aria-label={`Close ${side === "mix" ? "the mix editor" : side === "carts" ? "the carts" : side === "history" ? "the history" : "the database"}`} onClick={() => show("")}><X size={18} /></Btn></>;
   const dragged = (what) => { setDrag(what); if (!what) setOver(null); };
   const drop = (before) => {
@@ -190,7 +196,7 @@ export default function OnAir({ go }) {
     setDrag(null); setOver(null);
   };
   const onMenu = items.find((i) => i.id === menu?.id);
-  const free = onMenu && onMenu.state !== "playing" && onMenu.state !== "stopping";
+  const free = onMenu && own(onMenu) && onMenu.state !== "playing" && onMenu.state !== "stopping";
   // Something that is dragged goes before this item. What plays stays first.
   const target = (item, name) => {
     const before = !item ? null : item.state === "waiting" ? item.id : firstFree;
@@ -204,22 +210,22 @@ export default function OnAir({ go }) {
     <>
       <div className="four" data-count={count}>{LETTERS.slice(0, count).map((l, n) => {
         const item = inPlayer(items, l);
-        return <Player key={l} letter={l} films={state.films} use={use[n]} onSettings={rightsOf(state).includes("settings") && (() => go("settings", "players"))} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => mix(item.id)} />;
+        return <Player key={l} watch={watch} letter={l} films={state.films} use={use[n]} onSettings={rightsOf(state).includes("settings") && (() => go("settings", "players"))} onLevel={() => setLevel(item.id)} item={item} time={time} target={target(item, l)} onStart={() => setStart(item.id)} onMix={() => mix(item.id)} />;
       })}</div>
       <Count state={state} time={time} />
       <div className={`duo ${side ? "with" : ""}`}>
         <section className="pane" aria-label="Playlist">
           <div className="H"><h1>Playlist</h1><span className="r" />
             {chosenIds.length > 0 && <Btn data-testid="remove" onClick={() => removeItems(chosenIds)}><Trash2 size={16} />{chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove"}</Btn>}
-            <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>
-            {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn><Btn data-testid="open-carts" onClick={() => show("carts")}><LayoutGrid size={17} />Carts</Btn><Btn data-testid="open-history" onClick={() => show("history")}><Clock size={17} />History</Btn></>}</div>
+            {!watch && <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>}
+            {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn>{!watch && <><Btn data-testid="open-carts" onClick={() => show("carts")}><LayoutGrid size={17} />Carts</Btn><Btn data-testid="open-history" onClick={() => show("history")}><Clock size={17} />History</Btn></>}</>}</div>
           <ShowBar />
-          {state.last && <Last item={state.last} onDrag={dragged} onMore={() => show("history")} />}
+          {state.last && !watch && <Last item={state.last} onDrag={dragged} onMore={() => show("history")} />}
           <div className="rows" data-testid="playlist" {...target(null, "end")}>
             {!items.length && <p className="hint">The playlist is empty. Drag music here from the database, or plan shows in the scheduler.</p>}
             {items.map((i, n) => {
-              const can = i.state === "waiting";
-              const open = () => can && (i.media || i.source) && setStart(i.id);
+              const can = i.state === "waiting" && own(i);
+              const open = () => can && !watch && (i.media || i.source) && setStart(i.id);
               const before = items.slice(0, n).reverse().find((x) => x.slot);
               const begins = before && i.slot && i.slot !== before.slot && state.shows?.slots[i.slot];
               return (
@@ -229,7 +235,7 @@ export default function OnAir({ go }) {
                   onContextMenu={(e) => { e.preventDefault(); if (!picked.includes(i.id)) setPicked(together(i)); setMenu({ x: Math.min(e.clientX, window.innerWidth - 230), y: Math.min(e.clientY, window.innerHeight - 260), id: i.id }); }}
                   onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", i.title); setDrag({ id: i.id }); }} onDragEnd={() => { setDrag(null); setOver(null); }} {...target(i, i.id)}>
                   <span className={`n ${i.hard || i.ends ? "strong" : i.sure ? "dim" : "faint"}`}>{clock(i.at)}</span>
-                  <Badge item={i} fixed={!!i.ad && items[n + 1]?.ad === i.ad} onLink={n < items.length - 1 && i.kind !== "emergency" ? (on) => act("link", { id: i.id, on }) : null} />
+                  <Badge item={i} fixed={!!i.ad && items[n + 1]?.ad === i.ad} onLink={!watch && n < items.length - 1 && i.kind !== "emergency" ? (on) => act("link", { id: i.id, on }) : null} />
                   <span className="el two-lines"><b className="el">{i.title}</b><span className="el dim">{i.part && i.part !== "spot" ? PARTS[i.part] : i.source ? aboutSource(i.source) : i.artist || kindName[i.kind]}</span></span>
                   {(i.hard || i.ends) && i.state === "waiting" && i.note !== "missed" ? <span className="hs"><Lock size={14} />{i.ends ? `Ends ${clock(i.ends)}` : "Hard start"}</span> : <span className="dim el">{note(i) || (waits(i, n) ? "Waits for start" : "")}</span>}
                   <span className="n ra">{i.kind === "live" ? "" : length(i.seconds - i.offset)}</span>
@@ -241,15 +247,15 @@ export default function OnAir({ go }) {
         </section>
         {side === "database" && <Library tabs={tabs} onDrag={dragged} />}
         {side === "mix" && <MixEditor ask={asked} tabs={tabs} />}
-        {side === "carts" && <Carts tabs={tabs} />}
-        {side === "history" && <History tabs={tabs} onDrag={dragged} />}
+        {side === "carts" && !watch && <Carts tabs={tabs} />}
+        {side === "history" && !watch && <History tabs={tabs} onDrag={dragged} />}
       </div>
       {onMenu && <div className="pop at" role="menu" style={{ left: menu.x, top: menu.y }}>{[
-        onMenu.state === "waiting" && (onMenu.media || onMenu.source) && ["Start time", () => setStart(onMenu.id)],
-        onMenu.state === "waiting" && onMenu.id !== firstFree && ["Play next", () => act("move", { id: onMenu.id, before: firstFree })],
+        !watch && onMenu.state === "waiting" && (onMenu.media || onMenu.source) && ["Start time", () => setStart(onMenu.id)],
+        own(onMenu) && onMenu.state === "waiting" && onMenu.id !== firstFree && ["Play next", () => act("move", { id: onMenu.id, before: firstFree })],
         free && items.indexOf(onMenu) > 0 && onMenu.media && ["Mix with the one before", () => mix(onMenu.id)],
         onMenu.media && ["Listen on headphones", () => act("preview", { media: onMenu.media })],
-        onMenu.media && onMenu.kind !== "news" && ["Level", () => setLevel(onMenu.id)],
+        onMenu.media && onMenu.kind !== "news" && own(onMenu) && ["Level", () => setLevel(onMenu.id)],
         free && onMenu.part === "spot" && ["Remove only this commercial", () => act("save_ad_block", { key: onMenu.ad, spots: items.filter((i) => i.ad === onMenu.ad && i.part === "spot" && i.id !== onMenu.id).map((i) => i.media) })],
         free && onMenu.ad ? ["Remove the block", () => removeItems(chosenIds.length ? chosenIds : together(onMenu))] : free && [chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove", () => removeItems(chosenIds.length ? chosenIds : [onMenu.id])],
       ].filter(Boolean).map(([label, run]) => <button type="button" role="menuitem" key={label} onClick={run}>{label}</button>)}</div>}

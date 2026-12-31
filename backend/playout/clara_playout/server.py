@@ -145,6 +145,8 @@ class Server:
         suffix = re.sub(r"[^.\w]", "", Path(name).suffix.lower())[:6]
         files = self.engine.library.files
         # A file can come in pieces, for a server that takes no large ones: they have the same `part`, and `at` is where a piece starts.
+        if self.engine.sync.watch and request.query.get("kind", "song") != "voice":
+            return web.json_response({"error": "This computer only monitors and records. Add files at the computer that is on air"}, status=400, headers=headers)
         part, at = request.query.get("part", ""), request.query.get("at", "0")
         if part and not re.fullmatch(r"[0-9a-f]{32}", part) or not re.fullmatch(r"\d{1,12}", at):
             raise web.HTTPBadRequest()

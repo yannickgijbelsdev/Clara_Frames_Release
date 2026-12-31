@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, KeyRound, LoaderCircle, Trash2, TriangleAlert } from "lucide-react";
 import { act, connection, inWindow, say, useStudio } from "./connection";
-import { Btn, Choice, Field } from "./parts";
+import { Btn, Choice, Field, Switch } from "./parts";
 
 const hex = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 /** A key that is made here. Clara Frames only gets the part that lets the locations in, not the part that reads the music. */
@@ -48,7 +48,32 @@ function Keys({ cloud }) {
   return <><div className="H sub"><h1>Keys</h1></div>{keys.map((k) => <div key={k.id} className="R kk"><b className="el">{k.name}</b><span className="dim el">{k.places.length ? k.places.join(", ") : "No location is connected"}</span><Btn round aria-label={`Remove the key of ${k.name}`} onClick={() => remove(k)}><Trash2 size={17} /></Btn></div>)}</>;
 }
 
+/** Other computers may open the same edition, only to listen along and to record voice tracks. */
+function Many() {
+  const { many, sync, web } = useStudio();
+  const [busy, setBusy] = useState(false);
+  if (web) return null;
+  const there = (sync?.places || []).filter((p) => p.watch && p.id !== sync.me);
+  const change = async (on) => {
+    if (!on && there.some((p) => p.here) && !window.confirm("The other computers stop at once. What is on air here goes on. Go on?")) return;
+    setBusy(true); await act("set_many", { on }); setBusy(false);
+  };
+  return (
+    <section className="pane players" aria-label="Other computers">
+      <div className="H many"><h1>Allow to run Clara Studio on multiple PC's, only for monitoring or records</h1><span className="r" />{busy && <LoaderCircle size={17} className="spin" />}<Switch label="Allow to run Clara Studio on multiple PC's, only for monitoring or records" on={!!many} onChange={(on) => !busy && change(on)} /></div>
+      <p className="hint">{connection.away ? "Change this at the computer of Clara Studio itself." : many ? "Open this edition on the other computer: click on the name at the top left and press Open here. Voice tracks from there come in this playlist. Streams only leave from here." : "Listen along on another computer and record voice tracks there, for the playlist here. Nothing goes on air from there."}</p>
+      {many && there.length > 0 && <div className="rows">{there.map((p) => <div key={p.id} className="R lo"><b className="el">{p.name}</b><span /><span className="dim">Only monitors</span><span className={`ra row g8 ${p.here ? "" : "dim"}`}>{p.here ? <><Check size={17} />Open</> : "Closed"}</span></div>)}</div>}
+    </section>
+  );
+}
+
 export default function Locations({ cloud }) {
+  const { sync } = useStudio();
+  if (sync?.watch) return <section className="pane players" aria-label="Locations"><div className="H"><h1>Only monitoring and recording</h1></div><p className="hint">{sync.error || (sync.allowed ? "This computer listens along with the one that is on air. Streams and pictures only leave from there. Your voice tracks go to its playlist." : "The other computer does not allow this any more. You can remove this edition from the list of editions of another edition.")}</p></section>;
+  return <div className="stack"><Many />{!sync?.solo && <Together cloud={cloud} />}</div>;
+}
+
+function Together({ cloud }) {
   const { sync = { on: false } } = useStudio();
   if (!sync.on) return <section className="pane players" aria-label="Locations"><div className="H"><h1>Locations</h1></div><div className="rows"><Join cloud={cloud} />{cloud && <Keys cloud={cloud} />}</div></section>;
   const { files } = sync;
@@ -62,7 +87,7 @@ export default function Locations({ cloud }) {
         <Btn onClick={() => window.confirm("Work alone from now on? This location keeps the playlist and the music that it has.") && act("leave_sync")}>Disconnect</Btn></div>
       <div className="rows">
         {sync.places.map((p) => (
-          <div key={p.id} className="R lo"><div className="el"><b className="el blk">{p.name}{p.id === sync.me ? " (here)" : ""}</b><div className="dim el">{p.first ? "Main location" : "Plays along"}</div></div>
+          <div key={p.id} className="R lo"><div className="el"><b className="el blk">{p.name}{p.id === sync.me ? " (here)" : ""}</b><div className="dim el">{p.watch ? "Only monitors and records" : p.first ? "Main location" : "Plays along"}</div></div>
             <span>{p.id === sync.leader ? "Leads" : ""}</span><span className="dim">{p.sending ? "Sends the stream" : ""}</span>
             <span className={`ra row g8 ${p.here ? "" : "warn"}`}>{p.here ? <><Check size={17} />Connected</> : <><TriangleAlert size={16} />Not connected</>}</span></div>))}
         <p className="hint">{files.error ? files.error : files.up ? `${files.up} files still go to the cloud, now ${files.now}` : files.down ? `${files.down} files still have to come, now ${files.now || "waiting"}` : "All music is at this location"}</p>

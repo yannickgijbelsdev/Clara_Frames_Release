@@ -94,3 +94,40 @@ def test_from_another_computer(api, boss, victim):  # noqa: F811
     assert studio.delete("/api/clara-studio/remote").status_code == 200
     assert studio.post("/api/clara-studio/remote", json={}).status_code == 401
     assert server.CLARA_RIGHTS
+
+
+def test_a_second_computer_that_only_monitors(api, boss, victim):  # noqa: F811
+    admin, _ = signed_in(api, boss)
+    c, _ = member(api, boss, "operator")
+    person, _ = signed_in(api, c)
+    other, _ = signed_in(api, victim)
+    made = admin.post("/api/clara-studio/programs", json={"name": "GRK"}).json()
+    studio, watch = program(api, made["key"]), f"/api/clara-studio/computers/{made['id']}/watch"
+    lock = {"lock": "A" * 43 + "="}
+    assert admin.post(watch, json=lock).status_code == 409       # not running
+    studio.post("/api/clara-studio/remote", json={"name": "GRK"})
+    assert admin.get("/api/clara-studio/computers").json() == [{"id": made["id"], "name": "GRK", "here": True}]
+    assert other.get("/api/clara-studio/computers").json() == [] and other.post(watch, json=lock).status_code == 404
+    assert boss.get("/api/clara-studio/computers").status_code == 401 and studio.post(watch, json=lock).status_code == 401
+    assert admin.post(watch, json={"lock": "short"}).status_code == 422
+    heard = []
+
+    def work():
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not heard:
+            for order in studio.post("/api/clara-studio/remote", json={"wait": 1}).json()["commands"]:
+                heard.append(order)
+                studio.post("/api/clara-studio/remote", json={"answers": [{"id": order["id"], "ok": False, "error": "No"}]})
+    t = threading.Thread(target=work)
+    t.start()
+    assert person.post(watch, json=lock).json()["error"] == "No"        # the program decides
+    t.join()
+    assert heard[0]["cmd"] == "let_watch" and heard[0]["args"] == lock and heard[0]["who"]["rights"] == []
+    # The key for the sync: only an administrator makes and removes it.
+    key = {"name": "GRK", "hash": "a" * 64}
+    assert person.post("/api/clara-studio/computers/key", json=key).status_code == 403
+    id = admin.post("/api/clara-studio/computers/key", json=key).json()["id"]
+    assert [s["id"] for s in boss.get("/api/clara-studio/syncs").json()] == [id]
+    assert person.delete(f"/api/clara-studio/computers/key/{id}").status_code == 403 and other.delete(f"/api/clara-studio/computers/key/{id}").status_code == 404
+    assert admin.delete(f"/api/clara-studio/computers/key/{id}").status_code == 200
+    assert boss.get("/api/clara-studio/syncs").json() == []

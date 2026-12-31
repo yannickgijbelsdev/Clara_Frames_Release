@@ -90,6 +90,15 @@ def test_another_place_takes_over_and_keeps_the_lead(two):
     assert turn(a, "A", first=True, ready=True, take=True)["leader"] == "A"
 
 
+def test_a_monitor_never_leads(two):
+    a, b, _ = two
+    turn(a, "a", first=True, ready=True)
+    answer = turn(b, "b", ready=True, first=True, leads=True, take=True, watch=True)
+    assert answer["leader"] == "a" and {p["id"]: p["watch"] for p in answer["places"]} == {"a": False, "b": True}
+    a.post("/api/clara-sync/leave", json={"place": "a"})
+    assert turn(b, "b", ready=True, take=True, watch=True)["leader"] is None
+
+
 def test_after_a_restart_of_the_server_the_same_one_leads(two):
     a, b, group = two
     turn(a, "A", first=True, ready=True)

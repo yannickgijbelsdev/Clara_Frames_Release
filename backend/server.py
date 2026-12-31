@@ -4564,6 +4564,10 @@ class ClaraTell(BaseModel):
     knows: bool = False
     wait: float = Field(default=0, ge=0, le=30)
 
+class NewSync(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
 class ClaraOrder(BaseModel):
     cmd: str = Field(min_length=1, max_length=40)
     args: dict = {}
@@ -4748,6 +4752,34 @@ _AWAY = HTTPException(status_code=409, detail="Clara Studio is not running there
 async def _clara_person(user: dict) -> dict:
     return clara_who(await _clara_user({**user, "id": user["self_id"]}))
 
+# The same Clara Studio on a second computer, to monitor and to record: see watch.py of the program. It asks this with the key of
+# the person who signed in there. The key for the sync itself goes from program to program, locked for the one that asked.
+@api_router.get("/clara-studio/computers")
+async def clara_computers(user: dict = Depends(get_clara_user)):
+    docs = await db.clara_programs.find({"user_id": user["account_id"]}).sort("name", 1).to_list(100)
+    return [{"id": d["id"], "name": d["name"], "here": clara_remote.desk(d["id"]).here} for d in docs]
+
+class ClaraWatch(BaseModel):
+    lock: str = Field(pattern=r"^[A-Za-z0-9+/=]{44}$")
+
+@api_router.post("/clara-studio/computers/{program_id}/watch")
+async def watch_clara(program_id: str, body: ClaraWatch, user: dict = Depends(get_clara_user)):
+    desk = await _clara_desk(program_id, {"id": user["account_id"]})
+    try:
+        return await desk.order(clara_who(user), "let_watch", {"lock": body.lock})
+    except clara_remote.Away:
+        raise _AWAY
+
+@api_router.post("/clara-studio/computers/key")
+async def add_watch_key(body: NewSync, user: dict = Depends(get_clara_user)):
+    _clara_admin(user)
+    return await add_sync(body, {"self_id": user["id"]})
+
+@api_router.delete("/clara-studio/computers/key/{sync_id}")
+async def remove_watch_key(sync_id: str, user: dict = Depends(get_clara_user)):
+    _clara_admin(user)
+    return await remove_sync(sync_id, {"self_id": user["id"]})
+
 @api_router.get("/clara-studio/programs/{program_id}")
 async def look_at_clara(program_id: str, have: int = 0, wait: float = Query(0, ge=0, le=30), user: dict = Depends(allow("studio"))):
     desk, who = await _clara_desk(program_id, user), await _clara_person(user)
@@ -4777,10 +4809,6 @@ SYNC_ROOM = int(os.environ.get("CLARA_SYNC_GB", "1000")) * 2**30    # for one ke
 SYNC_FILE = 5 * 2**30                                               # the storage takes no larger file in one go
 SyncName = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
-class NewSync(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
-    hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-
 class SyncLetter(BaseModel):
     to: str = Field(max_length=40)
     data: str = Field(max_length=clara_sync.MAX_MAIL)
@@ -4793,6 +4821,7 @@ class SyncTurn(BaseModel):
     ready: bool = False
     leads: bool = False
     take: bool = False
+    watch: bool = False     # only monitors and records
     sending: List[Annotated[str, Field(max_length=64)]] = Field([], max_length=20)
     docs: dict[Annotated[str, Field(max_length=20)], str] = Field({}, max_length=clara_sync.MAX_DOCS)
     mail: List[SyncLetter] = Field([], max_length=clara_sync.MAX_LETTERS)
@@ -4870,7 +4899,7 @@ async def sync_turn(body: SyncTurn, group: str = Depends(get_sync)):
     room = clara_sync.ROOMS.of(group)
     try:
         room.tell(body.place, body.name, body.version, body.first, body.ready, body.leads, body.take, body.sending, body.docs,
-                  [m.model_dump() for m in body.mail])
+                  [m.model_dump() for m in body.mail], body.watch)
     except clara_sync.Refused as e:
         raise HTTPException(status_code=409, detail=str(e))
     return await room.wait(body.place, body.have, body.boot, body.leader, body.wait)

@@ -11,6 +11,7 @@ import uuid
 from . import config
 from .config import EDITION, MAIN, Problem
 from .supervisor import ask
+from .sync import leave
 
 log = logging.getLogger("playout")
 
@@ -21,6 +22,8 @@ CLEAN = dict(os.environ)    # before GStreamer puts its folders in it
 
 def opens(id: str):
     """Starts the window of an edition. When it is open already, that one comes to the front."""
+    if os.environ.get("CLARA_PLAYOUT_OPENS") == "0":        # for the tests, that do it themselves
+        return
     env = {**CLEAN, "CLARA_PLAYOUT_EDITION": id}
     flags = {} if sys.platform == "win32" else {"start_new_session": True}
     subprocess.Popen([sys.executable, "-m", "clara_playout"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
@@ -59,7 +62,7 @@ class Editions:
             self.engine.on_change()
 
     def state(self) -> list:
-        return [{**{k: e[k] for k in ("id", "name", "port", "own", "start")}, "here": e["id"] == EDITION,
+        return [{**{k: e[k] for k in ("id", "name", "port", "own", "start")}, "watches": bool(e.get("watches")), "here": e["id"] == EDITION,
                  "open": e["id"] == EDITION or bool(self.seen.get(e["id"])), "on_air": bool((self.seen.get(e["id"]) or {}).get("on_air"))} for e in config.editions()]
 
     @staticmethod
@@ -78,7 +81,7 @@ class Editions:
             raise Problem("There is already an edition with this name")
         return name
 
-    def save_edition(self, name: str, id: str = "", own: bool = False, start: bool = None) -> str:
+    def save_edition(self, name: str, id: str = "", own: bool = False, start: bool = None, watches: str = "") -> str:
         """A new one, or another name for one that is there. What database it has is chosen once: the playlist and the carts point to it."""
         rows = config.editions()
         name = self._name(name, rows, id)
@@ -89,6 +92,8 @@ class Editions:
                 raise Problem(f"{MOST} editions is the most")
             taken = {e["port"] for e in rows}
             row = {"id": uuid.uuid4().hex[:8], "port": next(p for p in range(PORTS[0], PORTS[1]) if p not in taken), "own": bool(own), "start": False}
+            if watches:     # the same as on another computer, see watch.py
+                row["watches"] = watches
             rows.append(row)
         row["name"] = name
         if start is not None:
@@ -107,6 +112,8 @@ class Editions:
             raise Problem("The first edition stays")
         if id == EDITION or ask("/alive", port=row["port"]):
             raise Problem(f"{row['name']} is still open. Close its window first")
+        if row.get("watches"):
+            threading.Thread(target=leave, args=(config.read(config.home(id) / "config.json", {}).get("sync", {}),), daemon=True).start()
         config.save_editions([e for e in rows if e["id"] != id])
         shutil.rmtree(config.home(id), ignore_errors=True)
         if not row["own"]:

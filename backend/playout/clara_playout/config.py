@@ -31,7 +31,9 @@ DEFAULTS = {
              "title": "News", "hours": 3, "one": True, "silence": 1.0, "last": "weather", "bed": -16, "sounds": {"open": "", "between": "", "close": ""}, "times": [],
              "parts": [{"id": "news", "name": "News", "words": "", "beds": []}, {"id": "weather", "name": "Weather", "words": "weer, weather", "beds": []}]},
     "players": {"count": 4, "use": [["music", "jingles", "commercials", "news"]] * 4},      # what each player on the page plays, A to D
-    "sync": {"key": "", "name": "", "first": False, "place": "", "led": False},     # another location with the same programme, see sync.py
+    "sync": {"key": "", "name": "", "first": False, "place": "", "led": False, "watch": False, "made": ""},     # another location with the same programme, see sync.py
+    # watch: this one only monitors and records. made: the key was made for that, so there are no other locations. See watch.py
+    "many": False,      # other computers may open this edition to monitor and to record
     "account": "",      # of Clara Frames, that this edition belongs to, see accounts.py
     "remote": {"on": True, "key": "", "id": ""},     # for the page on another computer, see remote.py
     "console": {"kind": "", "host": "", "port": 0, "password": "", "feeds": {}, "starts": False, "stops": False},       # the mixing console, see console.py

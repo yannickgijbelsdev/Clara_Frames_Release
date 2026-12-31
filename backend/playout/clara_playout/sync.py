@@ -47,9 +47,36 @@ LATER = ("clip", "clip_loop", "asset")       # a location with an older version 
 # What changes the programme happens at the location that leads. All the rest is about this computer.
 LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "set_bend", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
           "cart", "give_back", "save_cart", "save_bank", "test_watchdog", "set_rules", "set_warning", "update_media", "remove_media", "set_trim", "save_category", "remove_category", "set_category",
-          "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour", "push_hour", "load_hour",
+          "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour", "push_hour", "load_hour", "record_in_hour",
           "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video",
           "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news"}
+
+
+RECORDS = {"add", "remove", "move", "set_mix", "set_bend", "set_trim", "update_media", "remove_media", "record_in_hour"}      # what a computer that only monitors and records may ask
+DAY = 86400
+ELSEWHERE = "This computer only monitors and records. Do this at the computer that is on air"
+
+
+def only_voice(engine, name: str, args: dict):
+    """A computer that only monitors and records: its voice tracks, and the mix around them. Nothing else changes from there."""
+    def voice(*media):
+        return bool(media) and all(engine.library.get(m)["kind"] == "voice" for m in media)
+
+    def items(*ids):
+        return bool(ids) and all(any(i["id"] == x and i["kind"] == "voice" for i in engine.items) for x in ids)
+    ok = False
+    if name == "add":
+        ok = set(args) <= {"media", "before"} and voice(*args["media"])
+    elif name in ("set_trim", "update_media", "remove_media", "record_in_hour"):
+        ok = voice(args["media"]) and args.get("kind", "voice") == "voice"
+    elif name in ("remove", "move"):
+        ok = items(*(args.get("ids") or [args.get("id")]))
+    elif name in ("set_mix", "set_bend"):
+        with engine.lock:
+            at = next((n for n, i in enumerate(engine.items) if i["id"] == args["id"]), None)
+            ok = at is not None and any(i["kind"] == "voice" for i in engine.items[max(0, at - 1):at + 2])
+    if not ok:
+        raise Problem(ELSEWHERE)
 
 
 class Cloud:
@@ -96,7 +123,9 @@ class Cloud:
             except (ValueError, KeyError, TypeError):
                 detail = ""
             if r.status in (400, 401, 404, 409, 413) and isinstance(detail, str) and detail:
-                raise Problem(detail)
+                problem = Problem(detail)
+                problem.status = r.status
+                raise problem
             raise OSError(f"Clara Frames answered {r.status}")
 
     # -- what only the locations can read
@@ -162,6 +191,14 @@ class Cloud:
         return found.hexdigest()
 
 
+def leave(conf: dict):
+    """An edition that only monitored is removed: the others no longer see it."""
+    try:
+        Cloud(conf["key"]).ask("leave", {"place": conf["place"]}, timeout=5)
+    except (KeyError, OSError, Problem, http.client.HTTPException):
+        pass
+
+
 def file_hash(path: Path, stop=lambda: False) -> str:
     found = hashlib.sha256()
     with open(path, "rb") as f:
@@ -189,6 +226,7 @@ class Sync:
         self.leader, self.places, self.error = None, [], ""
         self._began, self._heard = time.monotonic(), None       # when the cloud answered last
         self._leader_at = None                                  # when it was sure that somebody leads
+        self.allowed = True         # when this one only monitors and records: the other computer agrees
         self._boot, self._seen, self._number = "", {}, 0
         self._sent, self._library_seen = {}, None
         self._ready = False         # it knows the programme, so it can lead
@@ -208,6 +246,19 @@ class Sync:
         return bool(self.cloud)
 
     @property
+    def watch(self) -> bool:
+        """This computer only monitors and records: it never leads, and nothing leaves from here."""
+        return bool(self.conf.get("watch"))
+
+    @property
+    def solo(self) -> bool:
+        """The others only monitor and record. So this one never waits for anybody."""
+        return self.on and bool(self.conf.get("made")) and not self.watch
+
+    def _watches(self, place: str) -> bool:
+        return self.solo or any(p["id"] == place and p.get("watch") for p in self.places)
+
+    @property
     def contact(self) -> bool:
         return self._heard is not None and time.monotonic() - self._heard < LOST
 
@@ -218,7 +269,9 @@ class Sync:
     @property
     def following(self) -> bool:
         """Another location decides what is on air."""
-        if not self.on:
+        if self.watch:
+            return True
+        if not self.on or self.solo:
             return False
         if self._heard is None:     # just started: first hear what the others do
             return time.monotonic() - self._began < LOST
@@ -251,6 +304,12 @@ class Sync:
                     if not isinstance(e, (OSError, Problem, http.client.HTTPException)):
                         log.exception("The sync has a problem")
                     self.error = str(e) if isinstance(e, Problem) else "No connection with Clara Frames" if isinstance(e, (OSError, http.client.HTTPException)) else "Something went wrong. It is tried again"
+                    if self.watch and getattr(e, "status", 0) == 401 and self.allowed:       # it was turned off at the other computer
+                        self.allowed = False
+                        with self.engine.lock:
+                            self.engine.items, self.engine.carts_now = [], ()
+                            self.engine._replan()
+                            self.engine._changed()
                     self.engine.on_change()
                 self._stop.wait(wait)
                 wait = min(wait * 2, 8)
@@ -259,7 +318,9 @@ class Sync:
         self._wake.set()
 
     # -- the settings
-    def join_sync(self, key: str, name: str, first: bool = False):
+    def join_sync(self, key: str, name: str, first: bool = False, made: str = ""):
+        if self.watch:
+            raise Problem("This computer only monitors and records")
         key, name = str(key).strip(), str(name).strip()[:40]
         if not name:
             raise Problem("Give this location a name")
@@ -272,7 +333,7 @@ class Sync:
             raise Problem("Clara Frames cannot be reached. Is there internet?") from None
         if first and any(p["first"] and p["here"] and p["id"] != place for p in found["places"]):
             raise Problem("Another location is already the main location")
-        self.engine.conf["sync"] = {"key": key, "name": name, "first": bool(first), "place": place, "led": False}
+        self.engine.conf["sync"] = {"key": key, "name": name, "first": bool(first), "place": place, "led": False, "watch": False, "made": made}
         config.save(self.engine.conf)
         self._reset()
         self.cloud = cloud
@@ -282,6 +343,8 @@ class Sync:
 
     def leave_sync(self):
         """This location goes on alone, with everything that it has now."""
+        if self.watch:
+            raise Problem("This computer only monitors and records. Remove this edition if you do not need it any more")
         cloud, self.cloud = self.cloud, None
         if cloud:
             try:
@@ -298,11 +361,15 @@ class Sync:
 
     def sync_key(self) -> str:
         """For the next location. It is only shown when somebody asks for it."""
+        if self.watch or self.solo:
+            raise Problem("This key is only for computers that monitor and record. Turn that off first")
         return self.conf["key"]
 
     def take_lead(self):
         if not self.on:
             raise Problem("This location works alone")
+        if self.watch:
+            raise Problem("This computer only monitors and records")
         if not self.contact:
             raise Problem("There is no connection with Clara Frames")
         if not self._ready:
@@ -322,7 +389,7 @@ class Sync:
 
     def _turn(self, cloud, wait=0, docs=None, mail=(), take=False) -> dict:
         conf = self.conf
-        answer = cloud.ask("turn", {"place": conf["place"], "name": conf["name"], "version": __version__, "first": conf["first"], "ready": self._ready or conf["first"],
+        answer = cloud.ask("turn", {"place": conf["place"], "name": conf["name"], "version": __version__, "first": conf["first"], "ready": (self._ready or conf["first"]) and not self.watch, "watch": self.watch,
                                     "leads": conf["led"], "take": take, "sending": self._sending(), "docs": docs or {}, "mail": list(mail),
                                     "have": self._number, "boot": self._boot, "leader": self.leader or "", "wait": wait}, timeout=wait + 12)
         if cloud is self.cloud:
@@ -403,14 +470,14 @@ class Sync:
             live = {"items": [{k: v for k, v in i.items() if k != "letter"} for i in engine.items], "follows": engine.follows, "emergency": engine.emergency, "fed": engine.fed,
                     "ads_fed": engine.ads_fed, "count": engine.count, "action": engine._action, "title": engine.title, "fill": getattr(engine, "_fill", {}),
                     "carts": [[v.key, v.media, v.start, v.end, v.offset, v.env, v.loop, v.role] for v in engine.carts_now if v.end > engine.clock.samples()]}
-            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "dog": {k: engine.conf["watchdog"][k] for k in ("plays", "template")}, "news": engine.news.status if engine.news else None}
+            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "dog": {k: engine.conf["watchdog"][k] for k in ("plays", "template")}, "news": engine.news.status if engine.news else None, "many": engine.conf["many"]}
             live, conf = json.dumps(live), json.dumps(conf)
         parts = {"live": live, "conf": conf}
         version = engine.library.version
         if version != self._library_seen and time.monotonic() - getattr(self, "_library_at", -99) > 2:
             self._library_at = time.monotonic()
             parts["plan"] = json.dumps(engine.library.planning(engine.clock.now() - 86400))
-            parts["library"] = json.dumps([[r[k] for k in ROW] + [Path(r["path"]).suffix.lower()] + [r[k] for k in LATER] for r in engine.library.rows("hash<>'' AND state IN ('ok','away')")])
+            parts["library"] = json.dumps([[r[k] for k in ROW] + [Path(r["path"]).suffix.lower()] + [r[k] for k in LATER] for r in engine.library.rows("state IN ('ok','away')" + ("" if self.solo else " AND hash<>''"))])
             self._library_seen = version
         for key, text in parts.items():
             mark = hashlib.sha256(text.encode()).digest()
@@ -421,6 +488,10 @@ class Sync:
     # -- what the others do with it
     def _use(self, key: str, value):
         engine = self.engine
+        if key == "conf":
+            self.allowed = value.get("many", True)
+        if key == "live" and self.watch and not self.allowed:
+            value = {**value, "items": [], "carts": []}
         if key == "live":
             with engine.lock:
                 letters = {i["id"]: i.get("letter") for i in engine.items}
@@ -449,8 +520,48 @@ class Sync:
     # -- commands for the leader
     def do(self, name: str, args: dict):
         if name in LEADER and self.following:
+            if self.watch:
+                if not self.allowed:
+                    raise Problem("The other computer does not allow this any more")
+                if name not in RECORDS:
+                    raise Problem(ELSEWHERE)
+                only_voice(self.engine, name, args)
+            if name in ("add", "record_in_hour"):
+                self._bring(args["media"] if name == "add" else [args["media"]])
             return self._order(name, args)
         return getattr(self.engine, name)(**args)
+
+    def _bring(self, media: list):
+        """Files that only this computer has go to the leader first, so it knows them."""
+        library, cloud, rows = self.engine.library, self.cloud, []
+        for id in media:
+            if not library.rows("synced=0 AND id=?", id):
+                continue
+            row, ends = library.rows("id=?", id)[0], time.monotonic() + 20
+            while row["state"] not in ("ok", "error") and time.monotonic() < ends:
+                time.sleep(0.05)
+                row = library.rows("id=?", id)[0]
+            if row["state"] != "ok":
+                raise Problem(f"{row['title']}: {row['error'] or 'it is still being read. Try it again'}")
+            if not row["hash"]:
+                library.set(id, hash=file_hash(Path(row["path"])))
+                row = library.rows("id=?", id)[0]
+            rows.append(row)
+        if not rows:
+            return
+        try:
+            there = set(cloud.ask("files/have", {"names": [cloud.name(r["hash"]) for r in rows]})["have"])
+            for row in rows:
+                if cloud.name(row["hash"]) not in there:
+                    cloud.send(Path(row["path"]), cloud.name(row["hash"]))
+                self._stored.add(row["hash"])
+        except (OSError, http.client.HTTPException):
+            raise Problem("There is no connection with Clara Frames. The recording stays in the database here") from None
+        self._order("_files", {"rows": [self._told_row(r) for r in rows]})
+
+    @staticmethod
+    def _told_row(row) -> dict:
+        return {**{k: row[k] for k in ROW}, "suffix": Path(row["path"]).suffix.lower()}
 
     def _order(self, name: str, args: dict):
         if not self._ready or not self.leader:
@@ -485,9 +596,14 @@ class Sync:
         try:
             if not self.leading:
                 raise Problem("Another location leads now. Try again")
+            watches = self._watches(letter["from"])
+            if watches and not self.engine.conf["many"]:
+                raise Problem("The other computer does not allow this any more")
             if data["cmd"] == "_files":
-                self._others_files(data["args"]["rows"])
+                self._others_files([r for r in data["args"]["rows"] if not watches or r["kind"] == "voice"])
             elif data["cmd"] in LEADER:
+                if watches:
+                    only_voice(self.engine, data["cmd"], data["args"])
                 reply["result"] = getattr(self.engine, data["cmd"])(**data["args"])
             else:
                 raise Problem("The other location does not know this. Does it have the same version?")
@@ -504,7 +620,9 @@ class Sync:
     def standby(self, output) -> str:
         """Why this stream does not leave from here now, or nothing."""
         cloud = self.cloud
-        if not cloud:
+        if self.watch:
+            return "This computer only monitors and records"
+        if not cloud or self.solo:
             return ""
         me, stream = self.conf["place"], cloud.name(output.stream)
         mine = output.state == "running"
@@ -531,7 +649,9 @@ class Sync:
         library, stop = self.engine.library, lambda: self._stop.is_set() or self.cloud is not cloud
         if not self.contact:
             return
-        for row in library.rows("hash='' AND state='ok'")[:50]:
+        wanted = self._wanted() if self.solo or self.watch else None        # not the whole database, only what somebody can hear soon
+        new = [r for r in library.rows("hash='' AND state='ok'") if wanted is None or r["id"] in wanted or self.watch]
+        for row in new[:50]:
             path = Path(row["path"])
             try:
                 if path.stat().st_size <= LARGEST:
@@ -541,16 +661,23 @@ class Sync:
                 log.info("%s is not shared: %s", row["title"], e)
             if stop():
                 return
-        if library.rows("hash='' AND state='ok'"):
+        if len(new) > 50:
             self._files_wake.set()
         index, self._index = self._index, None
         if index is not None and not self.leading:
             self._use_index(library, index)
-        self._send_files(cloud, library, stop)
-        self._fetch_files(cloud, library, stop)
+        self._send_files(cloud, library, stop, wanted)
+        self._fetch_files(cloud, library, stop, wanted if self.watch else None)
         if self.leading and time.monotonic() - self._tidied > 86400:
             self._tidied = time.monotonic()
             cloud.ask("files/tidy", {"names": [cloud.name(r["hash"]) for r in library.rows("hash<>''")]}, timeout=60)
+
+    def _wanted(self) -> set:
+        """What is in the playlist, on the carts and in the shows of the next day."""
+        engine, now = self.engine, self.engine.clock.now()
+        with engine.lock:
+            found = {i["media"] for i in engine.items if i.get("media")} | {s["media"] for b in engine.conf["carts"] for s in b["slots"] if s}
+        return found | {i["media"] for p in engine.library.planned(now - DAY / 4, now + DAY) for i in p["items"]}
 
     def _use_index(self, library, index: list):
         """The database becomes the one of the leader. Files that only this location has are kept, and go to the leader."""
@@ -593,8 +720,10 @@ class Sync:
         library._changed()
         self._files_wake.set()
 
-    def _send_files(self, cloud, library, stop):
+    def _send_files(self, cloud, library, stop, wanted=None):
         every = library.rows("hash<>'' AND state='ok'" + ("" if self.leading else " AND synced=0"))
+        if wanted is not None:
+            every = [r for r in every if (r["kind"] == "voice" if self.watch else r["id"] in wanted)]
         rows = [r for r in every if r["hash"] not in self._stored]
         if not rows:
             self.files["up"] = 0
@@ -633,7 +762,7 @@ class Sync:
 
     def _tell_files(self, rows: list):
         """The leader puts them in its database, and that comes back here. Until then it is told again: an answer can get lost, or somebody else leads."""
-        mine = [{**{k: r[k] for k in ROW}, "suffix": Path(r["path"]).suffix.lower()} for r in rows if r["hash"] in self._stored]
+        mine = [self._told_row(r) for r in rows if r["hash"] in self._stored]
         what = self.leader, {r["id"] for r in mine}
         if not mine or not self.following or not self._ready or (what == self._told[0] and time.monotonic() - self._told[1] < 15):
             return
@@ -652,8 +781,8 @@ class Sync:
             return self._order_of[media]
         return 10**6 if engine.library.get(media)["kind"] == "song" else 10**5
 
-    def _fetch_files(self, cloud, library, stop):
-        away = library.rows("state='away'")
+    def _fetch_files(self, cloud, library, stop, wanted=None):
+        away = [r for r in library.rows("state='away' AND hash<>''") if wanted is None or r["id"] in wanted]
         self.files["down"] = len(away)
         if not away:
             return
@@ -686,7 +815,7 @@ class Sync:
         if not self.on:
             return {"on": False}
         me = conf["place"]
-        return {"on": True, "name": conf["name"], "first": conf["first"], "me": me, "leader": self.leader, "leading": self.leading, "following": self.following, "contact": self.contact,
+        return {"on": True, "watch": self.watch, "solo": self.solo, "allowed": self.allowed, "name": conf["name"], "first": conf["first"], "me": me, "leader": self.leader, "leading": self.leading, "following": self.following, "contact": self.contact,
                 "alone": self._heard is not None and not self.leading and not self.following, "error": self.error, "files": dict(self.files),
-                "places": [{"id": p["id"], "name": p["name"], "here": p["here"], "first": p["first"], "version": p["version"], "sending": len(p["sending"]),
+                "places": [{"id": p["id"], "name": p["name"], "here": p["here"], "first": p["first"], "watch": self.solo and p["id"] != me or bool(p.get("watch")), "version": p["version"], "sending": len(p["sending"]),
                             "ago": round(p["ago"])} for p in self.places]}

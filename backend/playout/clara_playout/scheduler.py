@@ -239,6 +239,24 @@ class Scheduler:
             clean.append({"media": i["media"], "linked": bool(i.get("linked", True)), **({"hard": float(hard)} if hard is not None else {})})
         self._save(block, clean)
 
+    def record_in_hour(self, key: str, media: str, before: int = None, next: str = None):
+        """A voice track in a show that is not in the playlist yet. before: the place of what comes after it, and `next` which file that is."""
+        with self.lock:
+            block, row = self._block(key), self.library.get(media)
+            if row["kind"] != "voice":
+                raise Problem("This is not a voice track")
+            with self.engine.lock:
+                if block["start"] <= self.engine.fed:
+                    raise Problem("This show is already in the playlist. Record it on the page On air")
+            planned = self._planned(block)
+            items = list(planned["items"]) if planned else []
+            at = len(items) if before is None else int(before)
+            if before is not None and not (0 <= at < len(items) and items[at]["media"] == next):
+                raise Problem("This show was changed by somebody else. The voice track is in the database, look again where it goes")
+            items.insert(at, {"media": media, "linked": True})
+            self._save(block, items)
+        self.engine.on_change()
+
     def _save(self, block, items):
         seconds, media = 0.0, {}
         for i in items:

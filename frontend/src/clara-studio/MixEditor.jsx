@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Circle, Headphones, Square, ZoomIn, ZoomOut } from "lucide-react";
-import { act, connection, say, upload, useStudio } from "./connection";
+import { ChevronLeft, ChevronRight, Headphones, ZoomIn, ZoomOut } from "lucide-react";
+import { act, connection, say, useStudio } from "./connection";
 import { Btn, Wave, kindName } from "./parts";
+import Recorder from "./Recorder";
 
 const BEFORE = 22; // seconds of the first item in view, before its end
 const VIEW = 40;
@@ -30,41 +31,6 @@ function useWave(item) {
   return wave;
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-
-function Recorder({ before, onDone }) {
-  const [state, setState] = useState("off"); // off, on, busy
-  const [seconds, setSeconds] = useState(0);
-  const recorder = useRef(null);
-  useEffect(() => { if (state !== "on") return undefined; const t0 = Date.now(); const t = setInterval(() => setSeconds((Date.now() - t0) / 1000), 200); return () => clearInterval(t); }, [state]);
-  useEffect(() => () => { const r = recorder.current; if (r?.state === "recording") { r.onstop = null; r.stop(); } r?.stream.getTracks().forEach((t) => t.stop()); }, []);
-  const start = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      const r = new MediaRecorder(stream);
-      const parts = [];
-      recorder.current = r;
-      r.ondataavailable = (e) => parts.push(e.data);
-      r.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        setState("busy");
-        try {
-          const d = new Date();
-          const title = `Voice track ${d.getHours()}.${String(d.getMinutes()).padStart(2, "0")}`;
-          const media = await upload(new File(parts, `${title}.webm`), { kind: "voice" });
-          await connection.send("add", { media: [media], before });
-          say(`${title} is in the playlist`);
-          onDone();
-        } catch (e) { say(e.message, true); }
-        setState("off");
-      };
-      r.start(1000);
-      setSeconds(0);
-      setState("on");
-    } catch (e) { say(e.name === "NotAllowedError" ? "Allow the microphone to record" : "No microphone was found", true); }
-  };
-  return state === "on" ? <Btn onClick={() => recorder.current.stop()}><Square size={13} fill="#e5453a" color="#e5453a" />Stop, {Math.floor(seconds)} s</Btn>
-    : <Btn round={state !== "busy"} aria-label="Record a voice track" title="Record a voice track before the second item" disabled={state === "busy"} onClick={start}><Circle size={15} fill="#e5453a" color="#e5453a" />{state === "busy" && "Saving"}</Btn>;
-}
 
 /** What somebody changes, and saves itself: at once, or a moment after the last key. Also when the panel closes or shows another mix. */
 function useKept(saved, send) {
@@ -238,6 +204,7 @@ function useZoom(low, high, middle, view, setView, busy) {
 }
 
 function Mix({ a, b, busy, view: wanted, setView, nav }) {
+  const { sync } = useStudio();
   const waveA = useWave(a);
   const waveB = useWave(b);
   const planned = a.linked && b.sure ? clamp(a.end - b.at, 0, 60) : 0;
@@ -295,7 +262,7 @@ function Mix({ a, b, busy, view: wanted, setView, nav }) {
         <Btn onClick={() => { saveMix(); bendA[2](); bendB[2](); act("preview_mix", { id: b.id }); }}><Headphones size={17} />Play mix</Btn>
         <span className="set"><span className="dim">Overlap</span><b className="n">{overlap.toFixed(Number.isInteger(Math.round(overlap * 1000) / 100) ? 1 : 2)} s</b></span>
         {(mix || bendA[0].length > 0 || bendB[0].length > 0) && <Btn title="The mix that Clara Studio chooses, and straight lines" onClick={reset}>Reset</Btn>}
-        <span className="r" />{nav}<Recorder key={b.id} before={b.id} onDone={() => {}} /></div>
+        <span className="r" />{nav}<Recorder key={b.id} text={sync?.watch && "Record"} put={(media) => connection.send("add", { media: [media], before: b.id })} /></div>
     </>
   );
 }

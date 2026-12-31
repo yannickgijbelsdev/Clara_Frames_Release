@@ -30,6 +30,7 @@ from .sound import SILENCE, VIDEO
 from .remote import Remote
 from .sync import Sync
 from .updates import Updates
+from .watch import Watch
 
 log = logging.getLogger("playout")
 
@@ -77,6 +78,7 @@ class Engine:
         self.assets = Assets(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
+        self.watch = Watch(self)
         self.updates = Updates(self)
         self.sync = Sync(self)
         self.accounts, self.remote, self.console = Accounts(self), Remote(self), Console(self)
@@ -477,6 +479,8 @@ class Engine:
 
     def set_video(self, on: bool):
         """Pictures are off until somebody turns them on. What was set stays for the next time."""
+        if on and self.sync.watch:
+            raise Problem("This computer only monitors and records")
         with self.lock:
             self.conf["video"] = bool(on)
             config.save(self.conf)
@@ -1112,6 +1116,8 @@ class Engine:
     # -- settings
     def save_output(self, id: str = None, **spec):
         with self.lock:
+            if self.sync.watch and spec.get("kind", "soundcard") != "soundcard":
+                raise Problem("This computer only monitors and records. Streams and pictures leave from the computer that is on air")
             old = next((o for o in self.conf["outputs"] if o["id"] == id), None)
             new = {"id": uuid.uuid4().hex[:8], "name": "Radio", "kind": "soundcard", "device": "", "url": "", "user": "source", "password": "",
                    "format": "mp3", "bitrate": 192, "lead": 0.0, "processing": {}, "on": True, "measured": None, **(old or {})}
@@ -1456,7 +1462,7 @@ class Engine:
 
     # -- the scheduler
     def __getattr__(self, name):
-        if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour", "push_hour", "load_hour") and self.__dict__.get("scheduler"):
+        if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour", "push_hour", "load_hour", "record_in_hour") and self.__dict__.get("scheduler"):
             return getattr(self.scheduler, name)
         if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video") and self.__dict__.get("planner"):
             return getattr(self.planner, name)
@@ -1494,7 +1500,7 @@ class Engine:
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self._templates() and self._watchdog_now, "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
-                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
+                    "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "many": self.conf["many"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
                     "guard": self._guard_state(), "assets": self.assets.state(), "emergency_ready": bool(self._emergency_media())}
 
     def _guard_state(self):

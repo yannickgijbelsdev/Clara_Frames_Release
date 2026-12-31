@@ -22,15 +22,18 @@ from tools import wait, write_wav
 
 BACKEND = Path(__file__).parents[2]
 sys.path.insert(0, str(BACKEND))
+import clara_remote  # noqa: E402
 import clara_sync  # noqa: E402
 
 KEY = sync.PREFIX + "k" * 43
+ANN = {"id": "ann", "name": "Ann", "email": "ann@example.com", "account": "grk", "staff": True, "admin": True, "rights": list(accounts.EVERY)}
 
 
 class Clara:
     """What backend/server.py does with it, without accounts, and with the storage in memory."""
     def __init__(self):
         self.room, self.files, self.down = clara_sync.Room(), {}, False
+        self.programs, self.hash, self.passed = {}, "", []      # to monitor on another computer
         self.loop = asyncio.new_event_loop()
         self.port = None
         up = threading.Event()
@@ -43,6 +46,12 @@ class Clara:
         app.router.add_post("/api/clara-sync/turn", self.turn)
         app.router.add_post("/api/clara-sync/leave", self.leave)
         app.router.add_post("/api/clara-sync/files/{what}", self.ask)
+        app.router.add_post("/api/clara-studio/programs", self.program)
+        app.router.add_post("/api/clara-studio/remote", self.remote)
+        app.router.add_get("/api/clara-studio/computers", self.computers)
+        app.router.add_post("/api/clara-studio/computers/key", self.key)
+        app.router.add_delete("/api/clara-studio/computers/key/{id}", self.no_key)
+        app.router.add_post("/api/clara-studio/computers/{id}/watch", self.watch)
         app.router.add_put("/blob/{name}", self.put)
         app.router.add_get("/blob/{name}", self.get)
         runner = web.AppRunner(app)
@@ -58,15 +67,15 @@ class Clara:
         if self.down:
             return web.Response(status=503)
         if request.path == "/api/clara-studio/me":
-            return web.json_response({"id": "ann", "name": "Ann", "email": "ann@example.com", "account": "grk", "staff": True, "admin": True, "rights": list(accounts.EVERY)})
-        if request.path.startswith("/api/clara-sync") and request.headers.get("Authorization") != "Bearer " + sync.Cloud(KEY).auth:
+            return web.json_response(ANN)
+        if request.path.startswith("/api/clara-sync") and request.headers.get("Authorization") != "Bearer " + sync.Cloud(KEY).auth and hashlib.sha256(request.headers.get("Authorization", "")[7:].encode()).hexdigest() != self.hash:
             return web.json_response({"detail": "This key is no longer valid"}, status=401)
         return await handler(request)
 
     async def turn(self, request):
         b = await request.json()
         self.room.tell(b["place"], b["name"], b["version"], b.get("first", False), b.get("ready", False), b.get("leads", False), b.get("take", False),
-                       b.get("sending", ()), b.get("docs"), b.get("mail", ()))
+                       b.get("sending", ()), b.get("docs"), b.get("mail", ()), b.get("watch", False))
         return web.json_response(await self.room.wait(b["place"], b.get("have", 0), b.get("boot", ""), b.get("leader", ""), b.get("wait", 0)))
 
     async def leave(self, request):
@@ -78,6 +87,32 @@ class Clara:
         if what == "have":
             return web.json_response({"have": [n for n in b["names"] if n in self.files]})
         return web.json_response({"url": f"http://127.0.0.1:{self.port}/blob/{b['name']}"})
+
+    async def program(self, request):
+        id = f"p{len(self.programs)}"
+        self.programs[id] = (await request.json())["name"], clara_remote.Desk()
+        return web.json_response({"id": id, "key": id})
+
+    async def remote(self, request):
+        b, desk = await request.json(), self.programs[request.headers["Authorization"][7:]][1]
+        desk.tell(b["version"], b["now"], b.get("parts") or {}, b.get("answers") or [])
+        return web.json_response(await desk.orders(b["knows"], b["wait"]))
+
+    async def computers(self, _request):
+        return web.json_response([{"id": i, "name": n, "here": d.here} for i, (n, d) in self.programs.items()])
+
+    async def key(self, request):
+        self.hash = (await request.json())["hash"]
+        return web.json_response({"id": "k1"})
+
+    async def no_key(self, _request):
+        self.hash = ""
+        return web.json_response({})
+
+    async def watch(self, request):
+        answer = await self.programs[request.match_info["id"]][1].order(ANN, "let_watch", {"lock": (await request.json())["lock"]})
+        self.passed.append(json.dumps(answer))
+        return web.json_response(answer)
 
     async def put(self, request):
         data = await request.read()
@@ -134,7 +169,7 @@ class Place:
         stream = {**soundcard, "id": "web", "name": name, "kind": "icecast", "device": "", "url": f"http://127.0.0.1:{radio.port}/live", "user": "source", "password": "x"}
         (home / "config.json").write_text(json.dumps({"schedule": "", "outputs": [soundcard, stream]}))
         (home / "editions.json").write_text(json.dumps([{"id": "main", "name": name, "port": port, "own": False, "start": False}]))
-        self.env = {**os.environ, "CLARA_PLAYOUT_HOME": str(home), "CLARA_SYNC_URL": f"http://127.0.0.1:{clara.port}",
+        self.env = {**os.environ, "CLARA_PLAYOUT_HOME": str(home), "CLARA_PLAYOUT_OPENS": "0", "CLARA_SYNC_URL": f"http://127.0.0.1:{clara.port}",
                     "PYTHONPATH": os.pathsep.join([str(BACKEND / "playout"), str(BACKEND / "studio")])}
         self.process, self.session = None, ""
 
@@ -148,7 +183,7 @@ class Place:
             self.process.wait()
 
     def do(self, cmd, **args):
-        first = [("resume", {"session": self.session}) if self.session else ("sign_in_key", {"key": "x"})] if cmd in accounts.NEEDS else []
+        first = [("resume", {"session": self.session}) if self.session else ("sign_in_key", {"key": "x"})] if cmd in accounts.NEEDS or cmd == "computers" else []
         answers, _ = run(self.port, *first, (cmd, args))
         if first:
             self.session = answers[0]["result"]["session"]
@@ -165,17 +200,17 @@ class Place:
     def titles(self):
         return [i["title"] for i in self.state["items"]]
 
-    def add(self, name, seconds, hz):
+    def add(self, name, seconds, hz, kind="song"):
         write_wav(self.home / f"{name}.wav", beep(seconds, hz))
 
         async def go():
             origin = f"http://127.0.0.1:{self.port}"
             async with aiohttp.ClientSession(origin, headers={"Origin": origin}) as s:
-                return (await (await s.post(f"/import?name={name}.wav", data=(self.home / f"{name}.wav").read_bytes())).json())["media"]
+                return (await (await s.post(f"/import?name={name}.wav&kind={kind}", data=(self.home / f"{name}.wav").read_bytes())).json())["media"]
         return asyncio.run(go())
 
-    def rows(self):
-        return {r["title"]: r for r in self.do("search")["rows"]}
+    def rows(self, kind="song"):
+        return {r["title"]: r for r in self.do("search", kind=kind)["rows"]}
 
 
 @pytest.fixture
@@ -280,6 +315,83 @@ def test_without_the_cloud_both_play_on_and_one_sends(two):
     b.do("leave_sync")
     b.do("add_live")
     assert a.titles() == ["one"]
+
+
+@pytest.mark.timeout(300)
+def test_a_second_computer_only_monitors_and_records(two):
+    """"Allow to run Clara Studio on multiple PC's, only for monitoring or records"."""
+    a, b, clara, radio = two
+    one, two_, far = a.add("one", 100, 300), a.add("two", 100, 400), a.add("not planned", 20, 500)
+    wait(lambda: all(r["state"] == "ok" for r in a.rows().values()), 30)
+    a.do("add", media=[one, two_])
+    wait(lambda: not a.refuse("play"))
+    wait(lambda: radio.now == {"Hasselt"}, 30)
+    at = started(a, "one")
+    a.do("set_warning", minutes=3)      # an administrator signs in
+    b.do("switch_output", id="web", on=False)
+    wait(lambda: [c["name"] for c in b.do("computers") if c["here"]] == ["Hasselt"], 20)
+    id = b.do("computers")[0]["id"]
+    with pytest.raises(AssertionError, match="first, on the computer of Hasselt"):
+        b.do("open_here", id=id)
+
+    # It is turned on while it is on air: nobody hears it.
+    a.do("set_many", on=True)
+    assert radio.now == {"Hasselt"} and len([x for x in radio.log if x[0] == "on"]) == 1
+    wait(lambda: a.state["sync"]["leading"])
+    made = b.do("open_here", id=id)
+    c = Place.__new__(Place)
+    c.home, c.port, c.name, c.session, c.process = b.home / "editions" / made["id"], made["port"], "monitor", "", None
+    c.env = {**b.env, "CLARA_PLAYOUT_EDITION": made["id"]}
+    conf = json.loads((c.home / "config.json").read_text())
+    assert [o["kind"] for o in conf["outputs"]] == ["soundcard"]
+    conf["outputs"][0]["device"] = "test"
+    (c.home / "config.json").write_text(json.dumps(conf))
+    try:
+        c.start()
+        assert json.loads((a.home / "config.json").read_text())["sync"]["key"] not in "".join(clara.passed)
+        wait(lambda: c.titles() == ["one", "two"] and c.state["sync"]["watch"], 30)
+        # It hears the same at the same moment, and only gets what it needs.
+        wait(lambda: {t: r["state"] for t, r in c.rows().items()} == {"one": "ok", "two": "ok", "not planned": "away"}, 60)
+        assert started(c, "one") == at and len(clara.files) == 2
+        for cmd, args in (("play", {}), ("clear", {}), ("add", {"media": [far]}), ("remove", {"id": c.state["items"][1]["id"]}), ("set_mode", {"mode": "manual"}), ("save_hour", {"key": "x", "items": []})):
+            assert "only monitors and records" in c.refuse(cmd, **args), cmd
+        with pytest.raises(AssertionError, match="only monitors"):
+            c.do("save_output", name="x", kind="icecast", url="http://127.0.0.1:1/live")
+        with pytest.raises(AssertionError, match="only monitors"):
+            c.do("take_lead")
+        # A voice track of there is heard here.
+        voice = c.add("voice", 5, 700, kind="voice")
+        c.do("add", media=[voice], before=c.state["items"][1]["id"])
+        wait(lambda: a.titles() == c.titles() == ["one", "voice", "two"], 20)
+        wait(lambda: a.rows(kind="voice")["voice"]["state"] == "ok" and a.state["items"][1]["file"] == "ok", 30)
+        c.do("set_mix", id=c.state["items"][1]["id"], overlap=2)
+        wait(lambda: (a.state["items"][1]["mix"] or {}).get("overlap") == 2)
+        # Also in a show that comes later.
+        day = time.strftime("%Y-%m-%d", time.localtime(time.time() + 86400))
+        a.do("save_show", title="Later", start="20:00", end="21:00", date=day)
+        key = next(s["key"] for d in a.do("week")["days"] for s in d["shows"])
+        a.do("save_hour", key=key, items=[{"media": one}, {"media": far}])
+        wait(lambda: any(d["shows"] and d["shows"][0]["count"] == 2 for d in c.do("week")["days"]), 20)
+        c.do("record_in_hour", key=key, media=voice, before=1, next=far)
+        assert [i["title"] for i in a.do("hour", key=key)["items"]] == ["one", "voice", "not planned"]
+        assert "changed by somebody else" in c.refuse("record_in_hour", key=key, media=voice, before=1, next=far)
+        assert "only monitors" in c.refuse("record_in_hour", key=key, media=one)
+        # The one on air is gone for a while. The monitor never takes over, and the first one does not wait when it is back.
+        a.kill()
+        time.sleep(sync.LOST + sync.IDLE + 3)
+        assert not c.state["sync"]["leading"] and not radio.now
+        clara.down = True
+        a.start()
+        wait(lambda: radio.now == {"Hasselt"}, 12)
+        clara.down = False
+        wait(lambda: a.state["sync"]["leading"] and c.state["sync"]["contact"], 40)
+        # Not allowed any more: that computer is quiet.
+        a.do("set_many", on=False)
+        assert radio.now == {"Hasselt"} and not a.state["sync"]["on"]
+        wait(lambda: "no longer valid" in c.state["sync"]["error"], 20)
+        wait(lambda: not c.state["items"], 20)
+    finally:
+        c.kill()
 
 
 def test_a_file_is_told_again_until_the_leader_has_it():
