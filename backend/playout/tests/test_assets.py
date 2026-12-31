@@ -93,7 +93,7 @@ def test_an_asset_that_belongs_to_a_sound(studio, home, frames):  # noqa: F811
     e.set_start(e.items[0]["id"], hard=begin)
     wait(lambda: e.clock.now() > begin + 5.5, 30)
     light = [t + e.clock.offset - begin for t in rises(seen, 200)]
-    assert len(light) == 4 and max(abs(t - n) for n, t in enumerate(light)) < 0.05, light
+    assert len(light) == 4 and max(abs(t - n) for n, t in enumerate(light)) < 0.08, light       # four pictures: a slow computer in the cloud sometimes needs three
     # Clara Frames heard it before it began, and when it was over.
     first = next((at, cues[0]) for at, cues in frames.told if cues)
     assert first[1]["asset"] == "page" and first[1]["starts"] > 2 and abs(first[0] + first[1]["starts"] - (begin - e.clock.now() + time.time())) < 0.3

@@ -327,7 +327,7 @@ def test_a_changed_file_is_refused(tmp_path):
     assert fetch(data) == hashlib.sha256(path.read_bytes()).hexdigest() == sync.file_hash(path)
     (tmp_path / "out.wav").unlink()
     size = sync.PIECE + 28
-    for wrong in (data[:-1], data[:size], data[size:2 * size] + data[:size] + data[2 * size:], data[:100] + b"?" + data[101:]):
+    for wrong in (data[:-1], data[:size], data[size:2 * size] + data[:size] + data[2 * size:], data[:100] + bytes([data[100] ^ 1]) + data[101:]):
         with pytest.raises(OSError):
             fetch(wrong)
         assert not (tmp_path / "out.wav").exists() and not list(tmp_path.glob("*.part"))
