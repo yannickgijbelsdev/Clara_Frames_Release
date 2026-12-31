@@ -1,6 +1,7 @@
 """The page of Clara Studio on this computer, and the way it talks to the engine. Only this computer can connect,
 and in a browser only the page itself and the Clara Frames website."""
 import asyncio
+import faulthandler
 import html
 import json
 import logging
@@ -9,6 +10,7 @@ import re
 import secrets
 import shutil
 import struct
+import time
 import uuid
 from pathlib import Path
 
@@ -26,6 +28,7 @@ SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross
         "Content-Security-Policy": f"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: {ASSETS}; media-src 'self' blob: {ASSETS}; frame-src {ASSETS}; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
 LARGEST = (1 if ON_SERVER else 20) * 2**30
+STUCK = 3.5         # seconds without an answer: then it is noted where every part is, before the supervisor starts it again
 WAITING = 150       # pieces of sound for one page. A connection that is slower than this misses some
 BACK = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Clara Studio</title><meta name="viewport" content="width=device-width"><link rel="icon" href="mark.png"><link rel="stylesheet" href="app.css">
 <style>body{margin:0;background:#141516}</style></head><body><div class="cs"><div class="hello"><img src="mark.png" alt=""><h1>%TITLE%</h1><p class="dim">%TEXT%</p></div></div></body></html>"""
@@ -40,6 +43,26 @@ class Server:
         self.listener = ""      # the page that listens to something before it goes on air
         self.changed = asyncio.Event()
         self.quit = asyncio.Event()
+        self.noted = -60.0      # when it was written down that something stands still
+
+    @staticmethod
+    def _where():
+        """What every thread does now, in engine.txt."""
+        try:
+            faulthandler.dump_traceback(all_threads=True)
+        except (OSError, ValueError, AttributeError, RuntimeError):     # nowhere to write it
+            pass
+
+    async def _note_stuck(self):
+        """When this loop itself stands still nobody can ask it anything, so that is prepared beforehand."""
+        try:
+            while True:
+                faulthandler.dump_traceback_later(STUCK)
+                await asyncio.sleep(1)
+        except (OSError, ValueError, AttributeError, RuntimeError):
+            pass
+        finally:
+            faulthandler.cancel_dump_traceback_later()
 
     def app(self) -> web.Application:
         app = web.Application(client_max_size=1024)
@@ -59,7 +82,7 @@ class Server:
     async def _startup(self, _app):
         loop = asyncio.get_running_loop()
         self.engine.on_change = lambda: loop.call_soon_threadsafe(self.changed.set)
-        self.tasks = [asyncio.create_task(self._send_state()), asyncio.create_task(self._send_meters())]
+        self.tasks = [asyncio.create_task(self._send_state()), asyncio.create_task(self._send_meters()), *([] if ON_SERVER else [asyncio.create_task(self._note_stuck())])]
 
     async def _shutdown(self, _app):
         self.engine.on_change = lambda: None
@@ -98,6 +121,10 @@ class Server:
     async def alive(self, request):
         self._check(request)
         ok = self.engine.alive()
+        if not ok and time.monotonic() - self.noted > 60:
+            self.noted = time.monotonic()
+            log.warning("This part stands still: %s", self.engine.stands_still())
+            self._where()
         state = {"version": __version__, "edition": EDITION, "pages": len(self.clients), "agreed": self.engine.accounts.agreed, "leaving": self.engine.updates.leaving, "ok": ok, "on_air": any(o.state == "running" for o in self.engine.outputs.values()) and
                  any(i.get("started") is not None for i in self.engine.items), "streams": any(o["kind"] == "icecast" and o.get("on", True) for o in self.engine.conf["outputs"])}
         return web.json_response(state, status=200 if ok else 503, headers=SAFE)

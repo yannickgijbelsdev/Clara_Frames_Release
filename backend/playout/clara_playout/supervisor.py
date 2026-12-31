@@ -17,6 +17,8 @@ log = logging.getLogger("playout")
 
 START = 45      # seconds that the engine may need to start
 HANGS = 4       # seconds without an answer
+MISSES = 4      # and so many questions, because a computer that stood still itself (a virtual one during a backup) proves nothing
+STILL = 3       # seconds that one round never takes, unless the computer stood still
 
 
 def ask(path: str, post=False, timeout=1.5, port=PORT):
@@ -35,6 +37,7 @@ class Supervisor:
         self.command = command or [sys.executable, "-m", "clara_playout", "serve"]
         self.process = None
         self.restarts = 0
+        self.why = ""           # why the last one had to go
         self.on_air = False
         self.leaving = False    # an update is installed: the window closes
         self.agreed = 0         # how often somebody came back from signing in in the browser
@@ -51,29 +54,36 @@ class Supervisor:
         out = open(home() / "engine.txt", "ab")     # what is not in the log, such as a crash of a driver
         with out:
             self.process = subprocess.Popen(self.command, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                            env={**os.environ, "PYTHONFAULTHANDLER": "1"}, **flags)
+                                            env={**os.environ, "PYTHONFAULTHANDLER": "1", "CLARA_PLAYOUT_AGAIN": self.why}, **flags)
 
     def _loop(self):
         wait = 0
         while not self._stop.is_set():
             if not ask("/alive", port=self.port):   # else one from before is still on air
                 self._spawn()
-            began = heard = time.monotonic()
-            up = False
+            began = last = time.monotonic()
+            up, silent, missed = False, 0.0, 0
             while not self._stop.wait(0.5):
                 if self.process and self.process.poll() is not None:
+                    self.why = f"It had stopped by itself ({self.process.returncode & 0xFFFFFFFF:#x})"
                     log.warning("The engine stopped with %s", self.process.returncode)
                     break
                 state = ask("/alive", port=self.port)
                 now = time.monotonic()
+                took, last = now - last, now
+                if took > STILL:
+                    log.warning("This computer stood still for about %.0f s", took)
                 if state:
-                    heard, up, self.on_air = now, True, state["on_air"]
+                    silent, missed, up, self.on_air = 0.0, 0, True, state["on_air"]
                     self.agreed = state.get("agreed", 0)
                     self.leaving = state.get("leaving", False)
                     self.ready.set()
-                elif now - heard > (HANGS if up else START):
-                    log.warning("The engine does not answer")
-                    break
+                else:
+                    silent, missed = silent + min(took, STILL), missed + 1
+                    if silent > (HANGS if up else START) and missed >= MISSES:
+                        self.why = f"It gave no answer for {silent:.0f} seconds"
+                        log.warning("The engine does not answer. %s", self.why)
+                        break
             if self._stop.is_set():
                 break
             self._kill()

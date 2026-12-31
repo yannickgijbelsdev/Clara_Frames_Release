@@ -78,6 +78,39 @@ def test_after_a_crash_the_song_goes_on(folder):
     assert guard.ask("/alive") is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot stop a program for a moment")
+@pytest.mark.timeout(120)
+def test_a_computer_that_stands_still_is_no_reason_to_start_again(folder):
+    import signal
+    program = subprocess.Popen([sys.executable, "-m", "clara_playout"], stdout=subprocess.DEVNULL)
+    try:
+        wait(lambda: guard.ask("/alive"), 45)
+        time.sleep(1)
+        engine = int(subprocess.run(["pgrep", "-P", str(program.pid)], capture_output=True, text=True).stdout.split()[0])
+        both = (program.pid, engine)
+        for pid in both:
+            os.kill(pid, signal.SIGSTOP)
+        time.sleep(8)
+        os.kill(program.pid, signal.SIGCONT)
+        time.sleep(2.2)     # one answer stays away
+        os.kill(engine, signal.SIGCONT)
+        time.sleep(4)
+        os.kill(engine, 0)      # still the same one
+        assert guard.ask("/alive")["ok"] and "stood still" in (folder / "window.log").read_text() and "does not answer" not in (folder / "window.log").read_text()
+
+        os.kill(engine, signal.SIGSTOP)     # but one that really hangs goes
+        began = time.monotonic()
+        wait(lambda: any("gave no answer" in x["then"] for x in json.loads((folder / "state.json").read_text())["events"]) if (folder / "state.json").exists() else False, 40)
+        print(f"Again after {time.monotonic() - began:.1f} s")
+    finally:
+        program.send_signal(signal.SIGINT)
+        try:
+            program.wait(20)
+        except subprocess.TimeoutExpired:
+            program.kill()
+    assert guard.ask("/alive") is None
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the window is for Windows")
 @pytest.mark.timeout(150)
 def test_the_window_on_windows(folder):
@@ -124,3 +157,50 @@ def test_the_start_shows_what_it_loads(folder):
     page = starting.page("<GRK>")
     assert "Edition &lt;GRK&gt;" in page and "Version 1." in page and "%EDITION%" not in page
     assert "Edition " not in starting.page("Clara Studio")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="it counts what Windows keeps open")
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("card", ["No such card", ""])
+def test_a_card_that_is_not_there_costs_nothing(card):
+    """A virtual computer often has no sound card: an output then tries again for hours."""
+    from ctypes import wintypes
+
+    from clara_studio.gst import Gst
+
+    from clara_playout import devices
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD), *((n, ctypes.c_size_t) for n in ("peak", "now", "a", "b", "c", "d", "paged", "peak_paged", "own"))]
+    kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.GetProcessHandleCount.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+
+    def used():
+        count, memory = wintypes.DWORD(), Memory(cb=ctypes.sizeof(Memory))
+        me = kernel32.GetCurrentProcess()
+        assert kernel32.GetProcessHandleCount(me, ctypes.byref(count)) and kernel32.K32GetProcessMemoryInfo(me, ctypes.byref(memory), memory.cb)
+        return count.value, memory.own / 2**20
+
+    def attempt():
+        pipeline = Gst.Pipeline.new(None)
+        try:
+            source, sink = Gst.ElementFactory.make("audiotestsrc", None), devices.element(card)
+            pipeline.add(source)
+            pipeline.add(sink)
+            source.link(sink)
+            pipeline.set_state(Gst.State.PLAYING)
+            pipeline.get_bus().timed_pop_filtered(Gst.SECOND // 2, Gst.MessageType.ERROR)
+        except RuntimeError:
+            pass
+        finally:
+            pipeline.set_state(Gst.State.NULL)
+    for _ in range(5):
+        attempt()
+    before = used()
+    for _ in range(40):
+        attempt()
+    after = used()
+    print(f"40 times without a card: {before} -> {after}")
+    assert after[0] - before[0] < 40 and after[1] - before[1] < 20, (before, after)

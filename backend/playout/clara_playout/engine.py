@@ -4,6 +4,7 @@ import copy
 import json
 import logging
 import math
+import os
 import threading
 import time
 import uuid
@@ -109,8 +110,9 @@ class Engine:
         self.editions.start()
         self.updates.start()
         self.scheduler, self.planner, self.news = Scheduler(self), Ads(self), News(self)
-        if any(i.get("started") for i in self.items):
-            self.event("crash", "Clara Studio started again", "It went on where the programme should be")
+        why, playing = os.environ.pop("CLARA_PLAYOUT_AGAIN", ""), any(i.get("started") for i in self.items)
+        if why or playing:
+            self.event("crash", "Clara Studio started again", ". ".join(x for x in (why, "It went on where the programme should be" if playing else "") if x))
         self._warm()
         end = time.monotonic() + 10     # what plays now has to be ready before the first sound
         while time.monotonic() < end and not all(self.library.ready(i["media"]) for i in self.items if i.get("started") and i.get("media")):
@@ -157,8 +159,12 @@ class Engine:
         self._save()
 
     def alive(self) -> bool:
+        return not self.stands_still()
+
+    def stands_still(self) -> str:
+        """Which part did nothing for too long, or nothing."""
         now = time.monotonic()
-        return now - self.beat < 4 and all(now - o.beat < 15 for o in list(self.outputs.values()) if o.state != "stopped")
+        return "the playlist" if now - self.beat >= 4 else next((f"output {o.spec['name']}" for o in list(self.outputs.values()) if o.state != "stopped" and now - o.beat >= 15), "")
 
     # -- outputs
     def _open(self, spec):
