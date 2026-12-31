@@ -162,7 +162,7 @@ function Editor({ id }) {
         </div>
         <div ref={panel} className="xl:sticky xl:top-[88px]">
           <Inspector flow={flow} set={set} selection={selection} onSelect={setSelection} panById={panById} pancartes={pancartes} items={items} onAddToPool={setAdding}
-            sources={sources} sourceValues={sourceValues} flows={flows} scenes={scenes} assets={assets} />
+            sources={sources} sourceValues={sourceValues} flows={flows} scenes={scenes} assets={assets} onScenes={data.reload} />
         </div>
       </div>
 

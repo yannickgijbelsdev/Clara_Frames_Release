@@ -18,8 +18,9 @@ import FlowPanel from "@/components/scene/FlowPanel";
 import VmixButton, { copyText } from "@/components/scene/VmixButton";
 import { injectFontFaces } from "@/lib/fonts";
 import { logoFor, newElement, useBranding } from "@/lib/branding";
-import { uid } from "@/lib/elementDefs";
+import { elementLabel, uid } from "@/lib/elementDefs";
 import { flowOverlayIds } from "@/lib/flow";
+import { spotOf } from "@/lib/layers";
 import { fixScene, itemOf, keepInside, placeNew, sceneProblems, useSafeArea } from "@/lib/safeArea";
 import { SaveState, useAutoSave } from "@/lib/useAutoSave";
 import { useHistory } from "@/lib/useHistory";
@@ -129,6 +130,8 @@ export default function SceneEditor() {
 
   if (!scene) return <AppLayout loading />;
 
+  // The nearest element that lies over this flow.
+  const behind = (pl) => { const el = scene.elements[spotOf(scene.elements, pl.over)]; return el ? elementLabel(el) : ""; };
   const elementUrl = sel && `${BACKEND}/api/public/scene/${scene.public_token}/element/${sel.id}.txt`;
   const listRow = (active) => `w-full flex items-center gap-2 px-3 h-11 rounded-xl border text-left text-sm transition-colors ${active ? "border-brand-300 bg-brand-50/70 ring-1 ring-brand-100" : "border-zinc-100 hover:bg-zinc-50"}`;
 
@@ -145,11 +148,12 @@ export default function SceneEditor() {
         <div className="clara-card p-4 space-y-3 order-2 lg:order-none" data-testid="scene-contents">
           <AddMenu logo={!!logoFor(branding)} onAdd={(type) => addEl(newElement(type, branding))} onAddFlow={addFlow} />
           <div className="space-y-1">
-            {/* Flows always lie on top of the elements, so they come first. */}
+            {/* Flows lie on top of the elements, unless somebody chose another layer. */}
             {placements.map((pl) => (
               <button key={pl.id} type="button" data-testid={`scene-seq-${pl.id}`} onClick={() => selectFlow(pl.id)} className={listRow(pl.id === selFlow?.id)}>
                 <Film className="h-4 w-4 text-brand-600 shrink-0" />
                 <span className={`truncate flex-1 ${pl.enabled === false ? "text-zinc-400" : "text-zinc-700"}`}>{flowCtx.flows[pl.flow_id]?.name || "Choose a flow"}</span>
+                {behind(pl) && <span className="max-w-[45%] truncate text-xs text-zinc-400" title={`Behind ${behind(pl)}`}>Behind {behind(pl)}</span>}
                 {pl.enabled === false && <span className="text-xs text-zinc-400 shrink-0">Off</span>}
               </button>
             ))}
@@ -183,7 +187,7 @@ export default function SceneEditor() {
         </div>
 
         <div className="clara-card p-4 order-3 lg:order-none lg:col-span-2 xl:col-span-1">
-          {selFlow && <FlowPanel placement={selFlow} flows={flows} overlaysById={pancartesById} ctx={flowCtx} onChange={(patch) => updateFlow(selFlow.id, patch)} onDelete={removeSelected} />}
+          {selFlow && <FlowPanel scene={scene} placement={selFlow} flows={flows} overlaysById={pancartesById} ctx={flowCtx} onChange={(patch) => updateFlow(selFlow.id, patch)} onDelete={removeSelected} />}
           {sel && (
             <ElementInspector sel={sel} sources={sources} overlays={overlays} forms={formsList} customFonts={customFonts} allowTiming
               updateProps={updatePart("props")} updateStyle={updatePart("style")} updateEl={updateEl} delEl={removeSelected} onDuplicate={duplicate}

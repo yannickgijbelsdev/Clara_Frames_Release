@@ -2939,6 +2939,7 @@ function applyBackground(host, bg){
   }
 }
 
+var elementNodes={};
 (SCENE.elements||[]).forEach(function(el){
   if(el.hidden) return;
   var ref = buildElementNode(el);
@@ -2948,8 +2949,16 @@ function applyBackground(host, bg){
   if(ref.song) songs.push(ref.song);
   if(ref.timed) timeds.push(ref.timed);
   if(ref.timedEl) timedEls.push(ref.timedEl);
-  stage.appendChild(ref.node);
+  stage.appendChild(ref.node); elementNodes[el.id]=ref.node;
 });
+// A flow lies over the elements in `over` and under the rest, and without it in front of everything. Same rule as frontend/src/lib/layers.js.
+function layerSpot(over){
+  if(!Array.isArray(over)) return null;
+  var els=SCENE.elements||[], spot=0;
+  els.forEach(function(el,i){ if(over.indexOf(el.id)>=0) spot=i+1; });
+  for(;spot<els.length;spot++) if(elementNodes[els[spot].id]) return elementNodes[els[spot].id];
+  return null;
+}
 
 // ---- Flows of pancartes ----
 function renderPancarte(pan, w, h){
@@ -3160,7 +3169,7 @@ var placements = [];
   var cont = document.createElement('div');
   cont.style.position='absolute'; cont.style.left=pl.x+'px'; cont.style.top=pl.y+'px';
   cont.style.width=pl.w+'px'; cont.style.height=pl.h+'px'; cont.style.overflow='hidden';
-  stage.appendChild(cont);
+  stage.insertBefore(cont, layerSpot(pl.over));
   if(pl.enabled===false){ cont.style.display='none'; return; }
 
   var seriesLayer=document.createElement('div');

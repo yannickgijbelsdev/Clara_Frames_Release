@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import { GripVertical } from "lucide-react";
 import { elBoxStyle, ElementContent, animStyle, entranceStyle, flowEntranceStyle, BackgroundLayer } from "@/lib/elementRender";
 import { flowSteps, stepsSeconds } from "@/lib/flow";
+import { spotOf } from "@/lib/layers";
 import { dragTo, itemOf, resizeTo, sceneProblems } from "@/lib/safeArea";
 import PancarteView from "@/components/PancarteView";
 import { SafeAreaGrid } from "@/components/SafeArea";
@@ -206,6 +207,15 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
     ? { background: _bg.color }
     : { backgroundColor: "#0f172a", backgroundImage: "linear-gradient(45deg,#1e293b 25%,transparent 25%),linear-gradient(-45deg,#1e293b 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1e293b 75%),linear-gradient(-45deg,transparent 75%,#1e293b 75%)", backgroundSize: "24px 24px", backgroundPosition: "0 0,0 12px,12px -12px,-12px 0" };
 
+  const region = (pl) => (
+    <FlowRegion key={pl.id} scale={scale} placement={pl} flowData={flowsData[pl.flow_id]} editable={editable}
+      selected={editable && pl.id === selectedFlowId} sourceValues={sourceValues} showFlowPreview={showFlowPreview}
+      onPointerDownRegion={(e, item, mode) => onPointerDown(e, item, mode, "flow")} />
+  );
+  // From back to front, every flow at its own place between the elements.
+  const all = scene.elements || [], at = (n) => (scene.flows || []).filter((pl) => spotOf(all, pl.over) === n).map((pl) => ({ pl }));
+  const layers = [...all.flatMap((el, i) => [...at(i), { el }]), ...at(all.length)];
+
   return (
     <div ref={wrapRef} className="overlay-surface relative w-full" style={{ aspectRatio: `${scene.width} / ${scene.height}` }}>
       <div data-stage=""
@@ -223,7 +233,9 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
         {scene.background?.overlayColor && (scene.background?.overlayOpacity ?? 0) > 0 && (
           <div style={{ position: "absolute", inset: 0, background: scene.background.overlayColor, opacity: scene.background.overlayOpacity, pointerEvents: "none" }} />
         )}
-        {(scene.elements || []).map((el) => {
+        {layers.map((layer) => {
+          if (layer.pl) return region(layer.pl);
+          const el = layer.el;
           if (el.hidden && !editable) return null;
           const selected = editable && el.id === selectedId;
           return (
@@ -246,11 +258,6 @@ export default function SceneCanvas({ scene, editable = false, selectedId, onSel
             <div data-testid="resize-corner" onPointerDown={(e) => onPointerDown(e, selectedEl, "resize")} onClick={(e) => e.stopPropagation()} style={cornerStyle(scale)} />
           </div>
         )}
-        {(scene.flows || []).map((pl) => (
-          <FlowRegion key={pl.id} scale={scale} placement={pl} flowData={flowsData[pl.flow_id]} editable={editable}
-            selected={editable && pl.id === selectedFlowId} sourceValues={sourceValues} showFlowPreview={showFlowPreview}
-            onPointerDownRegion={(e, item, mode) => onPointerDown(e, item, mode, "flow")} />
-        ))}
       </div>
       {editable && safe?.on && <SafeAreaGrid size={scene} safe={safe} problems={sceneProblems(scene, safe.margin)} lines={lines} />}
     </div>

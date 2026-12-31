@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import DuringFields from "@/components/DuringFields";
 import PancarteView from "@/components/PancarteView";
 import { TRANSITIONS, WEEK, flowAfter, hasPart, itemSeconds, slotIds } from "@/lib/flow";
+import FlowLayers from "./FlowLayers";
 import { DURING, KINDS } from "./kinds";
 
 const Field = ({ label, hint, children }) => (
@@ -211,7 +212,7 @@ function PoolForm({ ids, panById, onRemove, onAdd }) {
 }
 
 /** Settings of whatever is selected in the flow; the flow itself when nothing is. */
-export default function Inspector({ flow, set, selection, onSelect, panById, pancartes, items, onAddToPool, sources, sourceValues, flows, scenes, assets }) {
+export default function Inspector({ flow, set, selection, onSelect, panById, pancartes, items, onAddToPool, sources, sourceValues, flows, scenes, assets, onScenes }) {
   const nav = useNavigate();
   const { type, key } = selection || {};
   const trigger = type === "trigger" ? flow.triggers.find((t) => t.id === key) : null;
@@ -266,6 +267,7 @@ export default function Inspector({ flow, set, selection, onSelect, panById, pan
     body = (
       <>
         <Field label="Name"><Input value={flow.name || ""} onChange={(e) => set({ name: e.target.value })} data-testid="flow-name-field" /></Field>
+        <Field label="In front of or behind the elements of the scene"><FlowLayers flowId={flow.id} scenes={scenes} onSaved={onScenes} /></Field>
         <div>
           <label className="flex items-center justify-between gap-3 text-sm text-zinc-700">Button to show and take off<Switch checked={!!flow.button} onCheckedChange={(button) => set({ button })} data-testid="flow-button-field" /></label>
           {flow.button && <p className="mt-1 text-xs text-zinc-500">On the Flows and Operator pages. It shows the first overlay until you press again. Triggers still work next to it.</p>}

@@ -1,3 +1,4 @@
+import LayerPick from "@/components/flow/LayerPick";
 import { Link } from "react-router-dom";
 import { Trash2 } from "lucide-react";
 import { Pick, Toggle } from "@/components/fields";
@@ -6,7 +7,7 @@ import { TriggerChips } from "@/components/flow/TriggerChip";
 import { flowOverlayIds } from "@/lib/flow";
 
 /** Settings of one flow in this scene. The flow itself is edited on its own page. */
-export default function FlowPanel({ placement, flows, overlaysById, ctx, onChange, onDelete }) {
+export default function FlowPanel({ scene, placement, flows, overlaysById, ctx, onChange, onDelete }) {
   const flow = flows.find((f) => f.id === placement.flow_id);
   const overlays = flow ? flowOverlayIds(flow).map((id) => overlaysById[id]).filter(Boolean) : [];
   const off = placement.disabledPancartes || [];
@@ -37,6 +38,9 @@ export default function FlowPanel({ placement, flows, overlaysById, ctx, onChang
           </div>
         </Section>
       )}
+      <Section title="Layer" summary={Array.isArray(placement.over) ? "Behind elements" : "In front"} testId="section-layer">
+        <LayerPick scene={scene} over={placement.over} onChange={(over) => onChange({ over })} />
+      </Section>
       <Section title="Position and size" summary={`${placement.w} × ${placement.h}`} testId="section-position">
         <PositionFields item={placement} onChange={onChange} />
       </Section>
