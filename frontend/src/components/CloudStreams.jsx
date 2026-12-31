@@ -107,6 +107,9 @@ function CloudProcessor({ stream, act, onClose }) {
     onChange={(settings) => act("put", `/cloud/streams/${stream.id}/processing`, settings)} />;
 }
 
+/** How many lines high the page is drawn now. The server lowers it by itself when it can't keep up. */
+const drawnLines = (stream) => Math.round((stream.light ? 720 : parseInt(stream.format, 10)) * (stream.drawn ?? 1));
+
 function StreamCard({ stream, sound, sources, onEdit, onStop, onProcessing, onChange, act }) {
   const [busy, setBusy] = useState(false);
   const [, tick] = useState(0);
@@ -117,7 +120,7 @@ function StreamCard({ stream, sound, sources, onEdit, onStop, onProcessing, onCh
     return () => clearInterval(t);
   }, [live]);
   const [tone, label] = OUTPUT_STATE[stream.state] || OUTPUT_STATE.stopped;
-  const { dest } = stream;
+  const { dest } = stream, lines = parseInt(stream.format, 10);
   const place = dest.kind === "clara" ? `Clara, ${dest.endpoint_name || "video endpoint"}` : (SERVERS.find((s) => s.url === dest.url) || SERVERS[3]).label;
   const note = stream.notes?.[stream.notes.length - 1];
   const start = async () => { setBusy(true); await act("post", `/cloud/streams/${stream.id}/start`); setBusy(false); };
@@ -133,7 +136,7 @@ function StreamCard({ stream, sound, sources, onEdit, onStop, onProcessing, onCh
           <Pill tone={tone} dot live={live}>{label}</Pill>
           <span className="text-[12px] tabular-nums text-zinc-500">{live && stream.since ? duration(stream.since) : ""}</span>
         </div>
-        <div className="text-[12px] text-zinc-500">To {place} · {stream.format.replace("p25", "p")}{live && stream.light ? ", drawn lighter to keep it smooth" : ""}</div>
+        <div className="text-[12px] text-zinc-500">To {place} · {lines}p{live && drawnLines(stream) < lines ? <span data-testid={`cloud-lighter-${stream.id}`}>, now drawn in {drawnLines(stream)}p to keep it smooth</span> : ""}</div>
         <SourceSelect className="max-w-sm" sources={sources} value={sourceId(stream.source)} testId={`cloud-show-${stream.id}`} onChange={(v) => onChange(stream, { source: toSource(v) })} />
         <div className="flex max-w-sm items-center gap-2">
           <OutputVolume className="min-w-0 flex-1" volume={stream.volume} muted={stream.muted} name={stream.name} testId={`cloud-volume-${stream.id}`}
@@ -141,8 +144,8 @@ function StreamCard({ stream, sound, sources, onEdit, onStop, onProcessing, onCh
           <ProcessingButton on={stream.processing.on} onClick={onProcessing} testId={`cloud-processing-${stream.id}`} />
         </div>
         {stream.error && <p className="text-[12px] text-rose-600" data-testid={`cloud-error-${stream.id}`}>{stream.error}.{stream.on ? " It keeps trying." : ""}</p>}
-        {live && stream.fps != null && stream.fps < 18 && (
-          <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. {stream.light || stream.format !== "1080p25" ? "Choose something calmer, or broadcast it from a computer with a graphics card." : "Press Stop and Start, then the server draws it lighter."}</p>
+        {live && stream.fps != null && stream.fps < 18 && (stream.drawn ?? 1) <= 0.5 && (
+          <p className="text-[12px] text-rose-600" data-testid={`cloud-heavy-${stream.id}`}>This is too heavy for the server: about {Math.max(1, Math.round(stream.fps))} instead of 25 pictures per second. It already draws it as light as it can. Choose something calmer, or broadcast it from a computer with a graphics card.</p>
         )}
         {live && stream.plain && <p className="text-[12px] text-rose-600">The sound processing and the volume do not work now. The sound goes out as it is. Press Stop and Start to try again.</p>}
         {!stream.error && note && <p className="text-[12px] text-amber-700">{new Date(note.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: {note.text}</p>}

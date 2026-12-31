@@ -6446,7 +6446,7 @@ def _cloud_view(doc: dict) -> dict:
     if doc.get("on"):
         out.update(state="starting", error="")
         if running:
-            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps, light=running.light, plain=running.plain)
+            out.update(state=running.state, error=running.error if running.state != "running" else "", since=running.live_since, cpu=running.cpu, fps=running.fps, light=running.light, drawn=running.drawn, plain=running.plain)
     return out
 
 async def _my_broadcast(sid: str, user: dict) -> dict:
@@ -6692,14 +6692,29 @@ async def cloud_add_clara_endpoint(body: CloudClaraInput, user: dict = Depends(a
 # ---- The page that the browser on the server shows ----
 CLOUD_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
-iframe{position:absolute;border:0;background:transparent}
+iframe{position:absolute;border:0;transform-origin:0 0;background:transparent}
 </style></head><body><script>
-var frame=null, shown='', sound=null, playing='';
+var frame=null, shown='', sound=null, playing='', last=null;
+// How large the page draws itself. When it stays under 25 pictures a second it draws smaller, and the browser enlarges that:
+// drawn pictures get a little softer, texts stay sharp, and the broadcast goes on. It comes back when there is enough room.
+var SIZES=[1,0.75,0.5], size=0, slow=0, roomy=0, patience=60, raised=-1e9, calm=performance.now()+20000;
+function judge(rate, t){
+  if(t<calm) return;
+  slow=rate<27?slow+1:0; roomy=rate>=45?roomy+1:0;
+  if(slow>=2 && size<SIZES.length-1){
+    if(t-raised<120000) patience=Math.min(patience*2,1800);  // it was too early to go back up
+    resize(size+1, t);
+  } else if(size && roomy*4>=patience){ raised=t; resize(size-1, t); }
+}
+function resize(to, t){ size=to; slow=roomy=0; calm=t+5000; if(last) place(last); }
 function place(now){
+  last=now;
   if(!frame) return;
   var s=Math.min(innerWidth/now.width, innerHeight/now.height);
   frame.style.width=now.width+'px'; frame.style.height=now.height+'px';
-  frame.style.left=(innerWidth/s-now.width)/2+'px'; frame.style.top=(innerHeight/s-now.height)/2+'px';
+  var q=SIZES[size]; s*=q;
+  frame.style.left=(innerWidth/s-now.width/q)/2+'px'; frame.style.top=(innerHeight/s-now.height/q)/2+'px';
+  frame.style.transform=q<1?'scale('+1/q+')':'';
   // Not transform: then the page draws itself in its full size first, and that is most of the work without a graphics card.
   frame.style.zoom=s;
 }
@@ -6707,7 +6722,7 @@ function show(now){
   document.body.style.background=now.background;
   if(shown!==now.src){
     // The old one stays until the new one is there.
-    shown=now.src;
+    shown=now.src; calm=performance.now()+20000; slow=0;
     var old=frame, next=document.createElement('iframe');
     next.allow='autoplay; encrypted-media';
     next.onload=function(){
@@ -6732,7 +6747,7 @@ function listen(){
 var drawn=0, counted=performance.now(), fps='';
 (function draw(){ drawn++; requestAnimationFrame(draw); })();
 function ask(){
-  var t=performance.now(); if(t-counted>4000){ fps='?fps='+(drawn*1000/(t-counted)).toFixed(1); drawn=0; counted=t; }
+  var t=performance.now(); if(t-counted>4000){ var rate=drawn*1000/(t-counted); drawn=0; counted=t; judge(rate,t); fps='?fps='+rate.toFixed(1)+'&size='+SIZES[size]; }
   fetch(location.pathname+'/now'+fps,{cache:'no-store'}).then(function(r){ return r.ok?r.json():null; }).then(function(now){ if(now) show(now); })
     .catch(function(){}).then(function(){ setTimeout(ask,1000); });
 }
@@ -6758,10 +6773,10 @@ async def public_cloud_page(token: str):
     return HTMLResponse(CLOUD_HTML, headers=OVERLAY_HEADERS)
 
 @api_router.get("/public/cloud/{token}/now")
-async def public_cloud_now(token: str, fps: Optional[float] = Query(None, ge=0, le=1000)):
+async def public_cloud_now(token: str, fps: Optional[float] = Query(None, ge=0, le=1000), size: float = Query(1, ge=0.1, le=1)):
     doc = await _cloud_by_token(token)
     if running := cloud.TRIAL if doc["id"] == "trial" else BROADCASTS.get(doc["id"]):
-        running.seen, running.fps = time.monotonic(), fps
+        running.seen, running.fps, running.drawn = time.monotonic(), fps, size
     if doc["id"] == "trial":
         return {"src": f"/api/public/cloud/{token}/video", "width": 1920, "height": 1080, "background": "#000000", "sound": ""}
     kind = doc["source"]["kind"]

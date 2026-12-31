@@ -205,6 +205,7 @@ class Broadcast:
         self.levels = deque(maxlen=20)  # (number, dB left, dB right), ten a second
         self.heard = 0                  # when the last one came
         self.light = False              # drawn at LIGHT_SIZE, because the page is heavy
+        self.drawn = 1                  # the part of its size that the page draws now. It lowers this itself, see CLOUD_HTML
         self.dropped = self.sent = 0
         self.seen = time.monotonic()    # the last sign of life from the page
         self.folder = None

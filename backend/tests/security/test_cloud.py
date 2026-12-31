@@ -7,7 +7,7 @@ import server
 class FakeBroadcast:
     def __init__(self, spec, page, key):
         self.spec, self.page, self.key = spec, page, key
-        self.state, self.error, self.live_since, self.cpu, self.fps, self.light, self.plain = "starting", "", None, 0, None, False, False
+        self.state, self.error, self.live_since, self.cpu, self.fps, self.light, self.drawn, self.plain = "starting", "", None, 0, None, False, 1, False
         self.stopped, self.volume, self.processed = False, None, [(1, {"lufs": -16.0})]
 
     def set_sound(self, processing=None, volume=None):
@@ -92,9 +92,9 @@ def test_from_start_to_stop(api, victim, monkeypatch):
     assert running.key == "top-secret" and running.page == "https://testserver" + page
     now = api.session().get(page + "/now").json()
     assert now["src"].startswith("/api/public/scene/") and (now["width"], now["height"]) == (1920, 1080)
-    api.session().get(page + "/now?fps=3.5")
+    api.session().get(page + "/now?fps=3.5&size=0.5")
     shown = victim.get("/api/cloud").json()["streams"][0]
-    assert shown["state"] == "running" and shown["fps"] == 3.5
+    assert shown["state"] == "running" and shown["fps"] == 3.5 and shown["drawn"] == 0.5
     # What it shows can change on air, where it goes can't.
     other = make(victim, key=None, background="#112233")
     assert victim.put(f"/api/cloud/streams/{sid}", json=other).status_code == 200
