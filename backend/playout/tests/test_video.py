@@ -281,3 +281,45 @@ def test_a_real_screen(studio, home):  # noqa: F811
     ctypes.windll.user32.PostMessageW(window, 0x10, 0, 0)
     wait(lambda: out.state == "stopped" and not out.spec["on"], 15)
     wait(lambda: not ctypes.windll.user32.FindWindowW("ClaraStudioPicture", None), 10)
+
+
+@pytest.mark.timeout(90)
+def test_a_video_that_belongs_to_a_sound(studio, home):  # noqa: F811
+    film(home / "toth.mov", seconds=3)
+    write_wav(home / "jingle.wav", beep(3, 440))
+    write_wav(home / "song.wav", beep(10, 440))
+    e = studio()
+    e.set_video(True)
+    seen = []
+    e.on_test_picture = lambda _output, at, light: seen.append((at, light))
+    clip, song = add(e, home / "toth.mov", home / "song.wav")
+    jingle, = add(e, home / "jingle.wav", kind="jingle")
+    with pytest.raises(Problem, match="Choose a video"):
+        e.update_media(jingle, clip=song)
+    e.update_media(jingle, clip=clip)
+    assert clip in e.never()        # a template never plays it on its own
+    id = e.save_output(name="Screen", kind="video", screen="test", still=jpeg(120))
+    wait(lambda: e.outputs[id].state == "running")
+    e.add([song, jingle, song])
+    warm(e)
+    begin = e.clock.now() + 3
+    e.set_start(e.items[1]["id"], hard=begin)
+    e.play()
+    wait(lambda: e.clock.now() > begin + 5, 30)
+    light = [t + e.clock.offset - begin for t in rises(seen, 225)]
+    assert len(light) == 3 and max(abs(t - n) for n, t in enumerate(light)) < 0.04, light       # with the jingle, to the picture
+    assert e.state()["items"][0]["title"] == "song" and 100 < seen[-1][1] < 140         # a song without a video: the picture for music
+    # On a song it can go round and round, or only once.
+    e.update_media(song, clip=clip, clip_loop=True)
+    e.clear()
+    e.add([song])
+    warm(e)
+    e.play()
+    start = wait(lambda: e.items[-1].get("started")) / RATE
+    wait(lambda: e.clock.now() > start + 8, 20)
+    light = [t + e.clock.offset - start for t in rises(seen, 225) if t + e.clock.offset > start - 0.1]
+    assert len(light) >= 8 and max(abs(t - n) for n, t in enumerate(light[:8])) < 0.15, light
+    e.update_media(song, clip_loop=False)
+    wait(lambda: 100 < seen[-1][1] < 140, 5)
+    e.remove_media(clip)
+    assert e.library.get(song)["clip"] == ""

@@ -377,7 +377,7 @@ class Picture:
         while len(self.cues) > 1 and self.cues[1]["from"] <= at + 1e-6:
             self.cues.pop(0)
         cue = self.cues[0] if self.cues and self.cues[0]["from"] <= at + 1e-6 else None
-        if cue and cue["film"]:
+        if cue and cue["film"] and not at - cue.get("zero", 0) > cue.get("until", 1e9):
             place = at - cue.get("zero", 0)
             if cue.get("loop"):
                 place = cue["start"] + (place - cue["start"]) % cue["loop"]
@@ -386,7 +386,7 @@ class Picture:
                 film.close()
                 film = None
             if not film:
-                film = self.films[cue["film"]] = self._open(cue, max(0.0, place + 0.3 if at - cue["from"] > 0.5 else place))
+                film = self.films[cue["film"]] = self._open(cue, max(0.0, place + 0.3 if at - cue["from"] > 0.5 and place > 0.1 else place))
             found = film.picture(place, 0.25 / self.fps)
             if found or (not film.failed and at - cue["from"] < HOLD):
                 return found or self._last

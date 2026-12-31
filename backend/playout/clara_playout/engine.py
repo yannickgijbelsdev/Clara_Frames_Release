@@ -393,9 +393,9 @@ class Engine:
         return getattr(self, "_fill", {})
 
     def never(self) -> set:
-        """Sounds that only belong to commercials or the news."""
+        """Sounds that only belong to commercials or the news, and videos that belong to a sound."""
         news = self.conf["news"]
-        return {*self.conf["ads"]["sounds"].values(), *news["sounds"].values(), *(b for p in news["parts"] for b in p["beds"])}
+        return {*self.conf["ads"]["sounds"].values(), *news["sounds"].values(), *(b for p in news["parts"] for b in p["beds"]), *self.library.clips()}
 
     def _warm(self):
         """Everything that can be needed soon is in memory: the next items, the carts, a filler and the emergency music."""
@@ -1502,7 +1502,7 @@ class Engine:
                 cache.clear()
             try:
                 row = self.library.get(media)
-                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1), "film": Path(row["path"]).suffix.lower() in VIDEO}
+                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1), "film": Path(row["path"]).suffix.lower() in VIDEO or bool(row["clip"])}
             except Problem:
                 cache[key] = {"title": "File is gone", "seconds": 0}
         return cache[key]

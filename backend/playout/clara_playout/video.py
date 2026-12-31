@@ -137,17 +137,24 @@ class VideoOutput(Output):
 
     # -- what has to be seen
     def _film(self, media):
-        """The path of a file with pictures, or None."""
+        """(path, None) of a file with pictures, (path, its seconds, whether it repeats) of the video that belongs to a sound, or None."""
         library = self.engine.library
         if self._files[0] != library.version:
             self._files = (library.version, {})
         known = self._files[1]
         if media not in known:
+            found = None
             try:
-                path = library.get(media)["path"]
+                row = library.get(media)
+                if Path(row["path"]).suffix.lower() in VIDEO:
+                    found = row["path"], None, False
+                elif row["clip"]:
+                    clip = library.get(row["clip"])
+                    if clip["state"] == "ok" and Path(clip["path"]).suffix.lower() in VIDEO:
+                        found = clip["path"], clip["seconds"], bool(row["clip_loop"])
             except Problem:
-                path = ""
-            known[media] = path if Path(path).suffix.lower() in VIDEO else None
+                pass
+            known[media] = found
         return known[media]
 
     def _block(self, offset):
@@ -161,8 +168,13 @@ class VideoOutput(Output):
             voice = None
         cue = {"film": None}
         if voice:
-            cue = {"film": f"{voice.key}@{voice.offset}", "path": self._film(voice.media), "zero": round((voice.start - voice.offset - self.head.lead) / RATE - offset, 5)}
-            if voice.loop:
+            path, seconds, again = self._film(voice.media)
+            cue = {"film": f"{voice.key}@{voice.offset}", "path": path, "zero": round((voice.start - voice.offset - self.head.lead) / RATE - offset, 5)}
+            if seconds and again:
+                cue |= {"loop": seconds, "start": 0}
+            elif seconds and not voice.loop:
+                cue |= {"until": seconds + 2}       # a bit shorter than the sound: the last picture stays. Much shorter: then the one for music
+            elif voice.loop:
                 cue |= {"loop": voice.loop / RATE, "start": voice.offset / RATE}
         elif always or now:
             cue = live(always or now[1])
@@ -171,6 +183,10 @@ class VideoOutput(Output):
             begin = max(first, voice.start if voice else now[2] if now and not always else first)
             self._child.tell({"cue": {**cue, "from": (begin - self.head.lead) / RATE - offset}})
         return out
+
+    def _place(self, media, at: float) -> float:
+        _path, seconds, again = self._film(media)
+        return at % seconds if seconds and again else at
 
     def _hint(self):
         """Which files are needed soon, so that their first picture is ready."""
@@ -181,11 +197,11 @@ class VideoOutput(Output):
             for i in waiting:
                 if self._film(i["media"]):
                     at = samples(i["cue_in"] + (i.get("offset") or 0.0))
-                    soon.append({"film": f"{i['id']}@{at}", "path": self._film(i["media"]), "at": at / RATE})
+                    soon.append({"film": f"{i['id']}@{at}", "path": self._film(i["media"])[0], "at": self._place(i["media"], at / RATE)})
         if self.spec.get("shows"):
             soon.insert(0, live(self.spec["shows"]))
         for v in [v for v in self.head.plan.voices if v.role != "item" and v.start > here and v.start < here + 60 * RATE and self._film(v.media)][:1]:
-            soon.insert(0, {"film": f"{v.key}@{v.offset}", "path": self._film(v.media), "at": v.offset / RATE})
+            soon.insert(0, {"film": f"{v.key}@{v.offset}", "path": self._film(v.media)[0], "at": self._place(v.media, v.offset / RATE)})
         soon = soon[:3]
         if soon != self._soon:
             self._soon = soon

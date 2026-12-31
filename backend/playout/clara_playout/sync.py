@@ -43,6 +43,7 @@ PIECE = 4 * 2**20       # files are encrypted in pieces
 LARGEST = 5 * 2**30 - 2**20
 CONF = ("mode", "carts", "templates", "schedule", "ads", "news", "rules", "warn")
 ROW = ("id", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs", "added", "owner", "hash")
+LATER = ("clip", "clip_loop")       # a location with an older version does not tell these
 # What changes the programme happens at the location that leads. All the rest is about this computer.
 LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "set_bend", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
           "cart", "give_back", "save_cart", "save_bank", "test_watchdog", "set_rules", "set_warning", "update_media", "remove_media", "set_trim", "save_category", "remove_category", "set_category",
@@ -409,7 +410,7 @@ class Sync:
         if version != self._library_seen and time.monotonic() - getattr(self, "_library_at", -99) > 2:
             self._library_at = time.monotonic()
             parts["plan"] = json.dumps(engine.library.planning(engine.clock.now() - 86400))
-            parts["library"] = json.dumps([[r[k] for k in ROW] + [Path(r["path"]).suffix.lower()] for r in engine.library.rows("hash<>'' AND state IN ('ok','away')")])
+            parts["library"] = json.dumps([[r[k] for k in ROW] + [Path(r["path"]).suffix.lower()] + [r[k] for k in LATER] for r in engine.library.rows("hash<>'' AND state IN ('ok','away')")])
             self._library_seen = version
         for key, text in parts.items():
             mark = hashlib.sha256(text.encode()).digest()
@@ -442,7 +443,7 @@ class Sync:
             engine.library.set_planning(value, engine.clock.now() - 86400)
             engine.library._changed()
         elif key == "library":
-            self._index = [dict(zip((*ROW, "suffix"), r)) for r in value]
+            self._index = [dict(zip((*ROW, "suffix", *LATER), r)) for r in value]
             self._files_wake.set()
 
     # -- commands for the leader
@@ -566,13 +567,13 @@ class Sync:
         for r in gone:
             library.remove(r["id"])
         for row in index:
-            old, new = mine.get(row["id"]), {k: row[k] for k in ROW}
+            old, new = mine.get(row["id"]), {k: row[k] for k in (*ROW, *LATER) if k in row}
             if not old and row["hash"] in same:
                 old = same.pop(row["hash"])
                 library.rename(old["id"], row["id"])
             if not old:
                 library.put({**new, "path": str(self._path(row)), "state": "away", "synced": 1})
-            elif old["synced"] and all(old[k] == new[k] for k in ROW):
+            elif old["synced"] and all(old[k] == v for k, v in new.items()):
                 continue
             else:
                 library.set(row["id"], **{k: v for k, v in new.items() if k != "id"}, synced=1)

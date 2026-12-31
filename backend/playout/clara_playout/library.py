@@ -20,9 +20,9 @@ log = logging.getLogger("playout")
 
 KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency", "news")
 FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs",
-          "added", "played", "state", "error")
+          "added", "played", "state", "error", "clip", "clip_loop")      # clip: the video that is seen while this sounds
 CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
-          "intro": float, "gain": float}
+          "intro": float, "gain": float, "clip": str, "clip_loop": lambda v: int(bool(v))}
 TRIM = 12               # dB louder or softer at most
 KEEP = (4 if WEB else 40) * 2**30       # bytes of decoded sound at most
 LATER = 5               # urgency of a file that only has to be read once, see prepare
@@ -55,7 +55,7 @@ class Library:
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA {self.shared}.journal_mode=WAL; PRAGMA {self.shared}.synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
-              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0);
+              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0, clip TEXT DEFAULT '', clip_loop INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS {self.shared}.categories (kind TEXT, name TEXT COLLATE NOCASE, moved TEXT, PRIMARY KEY (kind, name));
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
@@ -64,7 +64,7 @@ class Library:
             CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
         """)
         have = {r["name"] for r in self._all(f"PRAGMA {self.shared}.table_info(media)")}
-        for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0")):       # not in the first version
+        for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0"), ("clip", "TEXT DEFAULT ''"), ("clip_loop", "INTEGER DEFAULT 0")):       # not in the first version
             if name not in have:
                 self._do(f"ALTER TABLE {self.shared}.media ADD COLUMN {name} {kind}")
         self._sounds = OrderedDict()    # media id -> samples, the ones that play soon
@@ -261,6 +261,8 @@ class Library:
         if new.get("kind", "song") not in KINDS:
             raise Problem("Unknown kind")
         both = {**old, **new}
+        if new.get("clip") and (new["clip"] == media or not self.film(new["clip"])):
+            raise Problem("Choose a video")
         if new.get("category"):
             new["category"] = self._known(both["kind"], new["category"]) or new["category"][:60]
         if old["seconds"] and not 0 <= both["cue_in"] < both["next"] <= both["cue_out"] <= old["seconds"] + 0.01:
@@ -269,6 +271,17 @@ class Library:
             self._do(f"UPDATE media SET {','.join(k + '=?' for k in new)} WHERE id=?", *new.values(), media)
             self._changed()
         return self.get(media)
+
+    def film(self, media: str) -> bool:
+        """Is this a file with pictures?"""
+        try:
+            return Path(self.get(media)["path"]).suffix.lower() in sound.VIDEO
+        except Problem:
+            return False
+
+    def clips(self) -> set:
+        """The videos that belong to a sound."""
+        return {r["clip"] for r in self._all("SELECT DISTINCT clip FROM media WHERE clip<>''")}
 
     def set_trim(self, media: str, trim: float) -> dict:
         """Louder or softer than it was made by itself, in dB. The file does not change. `gain` is both together."""
@@ -282,6 +295,7 @@ class Library:
     def remove(self, media: str):
         row = self.get(media)
         self._do("DELETE FROM media WHERE id=?", media)
+        self._do("UPDATE media SET clip='' WHERE clip=?", media)
         self._sounds.pop(media, None)
         try:
             self._pcm(media).unlink(missing_ok=True)
@@ -465,6 +479,7 @@ class Library:
     def rename(self, old: str, new: str):
         """The same file is known under another id at the other location."""
         self._do("UPDATE media SET id=? WHERE id=?", new, old)
+        self._do("UPDATE media SET clip=? WHERE clip=?", new, old)
         self._sounds.pop(old, None)
         try:
             self._pcm(old).replace(self._pcm(new))
