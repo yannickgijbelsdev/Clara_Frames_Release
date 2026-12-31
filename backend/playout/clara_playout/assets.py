@@ -43,6 +43,7 @@ class Assets:
         self._stop = threading.Event()
         self._known = (None, {})        # (version of the database, media -> its asset)
         self._told, self._told_at = [], 0.0
+        self._waits, self._shown, self._over_here = {}, {}, set()       # per cue: how much later it begins and ends for who listens, see _seen
 
     def start(self):
         for run, pause in ((self._tell, 0.2), (self._make, 1)):
@@ -104,27 +105,55 @@ class Assets:
         return self.engine.conf["ads"].get("video") or {}
 
     # -- the scenes of Clara Frames
+    @property
+    def late(self) -> int:
+        """How many samples later listeners hear what somebody starts by hand: a stream cannot send that beforehand."""
+        engine = self.engine
+        on = [o.spec for o in list(engine.outputs.values()) if o.stream and o.spec["kind"] == "icecast" and o.state == "running"]
+        return max((round(float(s.get("lead") or 0) * RATE) for s in on), default=0)
+
+    def _seen(self, id, asset, start, begin, end, joins, action, now) -> tuple:
+        """From when until when it is seen. `begin`: where the asset itself begins, `start`: where its sound does."""
+        late, near = self.late, round(0.3 * RATE)
+        if id not in self._waits:       # what starts by itself is on time everywhere, a press on a button or a cart is not
+            self._waits[id] = [late if joins is None or action and abs(action[1] - start) < near and not any(abs(j - start) < 2 for j in joins) else 0] * 2
+        wait = self._waits[id]
+        if joins and any(start < j <= end + near for j in joins):
+            wait[1] = 0                 # the next one starts by itself: there the stream is on time again
+        elif action and start + near < action[1] <= end + 2 * near and action[1] > now - RATE:
+            wait[1] = late              # somebody ended it, and listeners hear that later
+        return begin + wait[0], end + wait[1]
+
     def _cues(self) -> list:
         engine = self.engine
-        now, found = engine.clock.samples(), []
+        now, found = engine.clock.samples(), {}
         with engine.lock:
-            voices = [*engine.plan.voices, *engine.carts_now]
+            plan, carts = engine.plan, list(engine.carts_now)
         over, blocks = self.block(), {}
-        for v in voices:
-            if v.block and over and v.end > now:
+        for v in plan.voices:
+            if v.block and over:
                 start, end = blocks.get(v.block, (v.start, 0))
                 blocks[v.block] = min(start, v.start), max(end, v.end)
-        for (key, began), (start, end) in sorted(blocks.items(), key=lambda b: b[1]):
-            if start <= now + AHEAD * RATE:
-                found.append({"id": f"{key}@{began}"[-80:], "asset": over["id"], "starts": round((began - now) / RATE, 3), "ends": round((end - now) / RATE, 3), "loop": over["loop"], "under": bool(over.get("under")), "from": began, "to": end})
-        for v in sorted(voices, key=lambda v: v.start):
-            if v.block and over:
+        for (key, began), (start, end) in blocks.items():
+            found[f"{key}@{began}"[-80:]] = (over, min(start, began), began, end, plan.joins)
+        for v in [*plan.voices, *carts]:
+            if not (v.block and over) and (asset := self.of(v.media)):
+                found[f"{v.key}@{v.start - v.offset}"[-80:]] = (asset, v.start, v.start - v.offset, v.end, None if v in carts else plan.joins)
+        cues = {}
+        for id, (asset, start, begin, end, joins) in found.items():
+            if start > now + AHEAD * RATE or end <= now and id not in self._shown:
                 continue
-            if v.start > now + AHEAD * RATE or v.end <= now or not (asset := self.of(v.media)):
-                continue
-            ends = (v.end - now) / RATE
-            found.append({"id": f"{v.key}@{v.start - v.offset}"[-80:], "asset": asset["id"], "starts": round((v.start - v.offset - now) / RATE, 3), "ends": round(BLIND if ends > 86400 else ends, 3), "loop": asset["loop"], "under": bool(asset.get("under")), "from": v.start, "to": v.end})
-        return found[:20]
+            begin, end = self._seen(id, asset, start, begin, end, joins, plan.action, now)
+            cues[id] = {"id": id, "asset": asset["id"], "loop": bool(asset.get("loop")), "under": bool(asset.get("under")), "from": begin, "to": end}
+        for id, cue in self._shown.items():     # it is over here, but not yet for who listens
+            if id not in found and cue["to"] > now and cue["from"] - self._waits[id][0] <= now:     # one that never began is simply gone
+                cues[id] = {**cue, "to": min(cue["to"], now + self._waits[id][1]) if id not in self._over_here else cue["to"]}
+                self._over_here.add(id)
+        self._shown = {id: c for id, c in cues.items() if c["to"] > now}
+        self._waits = {id: w for id, w in self._waits.items() if id in found or id in self._shown}
+        self._over_here &= set(self._shown)
+        rows = sorted(self._shown.values(), key=lambda c: c["from"])[:20]
+        return [{**c, "starts": round((c["from"] - now) / RATE, 3), "ends": round(BLIND if c["to"] - now > 86400 * RATE else (c["to"] - now) / RATE, 3)} for c in rows]
 
     def _tell(self):
         key = self.key

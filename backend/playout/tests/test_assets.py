@@ -175,3 +175,44 @@ def test_one_asset_over_a_whole_block_of_commercials(studio, home, frames):  # n
     e.library.set(clip, added=0)
     wait(lambda: not e.library.rows("id=?", clip), 10)
     assert e.conf["ads"]["video"] is None
+
+
+@pytest.mark.timeout(120)
+def test_a_press_on_a_button_is_seen_when_the_stream_is_heard(studio, home, frames, monkeypatch):  # noqa: F811
+    """A stream that listeners hear 3 seconds later cannot send beforehand what somebody starts by hand. Then the scene waits."""
+    from clara_playout.assets import Assets
+    e = studio()
+    e.conf["remote"]["key"] = "cfcp_1"
+    assert e.assets.late == 0
+    monkeypatch.setattr(Assets, "late", 3 * 48000)
+    write_wav(home / "a.wav", beep(6, 440))
+    write_wav(home / "b.wav", beep(6, 550))
+    a, b = add(e, home / "a.wav", home / "b.wav", kind="jingle")
+    for m, asset in ((a, "page"), (b, "toth")):
+        do(e, "update_media", media=m, asset=asset)
+    e.set_mode("auto")
+    e.add([a, b, a])
+    warm(e)
+
+    def told(asset):
+        """When the last thing that was told lets this asset begin and end, on the clock of the programme."""
+        at, cues = next((at, c) for at, c in reversed(frames.told) if any(x["asset"] == asset for x in c))
+        cue = next(x for x in cues if x["asset"] == asset)
+        return tuple(at + cue[k] - time.time() + e.clock.now() for k in ("starts", "ends"))
+    e.play(e.items[0]["id"])
+    first = wait(lambda: next((i["started"] / 48000 for i in e.items if i.get("started") is not None), None))
+    wait(lambda: any(x["asset"] == "toth" for x in (frames.told or [(0, [])])[-1][1]))
+    # Started by hand: 3 seconds later. The next one starts by itself, so the stream is on time there, and both meet.
+    begin, end = told("page")
+    second, over = told("toth")
+    assert abs(begin - first - 3) < 0.3 and abs(end - first - 6) < 0.3 and abs(second - end) < 0.3, (first, begin, end, second)
+    # Next: what plays goes on for listeners until they hear the press, and its fade of about 2 seconds.
+    wait(lambda: e.clock.now() > first + 7.5, 10)
+    pressed = e.clock.now()
+    e.play()
+    wait(lambda: sum(i.get("started") is not None for i in e.items) and any(x["asset"] == "page" for x in frames.told[-1][1]))
+    time.sleep(0.5)
+    assert 2.9 < told("toth")[1] - pressed < 5.6 and abs(told("page")[0] - pressed - 3) < 0.5, (pressed, told("toth"), told("page"))
+    # And it ends when listeners heard all of it.
+    wait(lambda: e.clock.now() > pressed + 9.6, 15)
+    wait(lambda: frames.told[-1][1] == [], 5)
