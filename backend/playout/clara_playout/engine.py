@@ -722,7 +722,7 @@ class Engine:
             if media:
                 found.append(media)
         with self.lock:
-            if found and of == self._dog_of:
+            if found and of == self._dog_of and [m for m, _ in self._dogs] == chosen:     # nobody else chose meanwhile
                 self._dogs += [(m, now) for m in found]
                 self._dog_at = at if busy else len(self._dogs)
 
