@@ -12,7 +12,7 @@ import { KINDS } from "@/components/flow/kinds";
 import { useFlowControls } from "@/components/flow/useFlowControls";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { useMode } from "@/lib/modes";
-import { flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, flowWindows, plannedRuns, waitsFor } from "@/lib/flow";
+import { elementWindows, inWindows, flowOverlayIds, describeTrigger, flowSeconds, flowTriggers, flowWindows, plannedRuns, waitsFor } from "@/lib/flow";
 import { fmtCountdown } from "@/lib/schedule";
 import { useFlowData, useNow } from "@/lib/useFlowData";
 
@@ -26,12 +26,13 @@ const COLS = "grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] gap-x-4";
 const gapSeconds = (tm) => Math.max(0, parseFloat(tm.gap) || 0) * ({ hour: 3600, sec: 1 }[tm.gapUnit] || 60);
 
 /** Loose elements in a scene that come and go by themselves, counted from midnight. */
-function elementRuns(tm, from, to) {
+function elementRuns(tm, from, to, windows) {
+  if (!tm.mode || tm.mode === "always") return (windows || []).filter((w) => w[1] > from && w[0] < to).map((w) => ({ from: w[0], to: w[1], why: "always" }));
   if (tm.mode !== "interval" && !tm.alsoInterval) return [];
   const show = Math.max(1, tm.showSeconds || 10) * 1000, cycle = show + gapSeconds(tm) * 1000;
   const day = new Date(from); day.setHours(0, 0, 0, 0);
   const out = [];
-  for (let t = day.getTime() + Math.floor((from - day.getTime()) / cycle) * cycle; t < to && out.length < 20000; t += cycle) if (t + show > from) out.push({ from: t, to: t + show, why: "clock" });
+  for (let t = day.getTime() + Math.floor((from - day.getTime()) / cycle) * cycle; t < to && out.length < 20000; t += cycle) if (t + show > from && inWindows(windows, t)) out.push({ from: t, to: t + show, why: "clock" });
   return out;
 }
 
@@ -67,9 +68,9 @@ function FlowRow({ row, plan, span, now, ctx, controls }) {
   );
 }
 
-function ElementRow({ el, span, now, ctx }) {
+function ElementRow({ el, span, now, ctx, values }) {
   const tm = el.timing;
-  const runs = useMemo(() => elementRuns(tm, span.from, span.to), [tm, span.from, span.to]);
+  const runs = useMemo(() => elementRuns(tm, span.from, span.to, elementWindows(el, values)), [tm, el, values, span.from, span.to]);
   const trigger = tm.mode === "onchange" ? { id: el.id, type: "data", sourceId: tm.triggerSource || el.props?.sourceId, fieldKey: tm.triggerField || el.props?.fieldKey } : null;
   const live = runs.find((r) => r.from <= now && r.to > now), next = runs.find((r) => r.from > now);
   return (
@@ -79,7 +80,7 @@ function ElementRow({ el, span, now, ctx }) {
           <span className="text-sm text-zinc-900 truncate">{el.props?.name || el.type}</span>
           <span className="text-xs text-zinc-500 tabular-nums shrink-0">{live ? "On screen" : next ? `in ${fmtCountdown(next.from - now)}` : "Waiting"}</span>
         </span>
-        <span className="flex items-center gap-1.5 mt-1 text-xs text-zinc-500">Single element{trigger && <TriggerChip trigger={trigger} ctx={ctx} />}</span>
+        <span className="flex items-center gap-1.5 mt-1 text-xs text-zinc-500">Single element{tm.during?.shows?.length > 0 && <TriggerChip trigger={{ ...tm.during, type: "during" }} ctx={ctx} />}{trigger && <TriggerChip trigger={trigger} ctx={ctx} />}</span>
       </div>
       <RunTrack runs={runs} from={span.from} to={span.to} now={now} idle={trigger ? `Waits for: ${describeTrigger(trigger, ctx).title}` : ""} className="h-9" />
     </div>
@@ -105,7 +106,7 @@ export default function Timeline() {
   const rows = useMemo(() => scenes.map((scene) => ({
     scene,
     flows: (scene.flows || []).filter((p) => ctx.flows[p.flow_id]).map((p) => ({ key: p.id, flow: ctx.flows[p.flow_id], enabled: p.enabled !== false, disabled: p.disabledPancartes || [] })),
-    elements: (scene.elements || []).filter((el) => !el.hidden && el.timing?.mode && el.timing.mode !== "always"),
+    elements: (scene.elements || []).filter((el) => !el.hidden && ((el.timing?.mode && el.timing.mode !== "always") || el.timing?.during?.shows?.length)),
   })), [scenes, ctx]);
 
   const plans = useMemo(() => Object.fromEntries(rows.map(({ scene, flows: list }) => {
@@ -141,7 +142,7 @@ export default function Timeline() {
                 <section key={scene.id} data-testid={`timeline-scene-${scene.id}`}>
                   <button type="button" disabled={!can("edit")} onClick={() => nav(`/scenes/${scene.id}`)} className="enabled:hover:text-brand-600 text-[13px] font-semibold text-zinc-900 mb-2">{scene.name}</button>
                   {list.map((r) => <FlowRow key={r.key} row={r} plan={plans[scene.id]} span={span} now={now} ctx={ctx} controls={controls} />)}
-                  {elements.map((el) => <ElementRow key={el.id} el={el} span={span} now={now} ctx={ctx} />)}
+                  {elements.map((el) => <ElementRow key={el.id} el={el} span={span} now={now} ctx={ctx} values={sourceValues} />)}
                 </section>
               ))}
             </div>

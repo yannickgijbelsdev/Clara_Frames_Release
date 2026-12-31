@@ -116,7 +116,7 @@ def test_programmes_that_a_flow_follows(victim, attacker, monkeypatch):
         return {"programme": '{"shows": []}', "show": "Quiz"}
     monkeypatch.setattr("server.resolve_source_values", values)
     src = victim.post("/api/sources", json={"name": "Clara", "type": "builtin_onair", "url": "", "workspace_id": "ws-1"}).json()["id"]
-    during = {"sourceId": src, "shows": ["Quiz", "Morning@1 10:00"]}
+    during = {"sourceId": src, "shows": ["Quiz", "Morning@1 10:00"], "hide": True}
     flow = make(victim, [], during=during)
     assert flow["during"] == during
     token = scene_with(victim, flow["id"])
@@ -126,6 +126,12 @@ def test_programmes_that_a_flow_follows(victim, attacker, monkeypatch):
     other = scene_with(attacker, make(attacker, [], during=during)["id"])
     assert attacker.get(f"/api/public/scene/{other}/values.json").json() == {f"{src}:programme": ""}
     assert victim.put(f"/api/flows/{flow['id']}", json={"name": "Flow", "triggers": []}).json()["during"] is None
+    # A single element in a scene can follow them too.
+    for c, during_el, want in ((victim, during, '{"shows": []}'), (attacker, during, "")):
+        s = c.post("/api/scenes", json={"name": "S", "elements": [{"id": "e", "type": "text", "props": {}, "timing": {"during": during_el}}]}).json()
+        assert c.get(f"/api/public/scene/{s['public_token']}/values.json").json() == {f"{src}:programme": want}
+    odd = victim.post("/api/scenes", json={"name": "S", "elements": [{"id": "e", "type": "text", "props": {}, "timing": {"during": "x"}}]}).json()
+    assert victim.get(f"/api/public/scene/{odd['public_token']}/values.json").json() == {}
 
 
 @pytest.mark.parametrize("bad", [{"shows": ["Quiz"]}, {"sourceId": {"$ne": ""}, "shows": []}, {"sourceId": "s", "shows": [""]}, {"sourceId": "s", "shows": [{"$gt": ""}]}])

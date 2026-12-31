@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import ShowPicker, { useGuide } from "@/components/ShowPicker";
+import DuringFields from "@/components/DuringFields";
 import PancarteView from "@/components/PancarteView";
 import { TRANSITIONS, WEEK, flowAfter, hasPart, itemSeconds, slotIds } from "@/lib/flow";
 import { DURING, KINDS } from "./kinds";
@@ -149,13 +149,10 @@ export function TriggerForm({ t, set, sources, sourceValues, flows, scenes, flow
 
 /** The programmes of Clara that a flow follows. */
 function DuringForm({ flow, set, onRemove }) {
-  const { guide, source } = useGuide(flow.workspace_id);
   return (
     <>
-      <p className="text-sm text-zinc-500">The triggers then only count while one of these programmes is on. When it ends, the flow leaves the screen. By hand it always plays.</p>
-      <ShowPicker during guide={guide} chosen={flow.during?.shows || []} onChange={(shows) => source && set({ during: { sourceId: source, shows } })} />
-      {flow.during && <button type="button" data-testid="remove-during" onClick={onRemove}
-        className="h-9 px-3 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1.5"><Trash2 className="w-3.5 h-3.5" />Not only during programmes</button>}
+      <p className="text-sm text-zinc-500">Only while one of these programmes is on, or just not then. Outside that time the triggers do not count and the flow leaves the screen. By hand it always plays.</p>
+      <DuringFields workspace={flow.workspace_id} value={flow.during} start="only" onChange={(during) => (during ? set({ during }) : onRemove())} />
     </>
   );
 }

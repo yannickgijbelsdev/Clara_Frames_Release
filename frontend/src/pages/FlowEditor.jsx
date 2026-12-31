@@ -155,7 +155,7 @@ function Editor({ id }) {
           </div>
           <div className="clara-card p-5">
             <h2 className="text-[15px] font-semibold text-zinc-900 mb-4">One run, second by second</h2>
-            {whole ? <p className="text-sm text-zinc-500" data-testid="flow-whole">On screen for as long as the programme is on. Choose it above to give it a time of its own, or add another one and they take turns.</p> : <StepTimeline flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} selection={selection} onSelect={select}
+            {whole ? <p className="text-sm text-zinc-500" data-testid="flow-whole">On screen {flow.during.hide ? "until the programme starts, and again after it" : "for as long as the programme is on"}. Choose it above to give it a time of its own, or add another one and they take turns.</p> : <StepTimeline flow={flow} steps={steps} panById={panById} sourceValues={sourceValues} selection={selection} onSelect={select}
               onDuration={(i, dur) => items.update(i, { dur, play: false })} onMove={items.move} onAddPart={(part) => select({ type: "part", key: part })} />}
           </div>
           <DayStrip flow={flow} scenes={scenes} flows={flows} ctx={ctx} seconds={flowSeconds(flow)} values={sourceValues} />

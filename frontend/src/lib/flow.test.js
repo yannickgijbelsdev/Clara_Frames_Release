@@ -1,13 +1,13 @@
 import fs from "fs";
 import path from "path";
-import { WHOLE_SHOW, dataFires, flowSeconds, inWindows, nextOnMs, pickRound, flowAfter, flowSteps, flowTriggers, nextStartMs, plannedRuns, showWindows } from "@/lib/flow";
+import { WHOLE_SHOW, dataFires, flowSeconds, inWindows, nextOnMs, pickRound, flowAfter, flowSteps, flowTriggers, duringWindows, elementWindows, nextStartMs, plannedRuns, showWindows } from "@/lib/flow";
 import { visualsTiming } from "@/lib/nowNext";
 
 // The rules as the vMix overlay runs them, cut out of the page that the server makes.
 const server = fs.readFileSync(path.resolve(__dirname, "../../../backend/server.py"), "utf8");
 const block = server.split("// [flow-triggers]")[1].split("// [/flow-triggers]")[0];
 // eslint-disable-next-line no-new-func
-const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires, pickRound, showWindows, inWindows };`)();
+const overlay = new Function(`${block.slice(block.indexOf("\n"))}; return { flowTriggers, flowAfter, nextStartMs, dataFires, pickRound, showWindows, duringWindows, inWindows };`)();
 
 const at = (h, m = 0, day = 23) => new Date(2026, 11, day, h, m).getTime(); // 23 Dec 2026 is a Wednesday
 const flow = (triggers, extra) => ({ id: "f", triggers, after: "stop", pancarte_ids: ["a"], interval: 10, ...extra });
@@ -169,6 +169,20 @@ describe("only during chosen programmes", () => {
     expect(plan.g.map((r) => r.from)).toEqual([at(10), at(16, 0, 24)]);
     const often = flow([{ type: "every", minutes: 20 }]);
     expect(plannedRuns([often], { f: 1800 }, at(7), at(12), w).f.map((r) => [r.from, r.to])).toEqual([[at(9), at(9, 30)], [at(9, 40), at(10)]]);
+  });
+  test("just not during a show: all the time around it", () => {
+    const hide = { sourceId: "s", shows: ["Quiz"], hide: true };
+    const w = [[0, at(9)], [at(10), at(15, 0, 24)], [at(16, 0, 24), Infinity]];
+    expect(duringWindows(hide, guide)).toEqual(w);
+    [hide, { ...hide, hide: false }, { ...hide, shows: [] }].forEach((d) => [guide, ""].forEach((g) => expect(overlay.duringWindows(d, g)).toEqual(duringWindows(d, g))));
+    expect(duringWindows(hide, "")).toEqual([[0, Infinity]]);
+    const f = flow([{ type: "every", minutes: 30 }]);
+    expect(nextStartMs(f, at(8, 45), w)).toBe(at(10));
+    expect(overlay.nextStartMs(f, at(8, 45), w)).toBe(at(10));
+    const loop = flow([{ type: "always" }], { after: "loop" });
+    expect(plannedRuns([loop], { f: 10 }, at(7), at(20, 0, 24), { f: w }).f.map((r) => r.to)).toEqual([at(9), at(15, 0, 24), Infinity]);
+    expect(elementWindows({ timing: { during: hide } }, { "s:programme": guide })).toEqual(w);
+    expect(elementWindows({ timing: { during: { ...hide, shows: [] } } }, {})).toBeNull();
   });
   test("the timing of visuals", () => {
     const image = { file: { kind: "image" } }, video = { file: { kind: "video" }, length: 7.2 };

@@ -47,7 +47,7 @@ export function OneShow({ guide, value, onChange, now = true }) {
   return <Pick label="Which show" value={value || "@"} onChange={(v) => onChange(v === "@" ? "" : v)} testId="np-ofShow" options={[...(now ? [["@", "Whoever is on now"]] : []), ...options]} />;
 }
 
-/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. With `each` every ticked show gets an overlay of its own; with `during` something is on screen while they are on. */
+/** All shows, or only the ones that somebody ticks. `chosen` is `gShows` of the design. With `each` every ticked show gets an overlay of its own; with `during` something is on screen ("only") or away ("hide") while they are on. */
 export default function ShowPicker({ guide, chosen, onChange, choose = false, each = false, during = false }) {
   const engine = useEngine();
   const [open, setOpen] = useState(choose || chosen.length > 0);
@@ -92,7 +92,7 @@ export default function ShowPicker({ guide, chosen, onChange, choose = false, ea
         {guide !== null && away.length > 0 && <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">Not in the coming days:
           {away.map((k) => <button key={k} type="button" title="Remove" onClick={() => onChange(chosen.filter((x) => x !== k))} className="inline-flex items-center gap-1 rounded-full border border-zinc-200 px-2 py-0.5 hover:bg-zinc-50">{chosenName(k)}<X className="h-3 w-3" /></button>)}
         </div>}
-        <p className="text-xs text-zinc-500">{during ? (chosen.length ? "Follows the schedule of Clara, every time the programme is on." : "Tick at least one programme. With several times you can also choose only some of them.") : each ? (chosen.length ? `${chosen.length === 1 ? "One overlay" : `${chosen.length} overlays, one for each`}. The days, times and photos keep following the schedule.` : "Tick at least one show. Every show gets its own overlay.") : chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
+        <p className="text-xs text-zinc-500">{during ? (chosen.length ? during === "hide" ? "Comes back by itself when the programme is over." : "Follows the schedule of Clara, every time the programme is on." : "Tick at least one programme. With several times you can also choose only some of them.") : each ? (chosen.length ? `${chosen.length === 1 ? "One overlay" : `${chosen.length} overlays, one for each`}. The days, times and photos keep following the schedule.` : "Tick at least one show. Every show gets its own overlay.") : chosen.length ? "The days, times and photos keep following the schedule." : "Nothing is ticked yet, so all shows are on it."}</p>
       </>}
     </div>
   );

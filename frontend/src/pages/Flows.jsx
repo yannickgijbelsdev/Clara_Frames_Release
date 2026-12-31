@@ -152,7 +152,7 @@ export default function Flows() {
         <Section title="Only overlays" hint="These come on screen by themselves. A show can play them too."><div className="space-y-3 clara-stagger">
           {flows.map((f) => {
             const scenesOf = placedIn(f), next = f.paused ? null : nextOnMs(f, now, flowWindows(f, sourceValues)), then = describeAfter(f);
-            const total = flowSeconds(f), whole = f.during && (flowAfter(f) === "loop" || total >= WHOLE_SHOW);
+            const total = flowSeconds(f), whole = f.during && !f.during.hide && (flowAfter(f) === "loop" || total >= WHOLE_SHOW);
             return (
               <div key={f.id} data-testid={`flow-card-${f.id}`} className="clara-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
                 <button type="button" onClick={() => nav(`/flows/${f.id}`)} className="min-w-0 flex-1 text-left grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_16px_minmax(0,1.4fr)_16px_minmax(0,.8fr)] items-center gap-3">

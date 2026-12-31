@@ -110,7 +110,7 @@ export default function FlowDiagram({ flow, steps, panById, sourceValues, ctx, f
                   {random && <span className="absolute top-1 right-1 w-5 h-5 rounded-md bg-white text-zinc-900 flex items-center justify-center"><Shuffle className="w-3 h-3" /></span>}
                 </span>
                 <span className="block mt-1 px-0.5 text-[11px] font-medium text-zinc-900 truncate">{name}</span>
-                <span className="block px-0.5 text-[11px] text-zinc-500 tabular-nums">{flow.during && s.sec >= WHOLE_SHOW ? "whole programme" : s.playout ? "until it ends" : fmtLength(s.sec)}</span>
+                <span className="block px-0.5 text-[11px] text-zinc-500 tabular-nums">{flow.during && s.sec >= WHOLE_SHOW ? (flow.during.hide ? "all the time" : "whole programme") : s.playout ? "until it ends" : fmtLength(s.sec)}</span>
               </button>
             );
           })}

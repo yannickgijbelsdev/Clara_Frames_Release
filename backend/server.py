@@ -552,10 +552,11 @@ class FlowTrigger(BaseModel):
     delay: Optional[float] = Field(default=None, ge=0, le=86400)
 
 class FlowDuring(BaseModel):
-    """Programmes of Clara: the flow only comes by itself while one of them is on, and leaves with it."""
+    """Programmes of Clara: the flow only comes by itself while one of them is on, and leaves with it. With `hide` the other way around."""
     sourceId: str = Field(min_length=1, max_length=64)  # a source of the type builtin_onair
     # The name of a show, for every time it is on, or 'Name@1 10:00' for only Monday at ten, like `gShows` of a design.
     shows: List[Annotated[str, Field(min_length=1, max_length=300)]] = Field(default=[], max_length=200)
+    hide: bool = False
 
 class FlowLiveInput(BaseModel):
     """Playing a flow by hand: start, go to an item, let the clock take over from here, or end."""
@@ -2865,13 +2866,19 @@ function buildElementNode(el){
     inner.textContent = p.text || '';
   }
   ent.appendChild(inner); d.appendChild(ent);
-  if(el.timing && el.timing.mode && el.timing.mode!=='always'){
+  var during=el.timing && el.timing.during;
+  if(!during || !(during.shows||[]).length) during=null;
+  if(during || (el.timing && el.timing.mode && el.timing.mode!=='always')){
     var tkey = null;
     if(el.timing.triggerSource && el.timing.triggerField){ tkey = el.timing.triggerSource+':'+el.timing.triggerField; }
     else if(p.sourceId && p.fieldKey){ tkey = p.sourceId+':'+p.fieldKey; }
     else if(el._design){ tkey = el._design.source_id+':'+((el._design.fields||{}).title||'title'); }
     d.style.display='none';
-    ref.timedEl = {d:d, ent:ent, p:p, timing:el.timing, key:tkey, _vis:null, _lastVal:undefined, _showUntil:0};
+    ref.timedEl = {d:d, ent:ent, p:p, timing:el.timing, key:tkey, during:during, _vis:null, _lastVal:undefined, _showUntil:0};
+    if(ref.timed) ref.timed.timedEl=ref.timedEl;
+    // One that follows a programme fades, unless it has a move of its own.
+    var moves=function(m){ return m && m!=='none'; };
+    if(during) ref.timedEl.p=Object.assign({}, p, moves(p.entrance) ? {} : {entrance:'fade', entranceDelay:0}, moves(p.exit) ? {} : {exit:'fade'});
   }
   return ref;
 }
@@ -3081,6 +3088,14 @@ function showWindows(programme, shows){
     if(!live || !live.on) continue;
     if(out.length && out[out.length-1][1]===a) out[out.length-1][1]=b; else out.push([a,b]);
   }
+  return out;
+}
+// The windows of a `during`: when its programmes are on, or with `hide` all the time that they are not.
+function duringWindows(during, programme){
+  var on=showWindows(programme, during.shows||[]), out=[], from=0;
+  if(!during.hide) return on;
+  on.forEach(function(w){ out.push([from, w[0]]); from=w[1]; });
+  out.push([from, Infinity]);
   return out;
 }
 function inWindows(windows, ms){ return !windows || windows.some(function(w){ return ms>=w[0] && ms<w[1]; }); }
@@ -3453,9 +3468,9 @@ var placements = [];
   var seen={};
   function onValues(values){
     var told=during && values[during.sourceId+':programme'];
-    // Without an answer the programme of the last time still counts.
-    if(told && told!==programme){
-      programme=told; windows=showWindows(told, during.shows||[]);
+    // Without an answer the programme of the last time still counts. When there never was one, nothing is left out.
+    if(told ? told!==programme : during && told!==undefined && during.hide && !windows.length){
+      programme=told; windows=duringWindows(during, told);
       if(slots.length) followShow(Date.now());
       if(!nextTimed || nextTimed>Date.now()) nextTimed=nextStartMs(flow, Date.now(), windows);
     }
@@ -3529,6 +3544,17 @@ function setElVis(t, vis){
   }
 }
 
+// Whether the programme of this moment lets an element be on screen. Until Clara was heard, it stays away.
+function elAllowed(t){ return !t.during || (!!t._windows && inWindows(t._windows, Date.now())); }
+function followProgramme(values){
+  timedEls.forEach(function(t){
+    var told=t.during && values[t.during.sourceId+':programme'];
+    if(!t.during || told===undefined || (t._windows && (!told || told===t._told))) return;
+    t._told=told; t._windows=duringWindows(t.during, told);
+  });
+  showTimedEls();
+}
+
 // A loose element that comes and goes. When its turn comes while starts are on hold, it waits
 // and then gets its full time.
 function elTurn(t, turn, seconds){
@@ -3540,6 +3566,7 @@ function elTurn(t, turn, seconds){
     askHold(function(hold){
       t._asking=false;
       if(hold){ t._late=true; return; }
+      if(!t._due) return;  // its programme changed meanwhile
       t._due=false; t._open=t._turn;
       if(!t._turn || t._late) t._until=Date.now()+seconds*1000;
       t._late=false; setElVis(t, true);
@@ -3551,8 +3578,10 @@ function elTurn(t, turn, seconds){
 function tick(){
   clocks.forEach(function(c){ c.d.textContent = fmtClock(c.p.timezone, c.p.format); });
   timeds.forEach(function(t){
+    if(t.timedEl && !(t.p.start && t.p.end)) return;  // showTimedEls decides
     var s=toMin(t.p.start), e=toMin(t.p.end); var vis=true;
     if(s!=null && e!=null){ var n=nowMinutes(t.p.timezone); vis = s<=e ? (n>=s && n<=e) : (n>=s || n<=e); }
+    if(t.timedEl && !elAllowed(t.timedEl)) vis=false;
     if(vis && t._vis!==true){ t.d.style.display='flex'; retriggerEntrance(t.ent, t.p); }
     else if(!vis && t._vis!==false){ t.d.style.display='none'; }
     t._vis=vis;
@@ -3561,9 +3590,15 @@ function tick(){
     if(f.tickPlacement) f.tickPlacement(Date.now());
     var cur=f.getCur(); cur.clocks.forEach(function(c){ c.d.textContent=fmtClock(c.p.timezone,c.p.format); });
   });
+  showTimedEls();
+}
+function showTimedEls(){
   var _tn=new Date(); var _sod=_tn.getHours()*3600+_tn.getMinutes()*60+_tn.getSeconds();
   timedEls.forEach(function(t){
-    if(t.timing.mode==='interval'){
+    if(!elAllowed(t)){ t._turn=t._due=t._open=false; t._until=t._showUntil=0; if(t.timing.mode==='onchange' && t.key && lastValues[t.key]) t._lastVal=lastValues[t.key]; setElVis(t, false); return; }
+    if(!t.timing.mode || t.timing.mode==='always'){
+      if(!(t.p.start && t.p.end)) setElVis(t, true);  // hours of its own: see timeds
+    } else if(t.timing.mode==='interval'){
       var show=Math.max(1, t.timing.showSeconds||10);
       var cyc=show+elGapSeconds(t.timing);
       elTurn(t, (_sod % cyc) < show, show);
@@ -3590,6 +3625,7 @@ async function poll(){
     updateApis(apiEls, data);
     updateImages(imageApis, data);
     updateSongs(songs, data);
+    followProgramme(data);
     placements.forEach(function(f){ f.onValues(data); updateSongs(f.getCur().songs, data); updateApis(f.getCur().apis, data); updateImages(f.getCur().images, data); });
   }catch(e){}
 }
@@ -3801,6 +3837,8 @@ async def _scene_values(scene: dict) -> Dict[str, Any]:
         tm = el.get("timing") or {}
         if tm.get("triggerSource") and tm.get("triggerField"):
             await add_key(tm["triggerSource"], tm["triggerField"])
+        if isinstance(tm.get("during"), dict):
+            await add_key(tm["during"].get("sourceId"), "programme")
 
     for el in scene.get("elements", []):
         await add_el(el)

@@ -10,7 +10,9 @@ import { Link } from "react-router-dom";
 import api from "@/lib/api";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { FONTS, typeLabel } from "@/lib/elementDefs";
+import { describeDuring } from "@/lib/flow";
 import { fontValue } from "@/lib/fonts";
+import DuringFields from "@/components/DuringFields";
 import { MessageBubblesFields } from "@/components/MessageBubbles";
 import { Range } from "@/components/fields";
 
@@ -47,6 +49,11 @@ export function PositionFields({ item, onChange }) {
 }
 
 function timingSummary(timing) {
+  const { during, ...rest } = timing || {};
+  if (during?.shows?.length) {
+    const when = describeDuring(during).title, base = timingSummary(rest);
+    return base === "Always" ? when : `${base}, ${when[0].toLowerCase()}${when.slice(1)}`;
+  }
   if (timing?.mode === "interval") return `Every ${timing.gap ?? 5} ${timing.gapUnit || "min"}`;
   if (timing?.mode === "onchange") return "When data changes";
   return "Always";
@@ -100,8 +107,9 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
   const triggerSrcId = sel?.timing?.triggerSource || sel?.props?.sourceId;
   const triggerRaw = (sources.find((s) => s.id === triggerSrcId)?.fields || []).filter((f) => (f.key || "").trim());
   const triggerFields = triggerRaw.length ? triggerRaw : [{ key: "text", label: "Response text" }];
+  const { current } = useWorkspace();
   const on = (v) => !!v && v !== "none";
-  const timed = (!!sel.timing?.mode && sel.timing.mode !== "always") || (sel.type === "timed_text" && !!(sel.props.start || sel.props.end));
+  const timed = (!!sel.timing?.mode && sel.timing.mode !== "always") || !!sel.timing?.during?.shows?.length || (sel.type === "timed_text" && !!(sel.props.start || sel.props.end));
   const moving = on(sel.props.entrance) || on(sel.props.exit) || on(sel.props.animation);
   return (
     <div className="space-y-3" data-testid="properties-panel">
@@ -335,6 +343,7 @@ export default function ElementInspector({ sel, sources = [], overlays = [], for
               <SelectItem value="onchange">Show when data changes</SelectItem>
             </SelectContent>
           </Select>
+          <DuringFields key={sel.id} workspace={current} value={sel.timing?.during} onChange={(during) => updateEl(sel.id, { timing: { ...(sel.timing || {}), mode: sel.timing?.mode || "always", during: during || undefined } })} />
           {sel.timing?.mode && sel.timing.mode !== "always" && (
             <div className="space-y-1.5"><Label>Stays on screen (sec)</Label>
               <Input type="number" min="1" value={sel.timing?.showSeconds ?? 10}

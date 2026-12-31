@@ -64,7 +64,7 @@ export function nextStartMs(flow, fromMs = Date.now(), windows = null) {
   return all.length ? Math.min(...all) : null;
 }
 
-// ---- Only during chosen programmes of Clara: `flow.during`, { sourceId, shows } ----
+// ---- Only during chosen programmes of Clara, or with `hide` just not then: `flow.during` and `timing.during` of an element, { sourceId, shows, hide } ----
 
 /**
  * When one of the chosen shows is on: [[from, to]] in ms. `programme` is the text of a Clara source, `shows` are names
@@ -88,8 +88,18 @@ export function showWindows(programme, shows) {
 }
 export const inWindows = (windows, ms) => !windows || windows.some(([from, to]) => ms >= from && ms < to);
 
+/** The windows of a `during`: when its programmes are on, or with `hide` all the time that they are not. */
+export function duringWindows(during, programme) {
+  const on = showWindows(programme, during.shows || []);
+  if (!during.hide) return on;
+  return [0, ...on.map((w) => w[1])].map((from, i) => [from, on[i] ? on[i][0] : Infinity]);
+}
+
+const windowsIn = (during, values) => duringWindows(during, values?.[`${during.sourceId}:programme`]);
 /** The windows of a flow, or null when it does not follow programmes. `values` are the values of the sources. */
-export const flowWindows = (flow, values) => (flow?.during ? showWindows(values?.[`${flow.during.sourceId}:programme`], flow.during.shows || []) : null);
+export const flowWindows = (flow, values) => (flow?.during ? windowsIn(flow.during, values) : null);
+/** The same for an element in a scene. Without a chosen programme it is simply there. */
+export const elementWindows = (el, values) => (el.timing?.during?.shows?.length ? windowsIn(el.timing.during, values) : null);
 
 /** When a flow comes by itself again, for people: also the start of a programme that it stays on for. */
 export function nextOnMs(flow, fromMs, windows) {
@@ -302,17 +312,17 @@ const daysText = (days) => {
 };
 
 /** { title, detail, problem } of the programmes that a flow follows. */
-export function describeDuring({ sourceId, shows = [] }, { sources = {} } = {}) {
-  if (!shows.length) return { title: "Only during a programme", detail: "", problem: "Choose a programme" };
+export function describeDuring({ sourceId, shows = [], hide }, { sources = {} } = {}) {
+  if (!shows.length) return { title: hide ? "Not during a programme" : "Only during a programme", detail: "", problem: "Choose a programme" };
   const problem = sources[sourceId] ? undefined : "The Clara schedule is gone. Choose the programmes again";
-  return { title: shows.length === 1 ? `During ${chosenName(shows[0])}` : `During ${shows.length} programmes`, detail: shows.length === 1 ? "Leaves when it ends" : shows.map(chosenName).join(" · "), problem };
+  return { title: `${hide ? "Not during" : "During"} ${shows.length === 1 ? chosenName(shows[0]) : `${shows.length} programmes`}`, detail: shows.length === 1 ? (hide ? "Comes back when it ends" : "Leaves when it ends") : shows.map(chosenName).join(" · "), problem };
 }
 
 /** { title, detail, problem } of a trigger; `problem` says why it can never start the flow. `during`: that of its flow. */
 export function describeTrigger(t, { sources = {}, flows = {}, during } = {}) {
   const wait = t.delay > 0 ? `${fmtLength(t.delay)} later` : "";
   const join = (...x) => x.filter(Boolean).join(" · ");
-  if (t.type === "always" && during) return { title: "When the programme starts", detail: "Or right away when it is already on" };
+  if (t.type === "always" && during && !during.hide) return { title: "When the programme starts", detail: "Or right away when it is already on" };
   if (t.type === "always") return { title: "Always on", detail: "Starts as soon as the scene opens" };
   if (t.type === "every") {
     const n = t.minutes || 15;
@@ -354,7 +364,7 @@ export const waitsFor = (flow, ctx) => flowTriggers(flow)
 
 export function describeAfter(flow) {
   const after = flowAfter(flow);
-  if (after === "loop") return { title: "Start again", detail: flow.during ? "Until the programme ends" : "Keeps looping until you stop it" };
+  if (after === "loop") return { title: "Start again", detail: flow.during ? `Until the programme ${flow.during.hide ? "starts" : "ends"}` : "Keeps looping until you stop it" };
   if (after === "wait") return { title: `Wait ${fmtLength((flow.repeatEvery ?? 5) * 60)}`, detail: "Then play again" };
   return { title: "Leave the screen", detail: flowTriggers(flow).length ? "Until the next trigger" : "Until you start it again" };
 }
