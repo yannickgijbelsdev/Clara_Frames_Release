@@ -76,6 +76,10 @@ def main():
         logging.basicConfig(level=logging.INFO, format="%(asctime)s picture %(levelname)s %(message)s")
         from .picture import main as picture
         return picture()
+    if sys.argv[1:2] == ["draw"]:       # makes a video of an asset, see draw.py
+        import json
+        from .draw import main as draw
+        return draw(json.loads(sys.argv[2]))
     _log("window.log")
     if sys.platform == "win32":
         from . import window

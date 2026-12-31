@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useState } from "react";
-import { ArrowRight, Blend, Check, Ellipsis, Hand, History as Clock, LayoutGrid, Library as Books, Lock, Pause, Play, Plus, ShieldAlert, ShieldCheck, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Blend, Check, Ellipsis, Film, Hand, History as Clock, LayoutGrid, Library as Books, Lock, Pause, Play, Plus, ShieldAlert, ShieldCheck, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, dayTime, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
 import { Live } from "./Video";
+import { Seen } from "./Assets";
 import { aboutSource } from "./Sources";
 import Library from "./Library";
 import MixEditor from "./MixEditor";
@@ -33,13 +34,13 @@ function Player({ letter, films, use, item, time, onSettings, onLevel, onStart, 
     <div className={`P ${playing ? "on" : ""} ${emergency ? "em" : ""}`} data-testid={`player-${letter}`} {...target}>
       <div className="row">
         <span className="L">{letter}</span>
-        <div className="el name"><div className="el pt">{item.title}</div><div className="el dim">{under}</div></div>
+        <div className="el name"><div className="el pt">{item.title}{!playing && item.asset && <Film className="hasclip" size={15} aria-label="Has a video" />}</div><div className="el dim">{under}</div></div>
         {emergency && <span className="eml">Emergency/Watchdog</span>}
         {!emergency && <Menu icon={Ellipsis} label={`More for player ${letter}`} options={[
           !playing && ["Start time", onStart], !playing && ["Mix with the one before", onMix], item.media && ["Listen on headphones", () => act("preview", { media: item.media })],
           !playing && ["Remove", () => act("remove", { id: item.id })], item.media && item.kind !== "news" && ["Level", onLevel], onSettings && ["What this player plays", onSettings]]} />}
       </div>
-      <div className="time n">{loop || (live && playing) ? length(time - item.at) : live ? "Live" : left(rest)}{intro > 0 && <span className="intro">Intro {Math.ceil(intro)}</span>}{films && playing && (item.film || item.source?.picture) && <Live media={item.source ? item.id : item.media} label={`The picture of ${item.title}`} />}</div>
+      <div className="time n">{loop || (live && playing) ? length(time - item.at) : live ? "Live" : left(rest)}{intro > 0 && <span className="intro">Intro {Math.ceil(intro)}</span>}{playing && item.asset && <Seen key={`${item.id}${item.asset.id}`} asset={item.asset} at={item.at - item.offset} />}{films && playing && !item.asset && (item.film || item.source?.picture) && <Live media={item.source ? item.id : item.media} label={`The picture of ${item.title}`} />}</div>
       <div className="bar"><i style={{ width: `${(live || loop ? (playing ? 1 : 0) : done) * 100}%` }} /></div>
       <div className="row g8">
         {playing

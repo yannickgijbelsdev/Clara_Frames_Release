@@ -1,0 +1,215 @@
+"""What is seen while something sounds: an asset of Clara Frames, so an animation in HTML, a video or a picture.
+
+On the scenes of Clara Frames it is the asset itself: this program only tells what is seen when. For its own video outputs it
+makes a video of it beforehand, so nothing has to load on air. Without internet the sound goes on and those videos too."""
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+from . import accounts, browser, config
+from .clock import RATE
+from .config import WEB, Problem
+from .editions import CLEAN
+from .sound import VIDEO
+
+log = logging.getLogger("playout")
+
+KINDS = ("html", "video", "image")
+LARGEST = 100 * 2**20
+LONGEST = 120           # seconds of a page at most
+AHEAD = 20              # seconds before, a scene hears of it
+AGAIN = 5               # seconds between two times that the same is told
+BLIND = 15              # seconds that something without an end is seen when nothing is told any more
+LATER = 300             # seconds before something that failed is tried again
+
+
+def read(row: dict) -> dict:
+    """The asset of a sound, or nothing."""
+    return json.loads(row["asset"]) if row.get("asset") else {}
+
+
+class Assets:
+    def __init__(self, engine):
+        self.engine = engine
+        self.busy, self.trouble = {}, {}        # asset -> how far (0 to 1), asset -> (why not, when)
+        self._stop = threading.Event()
+        self._known = (None, {})        # (version of the database, media -> its asset)
+        self._told, self._told_at = [], 0.0
+
+    def start(self):
+        for run, pause in ((self._tell, 0.2), (self._make, 1)):
+            threading.Thread(target=self._keep, args=(run, pause), name=f"assets {run.__name__}", daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _keep(self, run, pause):
+        while not self._stop.wait(pause):
+            try:
+                run()
+            except (OSError, Problem, ValueError) as e:
+                log.info("Assets: %r", e)
+                self._stop.wait(3)
+            except Exception:  # noqa: BLE001 - the sound goes on
+                log.exception("The assets")
+                self._stop.wait(10)
+
+    def state(self) -> dict:
+        return {"busy": dict(self.busy), "trouble": {k: v[0] for k, v in self.trouble.items()}}
+
+    # -- which there are
+    @property
+    def key(self) -> str:
+        """Of this Clara Studio itself."""
+        return browser.KEY if WEB else self.engine.conf["remote"]["key"]
+
+    def list(self, key: str = "", id: str = "") -> list:
+        key = key or self.key
+        if not key:
+            raise Problem("Sign in first to see the assets of Clara Frames")
+        return accounts.online(lambda: accounts.ask("clara-studio/assets" + (f"?{urllib.parse.urlencode({'id': id})}" if id else ""), key=key))[0]
+
+    def find(self, id: str, key: str = "") -> dict:
+        """What is kept with a sound. It comes from Clara Frames, never from a page."""
+        found = next((a for a in self.list(key, str(id)) if a["id"] == id), None)
+        if not found or found["kind"] not in KINDS:
+            raise Problem("This asset is no longer in Clara Frames")
+        self.trouble.pop(id, None)
+        return {k: str(found[k]) for k in ("id", "kind", "name", "url")}
+
+    def of(self, media: str) -> dict:
+        version = self.engine.library.version
+        if self._known[0] != version:
+            self._known = (version, {})
+        known = self._known[1]
+        if media not in known:
+            try:
+                row = self.engine.library.get(media)
+                found = read(row)
+                known[media] = {**found, "loop": bool(row["clip_loop"])} if found and row["kind"] != "video" else {}
+            except Problem:
+                known[media] = {}
+        return known[media]
+
+    # -- the scenes of Clara Frames
+    def _cues(self) -> list:
+        engine = self.engine
+        now, found = engine.clock.samples(), []
+        with engine.lock:
+            voices = [*engine.plan.voices, *engine.carts_now]
+        for v in sorted(voices, key=lambda v: v.start):
+            if v.start > now + AHEAD * RATE or v.end <= now or not (asset := self.of(v.media)):
+                continue
+            ends = (v.end - now) / RATE
+            found.append({"id": f"{v.key}@{v.start - v.offset}"[-80:], "asset": asset["id"], "starts": round((v.start - v.offset - now) / RATE, 3), "ends": round(BLIND if ends > 86400 else ends, 3), "loop": asset["loop"], "from": v.start, "to": v.end})
+        return found[:20]
+
+    def _tell(self):
+        key = self.key
+        if not key or self.engine.sync.following:       # the location that leads tells it
+            self._told = []
+            return
+        cues = self._cues()
+        what = [(c["id"], c["asset"], c["from"], c["to"], c["loop"]) for c in cues]
+        if what == self._told and (not cues or time.monotonic() - self._told_at < AGAIN):
+            return
+        accounts.ask("clara-studio/overlays", {"cues": [{k: v for k, v in c.items() if k not in ("from", "to")} for c in cues]}, key, timeout=5)
+        self._told, self._told_at = what, time.monotonic()
+
+    # -- the videos for the outputs of this program
+    def _make(self):
+        library, engine = self.engine.library, self.engine
+        if WEB or engine.sync.following or not engine.conf["video"]:
+            return
+        for row in library.rows("asset<>'' AND clip='' AND kind<>'video' AND state='ok'"):
+            asset = read(row)
+            if asset["id"] in self.trouble and time.monotonic() - self.trouble[asset["id"]][1] < LATER:
+                continue
+            longest = min(LONGEST, round(row["cue_out"] + 1)) if asset["kind"] == "html" else 0
+            made = json.dumps({"id": asset["id"], "kind": asset["kind"], "longest": longest})
+            there = library.rows("kind='video' AND asset=?", made)
+            if there:
+                library.give_clip(row["id"], row["asset"], there[0]["id"])
+                continue
+            path = library.files / f"{uuid.uuid4().hex[:12]}.mp4"
+            self.busy[asset["id"]] = 0.0
+            engine.on_change()
+            try:
+                path = self._fetch(asset, path) if asset["kind"] == "video" else self._draw(asset, path, longest)
+                library.give_clip(row["id"], row["asset"], None, path, asset["name"], made)
+                self.trouble.pop(asset["id"], None)
+            except (OSError, RuntimeError, ValueError) as e:
+                path.unlink(missing_ok=True)
+                if self._stop.is_set():
+                    return
+                log.warning("%s: %s", asset["name"], e)
+                self.trouble[asset["id"]] = (str(e) if type(e) is RuntimeError else "The asset does not come in. Is there internet?", time.monotonic())
+            finally:
+                self.busy.pop(asset["id"], None)
+                engine.on_change()
+        library.drop_clips()
+
+    def _fetch(self, asset: dict, path: Path) -> Path:
+        suffix = Path(urllib.parse.urlsplit(asset["url"]).path).suffix.lower()
+        if asset["kind"] == "video":
+            path = path.with_suffix(suffix if suffix in VIDEO else ".webm")      # what is in it counts, not the name
+        else:
+            path = path.with_suffix(suffix if suffix[1:].isalnum() else ".png")
+        if urllib.parse.urlsplit(asset["url"]).scheme not in ("http", "https"):
+            raise RuntimeError("This asset has no address")
+        part = path.with_name(path.name + ".part")
+        try:
+            with urllib.request.urlopen(urllib.request.Request(asset["url"], headers={"User-Agent": "Clara Studio"}), timeout=30) as r, open(part, "wb") as f:
+                size, whole = 0, int(r.headers.get("Content-Length") or 0)
+                while piece := r.read(1 << 20):
+                    size += len(piece)
+                    if size > LARGEST or self._stop.is_set():
+                        raise RuntimeError("This asset is too large")
+                    f.write(piece)
+                    self.busy[asset["id"]] = size / whole if whole else 0
+                if whole and size != whole:
+                    raise OSError("The connection was lost")
+            os.replace(part, path)
+        finally:
+            part.unlink(missing_ok=True)
+        return path
+
+    def _draw(self, asset: dict, path: Path, longest: float) -> Path:
+        """In a program of its own that gives way to everything that is on air."""
+        picture = self._fetch(asset, path) if asset["kind"] == "image" else None
+        order = {"target": str(path), **({"picture": str(picture)} if picture else {"url": asset["url"], "longest": longest})}
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {"preexec_fn": lambda: os.nice(10)}
+        import clara_studio
+        paths = os.pathsep.join(str(Path(m.__file__).parent.parent) for m in (config, clara_studio))
+        env = {**CLEAN, "PYTHONPATH": os.pathsep.join(x for x in (paths, CLEAN.get("PYTHONPATH", "")) if x)}
+        process = subprocess.Popen([sys.executable, "-m", "clara_playout", "draw", json.dumps(order)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env, **flags)
+        late = threading.Timer(1800, process.kill)
+        late.start()
+        try:
+            told = {}
+            for line in process.stdout:
+                if self._stop.is_set():
+                    raise RuntimeError("Stopped")
+                if line.startswith("{"):
+                    told = json.loads(line)
+                    if "part" in told:
+                        self.busy[asset["id"]] = told["part"]
+            if not told.get("done"):
+                raise RuntimeError(told.get("error") or "This asset cannot be drawn")
+        finally:
+            late.cancel()
+            process.stdout.close()
+            if process.poll() is None:
+                process.terminate()
+            process.wait(10)
+            if picture:
+                picture.unlink(missing_ok=True)
+        return path

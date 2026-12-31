@@ -25,7 +25,7 @@ COMMANDS = {
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
     "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key",
-    "set_remote", "save_console", "set_feed", "set_fader", "finish_setup", "folders", "add_folder", "screens", "still", "picture", "set_video", "show", "install_update"}
+    "set_remote", "save_console", "set_feed", "set_fader", "finish_setup", "folders", "add_folder", "screens", "still", "picture", "set_video", "show", "install_update", "assets"}
 
 LASTS = 14 * 3600       # seconds that somebody stays signed in
 LOOK = 60               # seconds between two questions if the rights changed
@@ -75,7 +75,11 @@ def perform(engine, name: str, args: dict, who, away=False, session: str = "") -
         if config.WEB:
             browser.check(engine, name, args)
         engine.accounts.check(name, who, away)
-        if name == "set_remote":
+        if name == "update_media" and args.get("asset"):       # the page only says which one
+            args = {**args, "asset": engine.assets.find(str(args["asset"]), engine.accounts.key(session))}
+        if name == "assets":
+            result = engine.assets.list(engine.accounts.key(session))
+        elif name == "set_remote":
             result = engine.remote.set_remote(bool(args["on"]), engine.accounts.key(session))
         else:
             result = engine.sync.do(name, args)

@@ -3,38 +3,18 @@ import { Check, Film, FolderPlus, Headphones, Pencil, Plus, Search, TriangleAler
 import { act, say, upload, useAnswer, useStudio } from "./connection";
 import { Btn, Dialog, Field, Head, KINDS, Picker, kindsOf, Switch, Tabs, Wave, length } from "./parts";
 import { LOOSE, useSearch } from "./AddDialog";
+import { AssetOfSound } from "./Assets";
 import Trim from "./Trim";
 import { FolderPicker } from "./Folders";
 
 const seconds = (v) => v.toFixed(2);
 
-/** The video that is seen while this sounds, on the outputs with a picture. */
-function Clip({ value, loop, seconds, onChange }) {
-  const { library } = useStudio();
-  const [videos] = useAnswer("search", { kind: "video", limit: 500 }, [value, library.version]);
-  const [part, setPart] = useState(null);
-  const input = useRef(null);
-  const take = async (file) => {
-    if (!file) return;
-    setPart(0);
-    try { onChange({ clip: await upload(file, { kind: "video" }, setPart) }); } catch (e) { say(e.message, true); }
-    setPart(null);
-  };
-  const chosen = videos?.rows.find((v) => v.id === value);
-  const about = !value ? "Seen while this sounds, on every video output" : !chosen || chosen.state !== "ok" ? "Reading the video" : loop ? "Starts again until the sound ends" : chosen.seconds + 2 < seconds ? `${length(chosen.seconds)} long, then the picture for music comes back` : "The sound of the video is not heard";
-  return (
-    <div className="vclip"><div className="row g10"><Film size={20} /><div className="grow el"><b>Video with this sound</b><div className="dim el">{about}</div></div>
-      <Picker label="Video with this sound" value={value} options={[["", "None"], ...(videos?.rows || []).map((v) => [v.id, v.title]), ...(value && !chosen ? [[value, "New video"]] : [])]} onChange={(clip) => onChange({ clip })} />
-      <Btn disabled={part !== null} onClick={() => input.current.click()}><Upload size={16} />{part === null ? "Import" : `${Math.round(part * 100)}%`}</Btn>
-      <input ref={input} type="file" hidden accept="video/*,.mkv" data-testid="clip" onChange={(e) => { take(e.target.files[0]); e.target.value = ""; }} /></div>
-      {value && <div className="row g10 rep"><Switch label="Repeat the video" on={!!loop} onChange={(on) => onChange({ clip_loop: on ? 1 : 0 })} /><span>Repeat until the sound ends</span></div>}</div>
-  );
-}
-
 function MediaDialog({ media, onClose }) {
-  const { editions, video } = useStudio();
+  const { editions } = useStudio();
   const shared = editions.length > 1 && !editions.find((e) => e.here).own;
   const [form, setForm] = useState(media);
+  const [asset, setAsset] = useState(() => (media.asset ? JSON.parse(media.asset) : null));
+  const [chose, setChose] = useState(false); // another asset, or none
   const [there] = useAnswer("search", { kind: form.kind, limit: 1 }, [form.kind]);
   const names = [...new Set([...(there?.categories || []).map((c) => c.name), ...(form.category ? [form.category] : [])])];
   const [wave] = useAnswer("wave", { media: media.id }, [media.id]);
@@ -49,7 +29,8 @@ function MediaDialog({ media, onClose }) {
     setForm({ ...form, [point]: point === "intro" ? Math.max(0, t - form.cue_in) : t });
   };
   const save = async () => {
-    const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro", "clip", "clip_loop"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
+    const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro", "clip_loop"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
+    if (chose) changes.asset = asset?.id || "";
     if (await act("update_media", { media: media.id, ...changes })) onClose();
   };
   const remove = async () => { if (window.confirm(`Remove "${media.title}" from the database?${shared ? " Other editions that share it lose it too." : ""}`) && (await act("remove_media", { media: media.id })) !== undefined) onClose(); };
@@ -66,7 +47,7 @@ function MediaDialog({ media, onClose }) {
         <Field label="Title"><input value={form.title} maxLength={200} onChange={set("title")} /></Field><Field label="Artist"><input value={form.artist} maxLength={200} onChange={set("artist")} /></Field>
         <Field label="Kind"><Picker value={form.kind} options={KINDS} onChange={(kind) => setForm({ ...form, kind, category: "" })} /></Field><Field label="Category"><Picker value={form.category} options={[["", "None"], ...names.map((n) => [n, n])]} onChange={(category) => setForm({ ...form, category })} /></Field>
       </div>
-      {video && !["video", "news"].includes(media.kind) && <Clip value={form.clip || ""} loop={form.clip_loop} seconds={media.seconds} onChange={(change) => setForm((f) => ({ ...f, ...change }))} />}
+      {!["video", "news"].includes(media.kind) && <AssetOfSound asset={asset} old={!chose && !asset && !!media.clip} loop={form.clip_loop} onChange={({ clip_loop: loop, ...change }) => { if (loop !== undefined) setForm((f) => ({ ...f, clip_loop: loop })); if ("asset" in change) { setAsset(change.asset); setChose(true); } }} />}
       {media.state === "ok" && <div className="fld lvls"><span className="dim lvl">Level<br /><small>{media.lufs != null ? `Brought to ${(media.lufs + media.gain - media.trim).toFixed(1)} LUFS by itself` : ""}</small></span><span className="r" /><Trim media={media.id} trim={media.trim} title={media.title} /></div>}
       <div className="row g10 end"><Btn onClick={remove}>Remove</Btn><Btn onClick={() => act("preview", { media: media.id, at: point === "intro" ? 0 : Math.max(0, at(point) - (point === "cue_in" ? 0 : 5)) })}><Headphones size={17} />Listen</Btn><span className="r" />
         <Btn onClick={async () => { if ((await act("add", { media: [media.id] })) !== undefined) say(`${media.title} is in the playlist`); }}>Add to the playlist</Btn><Btn primary onClick={save}>Save</Btn></div>
@@ -153,7 +134,7 @@ export default function Database() {
           <div key={m.id} role="button" tabIndex={0} className={`R db ${picked.includes(m.id) ? "now" : ""}`} draggable onDragStart={(e) => { const ids = picked.includes(m.id) ? picked : [m.id]; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/clara-media", JSON.stringify(ids)); }}
             onClick={() => setOpen(m.id)} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && setOpen(m.id)}>
             <button type="button" className="ck" aria-pressed={picked.includes(m.id)} aria-label={`Choose ${m.title}`} onClick={(e) => { e.stopPropagation(); tick(m.id, e.shiftKey); }}>{picked.includes(m.id) && <Check size={15} />}</button>
-            <b className="el">{m.title}{m.clip && <Film className="hasclip" size={15} aria-label="Has a video" />}</b><span className="dim el">{m.artist}</span><span className="dim el">{m.state === "error" ? <span className="row g8"><TriangleAlert size={15} />{m.error}</span> : m.state === "new" ? "Reading" : m.category}</span>
+            <b className="el">{m.title}{(m.asset || m.clip) && <Film className="hasclip" size={15} aria-label="Has a video" />}</b><span className="dim el">{m.artist}</span><span className="dim el">{m.state === "error" ? <span className="row g8"><TriangleAlert size={15} />{m.error}</span> : m.state === "new" ? "Reading" : m.category}</span>
             {m.state === "ok" ? <Trim calm media={m.id} trim={m.trim} title={m.title} /> : <span />}
             <span className="n ra">{m.seconds ? length(m.cue_out - m.cue_in) : ""}</span>
             <button type="button" className="more" aria-label={`Listen to ${m.title}`} onClick={(e) => { e.stopPropagation(); act("preview", { media: m.id }); }}><Headphones size={17} /></button>

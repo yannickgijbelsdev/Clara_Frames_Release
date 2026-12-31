@@ -14,6 +14,7 @@ from clara_studio import processing
 
 from . import config, folders, plan as planning
 from .accounts import Accounts
+from .assets import Assets
 from .clock import RATE, Clock
 from .config import Problem
 from .console import Console
@@ -72,6 +73,7 @@ class Engine:
         self.routing = Routing(self)
         self.sources = Sources(self)
         self.monitor = Monitor(self)
+        self.assets = Assets(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
         self.updates = Updates(self)
@@ -126,6 +128,7 @@ class Engine:
         self.remote.start()
         self.console.start()
         self.monitor.start()
+        self.assets.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -137,6 +140,7 @@ class Engine:
         for o in list(self.outputs.values()):
             o.stop()
         self.monitor.stop()
+        self.assets.stop()
         self.routing.stop()
         self.sources.stop()
         self.sync.stop()
@@ -1404,6 +1408,9 @@ class Engine:
         return self._templates_now
 
     def update_media(self, media: str, **changes):
+        if "asset" in changes:      # its video is made again, see assets.py
+            asset = changes["asset"]
+            changes.update(asset=json.dumps({k: str(asset[k])[:2000] for k in ("id", "kind", "name", "url")}) if asset else "", clip="")
         return self.library.update(media, **changes)
 
     def install_update(self):
@@ -1466,7 +1473,7 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "slot": i.get("slot"), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "asset": self._cart_text(i["media"]).get("asset") if i.get("media") else None, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "slot": i.get("slot"), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": planning.linked(i, self.mode if self.over else self.conf["mode"]), "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix") and {"overlap": i["mix"]["overlap"]}, "bend": i.get("bend") or [], "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
@@ -1479,7 +1486,7 @@ class Engine:
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self._templates() and self._watchdog_now, "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
                     "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
-                    "guard": self._guard_state(), "emergency_ready": bool(self._emergency_media())}
+                    "guard": self._guard_state(), "assets": self.assets.state(), "emergency_ready": bool(self._emergency_media())}
 
     def _guard_state(self):
         source = self._listens()
@@ -1502,7 +1509,7 @@ class Engine:
                 cache.clear()
             try:
                 row = self.library.get(media)
-                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1), "film": Path(row["path"]).suffix.lower() in VIDEO or bool(row["clip"])}
+                cache[key] = {"title": row["title"], "seconds": round(row["cue_out"] - row["cue_in"], 1), "film": Path(row["path"]).suffix.lower() in VIDEO or bool(row["clip"]), "asset": self.assets.of(media) or None}
             except Problem:
                 cache[key] = {"title": "File is gone", "seconds": 0}
         return cache[key]

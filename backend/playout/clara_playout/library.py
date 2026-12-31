@@ -20,9 +20,9 @@ log = logging.getLogger("playout")
 
 KINDS = ("song", "jingle", "voice", "commercial", "video", "filler", "emergency", "news")
 FIELDS = ("id", "path", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs",
-          "added", "played", "state", "error", "clip", "clip_loop")      # clip: the video that is seen while this sounds
+          "added", "played", "state", "error", "clip", "clip_loop", "asset")      # clip: the video that is seen while this sounds, asset: what it was made of, see assets.py
 CHANGE = {"title": str, "artist": str, "kind": str, "category": str, "year": int, "cue_in": float, "cue_out": float, "next": float,
-          "intro": float, "gain": float, "clip": str, "clip_loop": lambda v: int(bool(v))}
+          "intro": float, "gain": float, "clip": str, "asset": str, "clip_loop": lambda v: int(bool(v))}
 TRIM = 12               # dB louder or softer at most
 KEEP = (4 if WEB else 40) * 2**30       # bytes of decoded sound at most
 LATER = 5               # urgency of a file that only has to be read once, see prepare
@@ -55,7 +55,7 @@ class Library:
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA {self.shared}.journal_mode=WAL; PRAGMA {self.shared}.synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS {self.shared}.media (id TEXT PRIMARY KEY, path TEXT, title TEXT, artist TEXT, kind TEXT, category TEXT DEFAULT '',
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
-              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0, clip TEXT DEFAULT '', clip_loop INTEGER DEFAULT 0);
+              gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0, clip TEXT DEFAULT '', clip_loop INTEGER DEFAULT 0, asset TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS {self.shared}.categories (kind TEXT, name TEXT COLLATE NOCASE, moved TEXT, PRIMARY KEY (kind, name));
             CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
@@ -64,7 +64,7 @@ class Library:
             CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
         """)
         have = {r["name"] for r in self._all(f"PRAGMA {self.shared}.table_info(media)")}
-        for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0"), ("clip", "TEXT DEFAULT ''"), ("clip_loop", "INTEGER DEFAULT 0")):       # not in the first version
+        for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0"), ("clip", "TEXT DEFAULT ''"), ("clip_loop", "INTEGER DEFAULT 0"), ("asset", "TEXT DEFAULT ''")):       # not in the first version
             if name not in have:
                 self._do(f"ALTER TABLE {self.shared}.media ADD COLUMN {name} {kind}")
         self._sounds = OrderedDict()    # media id -> samples, the ones that play soon
@@ -125,7 +125,7 @@ class Library:
         return found[0]
 
     def search(self, text="", kind="", category="", loose=False, offset=0, limit=100) -> dict:
-        where, args = ["1" if kind == "news" else "kind<>'news'"], []       # finished bulletins come and go by themselves
+        where, args = ["1" if kind == "news" else "kind<>'news'", "NOT (kind='video' AND asset<>'')"], []       # finished bulletins, and videos of an asset, come and go by themselves
         for word in str(text).split()[:8]:
             where.append("(title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\')")
             args += ["%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"] * 2
@@ -278,6 +278,26 @@ class Library:
             return Path(self.get(media)["path"]).suffix.lower() in sound.VIDEO
         except Problem:
             return False
+
+    def give_clip(self, media: str, asset: str, clip: str = None, path: Path = None, name: str = "", made: str = ""):
+        """The video of an asset is ready: it belongs to this sound, unless somebody chose another one meanwhile."""
+        with self._lock:
+            row = self.rows("id=? AND asset=? AND clip=''", media, asset)
+            if not row:
+                if path:
+                    path.unlink(missing_ok=True)
+                return
+            if not clip:
+                clip = uuid.uuid4().hex[:12]
+                self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner,asset) VALUES (?,?,?,'','video','',?,'new',?,?)", clip, str(path), name[:200], time.time(), EDITION, made)
+                self.prepare(clip, LATER)
+            self._do("UPDATE media SET clip=? WHERE id=?", clip, media)
+        self._changed()
+
+    def drop_clips(self):
+        """Videos of an asset that no sound has any more."""
+        for row in self._all("SELECT id FROM media WHERE kind='video' AND asset<>'' AND added<? AND id NOT IN (SELECT clip FROM media)", time.time() - 60):
+            self.remove(row["id"])
 
     def clips(self) -> set:
         """The videos that belong to a sound."""

@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 from clara_studio import gst
 
-from . import config
+from . import assets, config
 from .clock import RATE
 from .config import Problem
 from .editions import CLEAN
@@ -137,7 +137,7 @@ class VideoOutput(Output):
 
     # -- what has to be seen
     def _film(self, media):
-        """(path, None) of a file with pictures, (path, its seconds, whether it repeats) of the video that belongs to a sound, or None."""
+        """(path, None, ..) of a file with pictures, (path, its seconds, whether it repeats, whether its last picture stays) of the video that belongs to a sound, or None."""
         library = self.engine.library
         if self._files[0] != library.version:
             self._files = (library.version, {})
@@ -147,11 +147,11 @@ class VideoOutput(Output):
             try:
                 row = library.get(media)
                 if Path(row["path"]).suffix.lower() in VIDEO:
-                    found = row["path"], None, False
+                    found = row["path"], None, False, False
                 elif row["clip"]:
                     clip = library.get(row["clip"])
                     if clip["state"] == "ok" and Path(clip["path"]).suffix.lower() in VIDEO:
-                        found = clip["path"], clip["seconds"], bool(row["clip_loop"])
+                        found = clip["path"], clip["seconds"], bool(row["clip_loop"]), assets.read(clip).get("kind") in ("html", "image")
             except Problem:
                 pass
             known[media] = found
@@ -168,11 +168,11 @@ class VideoOutput(Output):
             voice = None
         cue = {"film": None}
         if voice:
-            path, seconds, again = self._film(voice.media)
+            path, seconds, again, stays = self._film(voice.media)
             cue = {"film": f"{voice.key}@{voice.offset}", "path": path, "zero": round((voice.start - voice.offset - self.head.lead) / RATE - offset, 5)}
             if seconds and again:
                 cue |= {"loop": seconds, "start": 0}
-            elif seconds and not voice.loop:
+            elif seconds and not voice.loop and not stays:
                 cue |= {"until": seconds + 2}       # a bit shorter than the sound: the last picture stays. Much shorter: then the one for music
             elif voice.loop:
                 cue |= {"loop": voice.loop / RATE, "start": voice.offset / RATE}
@@ -185,7 +185,7 @@ class VideoOutput(Output):
         return out
 
     def _place(self, media, at: float) -> float:
-        _path, seconds, again = self._film(media)
+        _path, seconds, again, _stays = self._film(media)
         return at % seconds if seconds and again else at
 
     def _hint(self):

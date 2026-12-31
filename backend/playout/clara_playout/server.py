@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -20,8 +21,9 @@ from .engine import Engine
 log = logging.getLogger("playout")
 
 WEB = Path(__file__).parent / "web"
+ASSETS = os.environ.get("CLARA_ASSETS", "https://*.your-objectstorage.com")      # where Clara Frames keeps them
 SAFE = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
-        "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; "
+        "Content-Security-Policy": f"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: {ASSETS}; media-src 'self' blob: {ASSETS}; frame-src {ASSETS}; "
                                    f"connect-src 'self' ws://127.0.0.1:{PORT} ws://localhost:{PORT}; frame-ancestors 'none'"}
 LARGEST = (1 if ON_SERVER else 20) * 2**30
 WAITING = 150       # pieces of sound for one page. A connection that is slower than this misses some

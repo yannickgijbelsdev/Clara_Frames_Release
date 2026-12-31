@@ -5,6 +5,7 @@ import { Eye, EyeOff, Film, PaintBucket } from "lucide-react";
 import api, { BACKEND } from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import { SecondaryButton } from "@/components/PrimaryButton";
+import { Toggle } from "@/components/fields";
 import { SafeAreaBar } from "@/components/SafeArea";
 import SceneCanvas from "@/components/SceneCanvas";
 import ElementInspector from "@/components/ElementInspector";
@@ -96,7 +97,7 @@ export default function SceneEditor() {
     setSelected(null);
   };
 
-  const save = () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [] });
+  const save = () => api.put(`/scenes/${id}`, { name: scene.name, width: scene.width, height: scene.height, background: scene.background, elements: scene.elements, flows: scene.flows || [], clara_studio: !!scene.clara_studio });
   const auto = useAutoSave(scene, save, 1000, history);
   const preview = async () => {
     if (await auto.save()) setLiveOpen(true);
@@ -163,6 +164,10 @@ export default function SceneEditor() {
         </div>
 
         <div className="bg-zinc-100 rounded-3xl clara-soft p-3 order-1 lg:order-none">
+          <div className="mb-2 rounded-2xl bg-white px-4 py-2.5">
+            <Toggle label="Play overlays from Clara Studio" checked={!!scene.clara_studio} onChange={(on) => setScene((s) => ({ ...s, clara_studio: on }))} testId="scene-clara-studio" />
+            {scene.clara_studio && <p className="mt-1 text-xs text-zinc-500">What belongs to a sound in Clara Studio is seen over this whole scene while it sounds.</p>}
+          </div>
           <SafeAreaBar size={scene} safe={safe} onChange={setSafe} problems={sceneProblems(scene, safe.margin)} onFix={() => setScene((s) => fixScene(s, safe.margin))}>
             {placements.length > 0 && (
               <button type="button" data-testid="toggle-flow-preview" aria-pressed={showFlows} onClick={() => setShowFlows((v) => !v)}

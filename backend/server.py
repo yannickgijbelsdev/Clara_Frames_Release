@@ -404,6 +404,7 @@ class SceneInput(BaseModel):
     background: Dict[str, Any] = {"mode": "transparent"}
     elements: List[Dict[str, Any]] = []
     flows: List[Dict[str, Any]] = []
+    clara_studio: Optional[bool] = None     # what belongs to a sound in Clara Studio is seen on top of this scene. None: as it was
     workspace_id: Optional[str] = None
 
 class PancarteInput(BaseModel):
@@ -1964,6 +1965,7 @@ async def create_scene(body: SceneInput, user: dict = Depends(allow("edit"))):
         "background": body.background,
         "elements": body.elements,
         "flows": body.flows,
+        "clara_studio": bool(body.clara_studio),
         "public_token": uuid.uuid4().hex,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -1987,7 +1989,7 @@ async def update_scene(scene_id: str, body: SceneInput, user: dict = Depends(all
     await db.scenes.update_one({"id": scene_id}, {"$set": {
         "name": body.name, "width": body.width, "height": body.height,
         "background": body.background, "elements": body.elements,
-        "flows": body.flows,
+        "flows": body.flows, **({} if body.clara_studio is None else {"clara_studio": body.clara_studio}),
         "updated_at": datetime.now(timezone.utc).isoformat()}})
     doc = await db.scenes.find_one({"id": scene_id}, {"_id": 0})
     return doc
@@ -3707,6 +3709,57 @@ function showCues(list){
   });
 }
 
+// What belongs to a sound in Clara Studio: an animation, a video or a picture over the whole scene, exactly while it sounds.
+// It is told some seconds before, so a video is there in time.
+var claraOn={};
+function showClara(d){
+  var now={}, offset=d ? d.now-Date.now() : 0;
+  (d ? d.cues : []).forEach(function(c){
+    now[c.id]=true;
+    var o=claraOn[c.id];
+    if(o){ o.until=c.until-offset; return; }
+    var kind=c.kind==='video' ? 'video' : c.kind==='image' ? 'img' : 'iframe', node=document.createElement(kind);
+    o=claraOn[c.id]={node:node, until:c.until-offset};
+    var at=c.at-offset, url=safeUrl(c.url);
+    node.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;object-fit:contain;opacity:0;transition:opacity .15s;z-index:900;pointer-events:none;';
+    function see(){ if(claraOn[c.id]===o) node.style.opacity=1; }
+    function place(){ return (Date.now()-at)/1000; }
+    if(kind==='video'){
+      node.muted=true; node.playsInline=true; node.preload='auto'; node.loop=!!c.loop; node.src=url;
+      node.onended=function(){ node.style.opacity=0; };
+      node.onplaying=see;
+    } else if(kind==='iframe'){
+      node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.setAttribute('sandbox','allow-scripts');
+      node.onload=function(){ if(node.src) see(); };
+    } else node.src=url;
+    stage.appendChild(node);
+    function begin(){
+      if(claraOn[c.id]!==o) return;
+      if(kind==='video'){
+        var go=function(){
+          var t=place(), all=node.duration||0;
+          if(!c.loop && all && t>=all) return;
+          if(t>0.15) node.currentTime=c.loop && all ? t%all : t;
+          var p=node.play(); if(p) p.catch(function(){});
+        };
+        if(node.readyState>0) go(); else node.onloadedmetadata=go;
+      } else if(kind==='iframe'){ node.src=url; setTimeout(see, 1500); } // an animation starts when it is loaded
+      else see();
+    }
+    setTimeout(begin, Math.max(0, at-Date.now()));
+  });
+  var t=Date.now();
+  Object.keys(claraOn).forEach(function(id){ if(!now[id]) claraOn[id].until=Math.min(claraOn[id].until, t); });
+}
+setInterval(function(){
+  var t=Date.now();
+  Object.keys(claraOn).forEach(function(id){
+    var o=claraOn[id]; if(o.until>t) return;
+    delete claraOn[id]; o.node.style.opacity=0;
+    setTimeout(function(){ o.node.remove(); }, 200);
+  });
+}, 50);
+
 // Play, stop, resume, the live panel and shows: looked at every second, one request at a time.
 (function(){
   if(PUBKIND!=='scene') return;
@@ -3716,6 +3769,7 @@ function showCues(list){
       .then(function(d){
         holding=!!d.hold;
         showCues(d.cues||[]);
+        showClara(d.clara);
         placements.forEach(function(f){
           var c=f.flow && d[f.flow.id]; if(!c) return;
           var go=c.trigger>f._lastTrig, halt=c.stop>f._lastStop, lv=c.live && c.live.ts>f._lastLive ? c.live : null;
@@ -3831,7 +3885,7 @@ async def set_hold(body: HoldInput, user: dict = Depends(allow("air"))):
 @api_router.get("/public/scene/{token}/control")
 async def public_control(token: str):
     """What was pressed for the flows in this scene. Asked every second, so only what is needed."""
-    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "id": 1, "user_id": 1, "workspace_id": 1, "flows.flow_id": 1})
+    scene = await db.scenes.find_one({"public_token": token}, {"_id": 0, "id": 1, "user_id": 1, "workspace_id": 1, "clara_studio": 1, "flows.flow_id": 1})
     if not scene:
         raise HTTPException(status_code=404, detail="Scene not found")
     ids = [pl["flow_id"] for pl in scene.get("flows") or [] if isinstance(pl.get("flow_id"), str)]
@@ -3839,7 +3893,8 @@ async def public_control(token: str):
                                 {"_id": 0, "id": 1, "manual_trigger": 1, "manual_stop": 1, "paused": 1, "live": 1}).to_list(200)
     hold = await _auto_hold(scene.get("user_id"), scene.get("workspace_id"))
     cues = await db.show_cues.find({**_on_now(), "scene_id": scene["id"], "user_id": scene.get("user_id")}, {"_id": 0, "id": 1, "width": 1, "height": 1}).sort("at", 1).to_list(20)
-    return JSONResponse({"hold": hold["held"] or hold["talking"] or hold["cutting"], **({"cues": cues} if cues else {}), **{f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
+    clara = await _clara_seen(scene) if scene.get("clara_studio") else []
+    return JSONResponse({"hold": hold["held"] or hold["talking"] or hold["cutting"], **({"cues": cues} if cues else {}), **({"clara": {"now": _now_ms(), "cues": clara}} if clara else {}), **{f["id"]: {"trigger": f.get("manual_trigger") or 0, "stop": f.get("manual_stop") or 0,
                                    "paused": bool(f.get("paused")), "live": f.get("live")} for f in flows}},
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
@@ -4482,6 +4537,79 @@ async def remove_clara_program(program: dict = Depends(get_clara_program)):
     clara_remote.DESKS.pop(program["id"], None)
     return {"ok": True}
 
+# ---- What is seen while something sounds in Clara Studio: an asset from here, on every scene that wants it ----
+CLARA_SEEN = {}         # which Clara Studio -> its cues. Like the desks only in memory: it tells them again every few seconds
+
+class ClaraCue(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    asset: str = Field(max_length=64)
+    starts: float = Field(ge=-86400, le=120)        # seconds from now, so no clocks have to be compared
+    ends: float = Field(ge=-86400, le=86400)
+    loop: bool = False
+
+class ClaraCues(BaseModel):
+    cues: List[ClaraCue] = Field(max_length=20)
+
+async def get_clara_place(request: Request) -> dict:
+    """A Clara Studio itself: a program with its own key, or one that runs on this server. Which account, and which customer when it has one."""
+    if found := clara_browser.by_key(request.headers.get("Authorization", "").removeprefix("Bearer ")):
+        doc = await everything.clara_browser.find_one({"id": found.id})
+        if not doc:
+            raise HTTPException(status_code=401, detail="Unknown Clara Studio")
+        return {"id": doc["id"], "user_id": doc["user_id"], "customer": doc.get("customer_id"), "only": bool(doc.get("customer_id"))}
+    program = await get_clara_program(request)
+    return {"id": program["id"], "user_id": program["user_id"], "customer": None, "only": False}
+
+async def _clara_assets(owner: str, projects: Optional[dict] = None, **more) -> list:
+    """projects: of a customer, when only those may be seen."""
+    names = {w["id"]: w.get("name", "") for w in await db.workspaces.find({"user_id": owner}, {"_id": 0, "id": 1, "name": 1, "customer_id": 1}).to_list(1000) if projects is None or w["id"] in projects}
+    docs = await db.overlays.find({"user_id": owner, **more, **({"workspace_id": {"$in": list(names)}} if projects is not None else {})}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return [{**{k: d.get(k) for k in ("id", "name", "kind", "url")}, "project": names.get(d.get("workspace_id"), "")} for d in docs]
+
+async def _place_assets(place: dict, **more) -> list:
+    projects = {w["id"] async for w in everything.workspaces.find({"user_id": place["user_id"], "customer_id": place["customer"]}, {"id": 1})} if place["only"] else None
+    return await _clara_assets(place["user_id"], projects, **more)
+
+@api_router.get("/clara-studio/assets")
+async def clara_assets(request: Request, id: str = Query("", max_length=64)):
+    """The assets that can belong to a sound, for somebody who signed in to the program or for the program itself."""
+    more = {"id": id} if id else {}
+    if request.headers.get("Authorization", "").startswith(f"Bearer {CLARA_KEY}"):
+        user = await get_clara_user(request)
+        if not may(user, "view"):
+            raise HTTPException(status_code=403, detail="Your account may not see the assets")
+        return await _clara_assets(user["account_id"], **more)
+    return await _place_assets(await get_clara_place(request), **more)
+
+@api_router.post("/clara-studio/overlays")
+async def clara_overlays(body: ClaraCues, place: dict = Depends(get_clara_place)):
+    """What is seen now or very soon. The whole list every time."""
+    now = _now_ms()
+    assets = {a["id"]: a for a in await _place_assets(place, **{"id": {"$in": [c.asset for c in body.cues]}})} if body.cues else {}
+    homes = {d["id"]: await _customer_of(place["user_id"], d.get("workspace_id")) for d in await everything.overlays.find({"user_id": place["user_id"], "id": {"$in": list(assets)}}, {"id": 1, "workspace_id": 1}).to_list(20)} if assets else {}
+    before = {c["id"]: c for c in CLARA_SEEN.get(place["id"], {"cues": []})["cues"]}
+    cues = []
+    for c in body.cues:
+        if not (a := assets.get(c.asset)):
+            continue
+        at, old = now + round(c.starts * 1000), before.get(c.id)
+        if old and abs(old["at"] - at) < 250:       # only the internet was a bit slower
+            at = old["at"]
+        cues.append({"id": c.id, "kind": a["kind"], "url": a["url"], "at": at, "until": now + round(c.ends * 1000), "loop": c.loop, "customer": homes.get(c.asset)})
+    CLARA_SEEN[place["id"]] = {"user_id": place["user_id"], "cues": cues}
+    if not cues:
+        del CLARA_SEEN[place["id"]]
+    return {"ok": True}
+
+async def _clara_seen(scene: dict) -> list:
+    """For one scene. A customer never sees what belongs to another one."""
+    now = _now_ms()
+    found = [c for s in list(CLARA_SEEN.values()) if s["user_id"] == scene.get("user_id") for c in s["cues"] if c["until"] > now]
+    if not found:
+        return []
+    customer = await _customer_of(scene.get("user_id"), scene.get("workspace_id"))
+    return [{k: v for k, v in c.items() if k != "customer"} for c in found if c["customer"] == customer]
+
 @api_router.get("/clara-studio/programs")
 async def list_clara_programs(user: dict = Depends(allow("studio"))):
     docs = await db.clara_programs.find({"user_id": user["id"]}).sort("name", 1).to_list(100)
@@ -4511,6 +4639,8 @@ async def look_at_clara(program_id: str, have: int = 0, wait: float = Query(0, g
 @api_router.post("/clara-studio/programs/{program_id}")
 async def order_clara(program_id: str, body: ClaraOrder, user: dict = Depends(allow("studio"))):
     desk, who = await _clara_desk(program_id, user), await _clara_person(user)
+    if body.cmd == "assets":        # here it is known which projects this person may see
+        return {"ok": True, "result": await _clara_assets(user["id"])}
     try:
         return await desk.order(who, body.cmd, body.args)
     except clara_remote.Away:
