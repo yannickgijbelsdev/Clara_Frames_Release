@@ -107,3 +107,27 @@ def test_listeners_stay_as_far_behind_after_a_restart(studio, home):  # noqa: F8
     time.sleep(1)
     assert abs((server.got - before) / 16000 - (time.monotonic() - server.began) - 4) < 0.6
     server.door.close()
+
+
+def test_a_jam_does_not_make_listeners_later():
+    """What waited longer than listeners are behind is left out."""
+    from clara_playout.outputs import OLD, _Sender
+    got = []
+
+    class Jam:
+        def send(self, data):
+            got.append((float(data), time.monotonic()))
+            if len(got) == 1:
+                time.sleep(4)
+
+        def close(self):
+            pass
+    sender = _Sender(Jam(), lambda: 1.0)
+    end = time.monotonic() + 5
+    while (now := time.monotonic()) < end:
+        sender.queue.put((str(now).encode(), now))
+        time.sleep(0.05)
+    wait(lambda: sender.queue.empty())
+    sender.close()
+    ages = [sent - made for made, sent in got[1:]]
+    assert 0.9 + OLD < max(ages) < 1.1 + OLD and ages[-1] < 0.2

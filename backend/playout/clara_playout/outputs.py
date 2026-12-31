@@ -29,6 +29,7 @@ LATE = round(processing.LATENCY * RATE)
 CAPS = f"audio/x-raw,format=F32LE,rate={RATE},channels=2,layout=interleaved"
 SMOOTH = BLOCK / RATE / 0.4     # the meter of the stereo width takes 0.4 seconds to follow
 LIVE = AHEAD + 2 * BLOCK + RATE // 10      # so much later live sound goes out: it is safe against a busy computer too
+OLD = 1.5       # seconds that a piece for a server may wait on top of that
 SPOKEN = 10 ** (-35 / 20)      # an open microphone is louder than this when somebody uses it
 QUIET = 10 ** (-55 / 20)
 MP3 = ("lamemp3enc", "avenc_libmp3lame", "mfmp3enc")
@@ -202,7 +203,7 @@ class Output:
             raise
         try:
             if icecast:
-                sender = self.sender = _Sender(icecast)
+                sender = self.sender = _Sender(icecast, lambda: self._keeps / RATE)
                 sink.connect("new-sample", sender.take)
             elif sink.get_name() == "test":
                 sink.connect("handoff", self.engine.on_test_sound, self)
@@ -396,7 +397,8 @@ class Output:
 
 class _Sender:
     """Sends in its own thread, so a slow connection does not hold up the sound."""
-    def __init__(self, icecast):
+    def __init__(self, icecast, keeps=lambda: 0.0):
+        self.keeps = keeps  # seconds that listeners are behind: what is older after a jam would make them later for good
         self.icecast, self.queue, self.error, self.sent = icecast, queue.Queue(maxsize=4000), None, 0
         self.at = 0.0       # until where it was sent, in seconds of the computer
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -418,6 +420,8 @@ class _Sender:
             if piece is None:
                 return
             data, at = piece
+            if at and time.monotonic() - at > self.keeps() + OLD:
+                continue
             try:
                 self.icecast.send(data)
                 self.sent += len(data)
