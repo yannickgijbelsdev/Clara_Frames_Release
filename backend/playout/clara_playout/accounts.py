@@ -19,7 +19,7 @@ log = logging.getLogger("playout")
 
 COMMANDS = {
     "add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "set_bend", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
-    "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output",
+    "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output", "catch_up",
     "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media", "save_category", "remove_category", "set_category",
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "give_back", "clear_hour", "push_hour", "load_hour", "record_in_hour",
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video",
@@ -30,7 +30,7 @@ COMMANDS = {
 LASTS = 14 * 3600       # seconds that somebody stays signed in
 LOOK = 60               # seconds between two questions if the rights changed
 MOST = 50
-SETTINGS = {"save_output", "remove_output", "switch_output", "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_headphones", "test_card", "screens", "still",
+SETTINGS = {"save_output", "remove_output", "switch_output", "catch_up", "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_headphones", "test_card", "screens", "still",
             "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "set_players", "set_warning", "set_video", "install_update", "join_sync", "leave_sync", "take_lead", "sync_key",
             "save_edition", "remove_edition", "finish_setup", "set_remote", "save_console", "set_feed", "set_fader", "set_many", "open_here"}
 COMMERCIALS = {"ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video"}

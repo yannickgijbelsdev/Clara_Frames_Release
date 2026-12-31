@@ -1280,6 +1280,13 @@ class Engine:
             output.start()
         self.on_change()
 
+    def catch_up(self, id: str):
+        """The delay counts at once. Listeners miss a few seconds of what plays now."""
+        head = self._output(id).head
+        if not head:
+            raise Problem("This output does not run now")
+        head.hurry = True
+
     def set_processing(self, id: str, **settings):
         output = self._output(id)
         try:

@@ -55,6 +55,7 @@ class Head:
         self.pcm = pcm
         self.lead = lead            # how far ahead it is now
         self.plan = None
+        self.hurry = False          # somebody wants the full lead at once, in the middle of an item
         self.next = None            # the first sample of the programme that was not made yet
         self.split = False          # each player apart, see render
         self._tail = None           # (plan, lead, samples done, samples in total): the sound that disappears
@@ -83,12 +84,15 @@ class Head:
                         break
                 if not plan.at(here, left) and not plan.at(wall + target, left):
                     size, jump = 0, True        # nobody hears it now
+                if self.hurry:
+                    size, jump = 0, True
             if size:
                 parts.append(self._make(wall, size))
                 wall, left = wall + size, left - size
             if jump:
                 self._leave(CATCH_UP)
                 self.lead = target
+        self.hurry = False
         self.next = wall + self.lead
         return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
 

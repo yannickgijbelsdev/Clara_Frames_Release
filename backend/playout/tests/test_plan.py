@@ -180,6 +180,10 @@ def test_a_stream_gives_up_its_lead_and_catches_up():
     now = P.make(items, S(6), action=(1, S(6)))
     out = run(head, now, S(6), 1, lead)
     assert head.lead == 0 and out[RATE // 2] == pytest.approx(0.4, abs=0.01)
+    other = Head(sound.get)
+    run(other, now, S(6), 1, 0)
+    other.hurry = True          # somebody does not want to wait for c
+    assert run(other, now, S(7), 2, lead)[-1] == pytest.approx(0.4, abs=0.01) and other.lead == lead and not other.hurry
     out = run(head, now, S(7), 25, lead)
     # c starts for listeners at second 36, so it leaves at second 27.
     assert head.lead == lead
