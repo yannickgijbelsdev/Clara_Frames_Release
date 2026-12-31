@@ -2693,13 +2693,13 @@ async def _get_public_overlay_scene(token: str) -> dict:
     return _pancarte_as_scene(pan)
 
 async def _get_public_now_playing(token: str) -> dict:
-    """A design on its own: a transparent scene that it fills completely."""
+    """A design on its own: a transparent scene that it fills completely. Only another size loads that page again."""
     design = await db.now_playing.find_one({"public_token": token}, {"_id": 0})
     if not design:
         raise HTTPException(status_code=404, detail="Now playing design not found")
-    return _pancarte_as_scene({**design, "background": {"mode": "transparent"}, "elements": [
+    return {**_pancarte_as_scene({**design, "background": {"mode": "transparent"}, "elements": [
         {"id": design["id"], "type": "now_playing", "x": 0, "y": 0, "w": design["width"], "h": design["height"],
-         "props": {"name": "now_playing", "designId": design["id"]}}]})
+         "props": {"name": "now_playing", "designId": design["id"]}}]}), "_stamp": f"{design['width']}x{design['height']}"}
 
 async def _get_public_asset(token: str) -> dict:
     """An empty asset: a transparent scene with only its flow."""
@@ -2714,12 +2714,27 @@ async def _get_public_asset(token: str) -> dict:
 # Whoever shows the asset decides when: its flow starts with it and goes on until it is gone, whatever it does in a scene.
 ASSET_FLOW = {"triggers": [{"id": "asset", "type": "always"}], "after": "loop", "during": None, "live": None, "paused": False, "overTalk": True}
 
-async def _render_overlay_html(scene: dict, token: str, pubkind: str) -> str:
-    owner = scene.get("user_id")
-    scene = without_owner(await expand_scene_flows(scene))
+async def _drawn_scene(scene: dict, pubkind: str) -> dict:
+    """The scene with everything that is in it, as the page needs it."""
+    v, parts, *_ = await _scene_control(scene)
+    scene = {**without_owner(await expand_scene_flows(scene)), "_v": v, "_parts": parts}
     if pubkind == "asset":
         for pl in scene["flows"]:
             pl["_flow"] = pl["_flow"] and {**pl["_flow"], **ASSET_FLOW}
+    return scene
+
+@api_router.get("/public/{pubkind}/{token}/parts.json")
+async def public_parts(pubkind: Literal["scene", "overlay", "asset", "now-playing"], token: str):
+    """What is in a scene as it is now, for a page that is open and goes on."""
+    find = {"scene": _get_public_scene, "overlay": _get_public_overlay_scene, "asset": _get_public_asset, "now-playing": _get_public_now_playing}[pubkind]
+    scene = await _drawn_scene(await find(token), pubkind)
+    return JSONResponse({"parts": scene["_parts"], "flows": [{k: pl.get(k) for k in ("id", "flow_id", "_flow", "_pancartes")} for pl in scene.get("flows") or []],
+                         "designs": {str(el.get("id")): el["_design"] for el in scene.get("elements") or [] if el.get("_design")}},
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+
+async def _render_overlay_html(scene: dict, token: str, pubkind: str) -> str:
+    owner = scene.get("user_id")
+    scene = await _drawn_scene(scene, pubkind)
     # Escaped, so no text in a scene can close the <script> tag it is written into.
     scene_json = (json.dumps(scene).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
     backend = os.environ.get("FRONTEND_URL", "")
@@ -2757,8 +2772,8 @@ async def public_asset_values(token: str):
 
 @api_router.get("/public/asset/{token}/version")
 async def public_asset_version(token: str):
-    v, *_ = await _scene_control(await _get_public_asset(token))
-    return JSONResponse({"v": v}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+    v, parts, *_ = await _scene_control(await _get_public_asset(token))
+    return JSONResponse({"v": v, "parts": parts}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 @api_router.get("/public/now-playing/{token}/overlay", response_class=HTMLResponse)
 async def public_now_playing(token: str):
@@ -3090,16 +3105,26 @@ function buildMessages(el, host, takeTurns){
 
 // A Now playing design keeps its own size and is scaled to fit the element.
 function buildNowPlaying(el, host){
-  var g=el._design, k=Math.min(el.w/g.width, el.h/g.height), hold=document.createElement('div');
+  var g=el._design, hold=document.createElement('div');
   host.style.position='relative';
-  hold.style.position='absolute'; hold.style.width=g.width+'px'; hold.style.height=g.height+'px'; hold.style.transformOrigin='top left';
-  hold.style.left=((el.w-g.width*k)/2)+'px'; hold.style.top=((el.h-g.height*k)/2)+'px'; hold.style.transform='scale('+k+')';
-  host.appendChild(hold);
+  hold.style.position='absolute'; hold.style.transformOrigin='top left';
+  function place(g){
+    var k=Math.min(el.w/g.width, el.h/g.height);
+    hold.style.width=g.width+'px'; hold.style.height=g.height+'px';
+    hold.style.left=((el.w-g.width*k)/2)+'px'; hold.style.top=((el.h-g.height*k)/2)+'px'; hold.style.transform='scale('+k+')';
+  }
+  place(g); host.appendChild(hold);
   var view=ClaraNowPlaying.mount(hold, g);
-  var song={design:g, view:view, node:hold};
+  var song={id:el.id, design:g, view:view, node:hold};
+  // The design was changed: it gets its new look, and what it shows goes on.
+  song.restyle=function(d){
+    if(!d || same(d, song.design)) return;
+    song.design=el._design=d; place(d); view.setDesign(d); updateSongs([song], lastValues);
+  };
   updateSongs([song], lastValues);
   return song;
 }
+function same(a, b){ return JSON.stringify(a)===JSON.stringify(b); }
 function updateSongs(list, values){
   if(!Object.keys(values).length) return;
   list.forEach(function(n){ n.view.update(ClaraNowPlaying.songOf(n.design, values)); });
@@ -3446,6 +3471,72 @@ var placements = [];
   }
   var partSecs=entranceAnim({entrance: flow?flow.entrance:'none'}) ? (flow.entranceDuration||0.6) : 0;
   var partNodes=[introNode, transNode, outroNode].filter(Boolean);
+  // The flow was changed while the page is open. What is on screen stays, and the rest goes on as it is now.
+  function text(pan){ return JSON.stringify(pan, function(k, v){ return k==='updated_at' || k==='_design' || k==='_pos' ? undefined : v; }); }
+  function partsOf(f){ return [(f && f.intro)||sc.intro||null, (f && f.transition)||null, (f && f.outro)||sc.outro||null]; }
+  var newParts=false, picked=null;
+  function swapParts(){
+    if(!newParts || partNodes.some(isUp)) return;  // one is on screen: when it is gone
+    newParts=false;
+    partNodes.forEach(function(n){ hidePart(n); n.remove(); });
+    var p=partsOf(flow); fIntro=p[0]; fTrans=p[1]; fOutro=p[2];
+    introNode=buildOverlayNode(fIntro); transNode=buildOverlayNode(fTrans); outroNode=buildOverlayNode(fOutro);
+    partNodes=[introNode, transNode, outroNode].filter(Boolean);
+    partNodes.forEach(function(n){ cont.appendChild(n); });
+    refit();
+  }
+  // The list of what this run plays, made again, and the place in it where it is now.
+  function refit(){
+    if(!playing) return;
+    if(live){ pans=pickPans(runSeed, 1, null, false); shown=liveIndex(); if(shown<0) hideEverything(); return; }
+    var st=stepArr[sIdx]||{}, at=st.t==='pan' ? st.i : st.trans ? st.nextPan-1 : st.node && sIdx===0 ? 0 : pans.length-1, was=pans[at], ready=preRendered>=0 ? pans[preRendered] : null;
+    if(picked) pans=pickPans(picked[0], Math.max(1,(flow&&flow.rounds)||1), picked[1], !!(flow&&flow.shuffle));
+    if(!pans.length){ clearTmr(); playing=false; stepArr=[]; idle(); return; }
+    function find(pan, near){
+      var best=-1;
+      pans.forEach(function(p, i){ if(pan && p.id===pan.id && (best<0 || Math.abs(i-near)<Math.abs(best-near))) best=i; });
+      return best;
+    }
+    var i=find(was, at), gone=i<0; if(gone) i=Math.min(at, pans.length);
+    preRendered=ready ? find(ready, preRendered) : -1; if(preRendered<0) preRenderedNode=null;
+    if(shown>=0) shown=Math.min(i, pans.length-1);
+    stepArr=buildSteps();
+    var pos=stepArr.length;
+    for(var k=0;k<stepArr.length;k++) if(stepArr[k].t==='pan' && stepArr[k].i===i){ pos=k; break; }
+    // Timers go to the step after sIdx.
+    if(st.t==='part' && !st.trans) sIdx=at===0 && sIdx===0 && introNode ? 0 : stepArr.length-1;
+    else if(st.trans && !gone) sIdx=stepArr[pos+1] && stepArr[pos+1].trans ? pos+1 : pos;
+    else sIdx=gone ? pos-1 : pos;
+  }
+  function change(next){
+    if(same([flow, slots], [next._flow, next._pancartes])) return;
+    var old=flow, on=playing && shown>=0 && pans.length ? pans[((shown%pans.length)+pans.length)%pans.length] : null, wasAlways=always;
+    flow=next._flow||null; slots=next._pancartes||[]; me.flow=flow; pl._flow=flow; pl._pancartes=slots;
+    triggers=flowTriggers(flow); after=flowAfter(flow); always=triggers.some(function(t){ return t.type==='always'; });
+    partSecs=entranceAnim({entrance: flow?flow.entrance:'none'}) ? (flow.entranceDuration||0.6) : 0;
+    if(!same((old&&old.during)||null, (flow&&flow.during)||null)){
+      during=(flow&&flow.during)||null; programme='';
+      var told=during && lastValues[during.sourceId+':programme'];
+      if(told) programme=told;
+      windows=during ? told ? duringWindows(during, told) : [] : null;
+      if(!during) inShow=true;  // otherwise the next look decides
+    }
+    nextTimed=nextStartMs(flow, Date.now(), windows);
+    if(!flow || !slots.length){ clearDelays(); clearTmr(); waitUntil=0; playing=false; live=null; hideEverything(); cdNode.style.display='none'; return; }
+    refit();
+    if(!same(partsOf(old), partsOf(flow))){ newParts=true; swapParts(); }
+    if(playing && on && shown>=0){
+      var now=pans[shown];
+      if(now && now.id===on.id && !same(now, on)){
+        var designs={}; (now.elements||[]).forEach(function(el){ if(el._design) designs[el.id]=el._design; });
+        if(text(now)===text(on)) cur.songs.forEach(function(n){ n.restyle(designs[n.id]); });
+        else if(!mediaCleanup && preRendered<0) renderPan(shown);  // its time goes on. One that waits for a video keeps that video
+      }
+    }
+    if(!playing && !stopped){
+      if(always && inShow && !(wasAlways && due)) startSoon(Date.now()); else idle();
+    }
+  }
   function isUp(node){ return !!node && node.style.display!=='none'; }
   function hidePart(node){
     clearTimeout(node._leave); node.style.display='none'; node.style.animation='';
@@ -3611,7 +3702,8 @@ var placements = [];
     if(stopped) return;
     runSeed=String(seed); round=loop||0; live=null;
     waitUntil=0; preRendered=-1; preRenderedNode=null; cdNode.style.display='none'; playing=true;
-    pans=pickPans(round ? runSeed+'#'+round : runSeed, Math.max(1,(flow&&flow.rounds)||1), before, !!(flow&&flow.shuffle));
+    picked=[round ? runSeed+'#'+round : runSeed, before];
+    pans=pickPans(picked[0], Math.max(1,(flow&&flow.rounds)||1), before, !!(flow&&flow.shuffle));
     stepArr=buildSteps(); play(0);
     if(flow) flowEvent(flow.id, 'start', runSeed);
   }
@@ -3699,6 +3791,7 @@ var placements = [];
   function startNow(ts){ if(!slots.length) return; stopped=false; me._paused=false; clearDelays(); nextTimed=nextStartMs(flow, Date.now(), windows); byHand=true; start(ts); }
 
   function tickPlacement(nowMs){
+    swapParts();
     followShow(nowMs);
     if(stopped) return;
     var turn=0;
@@ -3735,7 +3828,7 @@ var placements = [];
       var all={}, on=partNodes.filter(function(n){ return n._r; });
       ['clocks','apis','images','songs'].forEach(function(k){ all[k]=on.reduce(function(l,n){ return l.concat(n._r[k]); }, cur[k]); });
       return all;
-    }, tickPlacement:tickPlacement, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
+    }, tickPlacement:tickPlacement, change:change, onValues:onValues, onFlowEvent:onFlowEvent, _state:null,
     early:function(){ if(slots.length) fetchEarly(slots[0]._pool[0]); },
     boot:function(){ if(!slots.length) return; if(flow && flow.live && flow.live.state==='live'){ nextTimed=nextStartMs(flow, Date.now(), windows); setLive(flow.live, true); } else if(flow && flow.paused){ stopped=true; hideEverything(); } else { arm(); } },
     _lastTrig:(flow && flow.manual_trigger) || 0, triggerNow:startNow,
@@ -3997,30 +4090,34 @@ setInterval(function(){
   look();
 })();
 
-// Auto-sync: reload the overlay when the scene / its sequences / its overlays are edited
-// & saved (so vMix updates without a manual refresh). The first poll establishes the
-// baseline version, so we never reload spuriously on load.
+// Follows changes. Only a change of the scene itself loads the page again. A flow, an overlay or a design that was changed
+// comes in here, while everything on screen goes on.
 (function(){
-  var _ver = '';
+  var ver=SCENE._v, parts=SCENE._parts;
+  function ask(what){ return fetch(PUBBASE + what, {cache:'no-store'}).then(function(r){ if(!r.ok) throw r; return r.json(); }); }
   setInterval(function(){
-    fetch(PUBBASE + '/version', {cache:'no-store'})
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if(!d) return;
-        if(!d.v) return;
-        if(!_ver){ _ver = d.v; return; }
-        if(d.v !== _ver){ location.reload(true); }
-      })
-      .catch(function(){});
+    ask('/version').then(function(d){
+      if(d.v!==ver){ ver=d.v; location.reload(); return; }
+      if(!d.parts || d.parts===parts) return;
+      return ask('/parts.json').then(function(p){
+        parts=p.parts;
+        songs.forEach(function(n){ n.restyle(p.designs[n.id]); });
+        var byId={}; p.flows.forEach(function(pl){ byId[pl.id]=pl; });
+        placements.forEach(function(f){ var next=byId[f.pl.id]; if(next && next.flow_id===f.pl.flow_id) f.change(next); });
+        poll();
+      });
+    }).catch(function(){});
   }, 4000);
 })();
 </script>
 </body></html>"""
 
+def _scene_stamp(scene: dict) -> str:
+    return f"2:{scene.get('_stamp') or scene.get('updated_at') or ''}"  # another number in front loads every open page again after an update
+
 async def _scene_control(scene: dict):
-    """Per-sequence control state + a composite version string for the overlay.
-    The version is the newest updated_at across the scene, its sequences (flows) and the
-    overlays (pancartes) they reference — so editing any of them auto-reloads the vMix overlay."""
+    """What the page of a scene looks at: the version of the scene itself, the version of all that is in it, and the state per flow.
+    Only a change of the scene itself loads the page again. A change of a flow, an overlay or a design comes in while everything goes on."""
     trig: Dict[str, int] = {}
     stops: Dict[str, int] = {}
     paused: Dict[str, bool] = {}
@@ -4053,14 +4150,13 @@ async def _scene_control(scene: dict):
             stamps.append((await design_of(el, owner) or {}).get("updated_at") or "")
     for el in scene.get("elements", []):
         stamps.append((await design_of(el, owner) or {}).get("updated_at") or "")
-    v = max(stamps) if stamps else ""
-    return v, trig, stops, paused
+    return _scene_stamp(scene), f"{max(stamps)}|{len(stamps)}", trig, stops, paused
 
 @api_router.get("/public/scene/{token}/version")
 async def public_version(token: str):
     scene = await _get_public_scene(token)
-    v, trig, stops, paused = await _scene_control(scene)
-    return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+    v, parts, trig, stops, paused = await _scene_control(scene)
+    return JSONResponse({"v": v, "parts": parts, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 def _equipment_for(customer: Optional[str]) -> dict:
     """A project can use the studios of its customer and those of the account itself, never those of another customer."""
@@ -4111,8 +4207,8 @@ async def public_control(token: str):
 @api_router.get("/public/overlay/{token}/version")
 async def public_overlay_version(token: str):
     scene = await _get_public_overlay_scene(token)
-    v, trig, stops, paused = await _scene_control(scene)
-    return JSONResponse({"v": v, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+    v, parts, trig, stops, paused = await _scene_control(scene)
+    return JSONResponse({"v": v, "parts": parts, "triggers": trig, "stops": stops, "paused": paused}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 SNOW_KEY = "clara:snow"  # between the values of the sources, so a page that is open follows it by itself
 
@@ -4189,8 +4285,8 @@ async def public_overlay_values(token: str):
 
 @api_router.get("/public/now-playing/{token}/version")
 async def public_now_playing_version(token: str):
-    v, *_ = await _scene_control(await _get_public_now_playing(token))
-    return JSONResponse({"v": v}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
+    v, parts, *_ = await _scene_control(await _get_public_now_playing(token))
+    return JSONResponse({"v": v, "parts": parts}, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 @api_router.get("/public/now-playing/{token}/values.json")
 async def public_now_playing_values(token: str):

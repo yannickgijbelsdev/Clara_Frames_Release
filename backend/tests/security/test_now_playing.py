@@ -36,9 +36,9 @@ def test_design_on_its_own(api, victim, song):
     scene = scene_in(html)
     assert (scene["width"], scene["height"], scene["elements"][0]["_design"]["style"]["shape"]) == (800, 200, "vinyl")
     assert anyone.get(f"{base}/values.json").json() == {f"{song}:title": "Song", f"{song}:artist": "Band", f"{song}:artwork": "https://x.test/c.jpg", "clara:snow": "on"}
-    before = anyone.get(f"{base}/version").json()["v"]
+    before = anyone.get(f"{base}/version").json()["parts"]
     assert victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song}).status_code == 200
-    assert anyone.get(f"{base}/version").json()["v"] > before
+    assert anyone.get(f"{base}/version").json()["parts"] > before
     assert anyone.get("/api/public/now-playing/nope/overlay").status_code == 404
 
 
@@ -54,9 +54,11 @@ def test_design_as_element(api, victim, song):
         base = f"/api/public/{kind}/{token}"
         assert find(scene_in(anyone.get(f"{base}/overlay").text))[0]["_design"]["source_id"] == song
         assert anyone.get(f"{base}/values.json").json()[f"{song}:title"] == "Song"
-        old = anyone.get(f"{base}/version").json()["v"]
+        old = anyone.get(f"{base}/version").json()
         victim.put(f"/api/now-playing/{d['id']}", json={"name": "np", "source_id": song})
-        assert anyone.get(f"{base}/version").json()["v"] > old
+        new = anyone.get(f"{base}/version").json()
+        assert new["parts"] > old["parts"] and new["v"] == old["v"]  # the page goes on, only this design comes in
+        assert anyone.get(f"{base}/parts.json").json()["parts"] == new["parts"]
     base = f"/api/public/scene/{direct['public_token']}"
     assert anyone.get(f"{base}/data.json").json() == [{"np_title": "Song", "np_artist": "Band", "np_artwork": "https://x.test/c.jpg"}]
     assert anyone.get(f"{base}/element/e1.txt").text == "Band - Song"
