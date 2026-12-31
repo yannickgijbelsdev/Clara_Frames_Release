@@ -113,3 +113,48 @@ def test_an_asset_that_belongs_to_a_sound(studio, home, frames):  # noqa: F811
     wait(lambda: "gone" in e.state()["assets"]["trouble"], 20)
     do(e, "update_media", media=jingle, asset="")
     assert e.library.get(jingle)["asset"] == "" and e.state()["carts"][0]["slots"][0]["asset"] is None
+
+
+@pytest.mark.timeout(150)
+def test_one_asset_over_a_whole_block_of_commercials(studio, home, frames):  # noqa: F811
+    for name, seconds, tone in (("in", 1, 300), ("a", 3, 440), ("b", 3, 550)):
+        write_wav(home / f"{name}.wav", beep(seconds, tone))
+    e = studio()
+    e.set_video(True)
+    e.conf["remote"]["key"] = "cfcp_1"
+    pub, = add(e, home / "in.wav", kind="jingle")
+    spots = add(e, home / "a.wav", home / "b.wav", kind="commercial")
+    e.save_ad_sounds(**{"in": pub, "out": pub})
+    do(e, "update_media", media=spots[0], asset="page")     # the one of the block goes first
+    do(e, "save_ad_video", asset="toth", loop=True)
+    clip = wait(lambda: e.conf["ads"]["video"]["clip"], 20)
+    wait(lambda: e.library.get(clip)["state"] == "ok")
+    e.library.set(clip, added=0)
+    assert clip in e.never() and e.search(kind="video")["total"] == 0
+    seen = []
+    e.on_test_picture = lambda _output, at, light: seen.append((at, light))
+    id = e.save_output(name="Screen", kind="video", screen="test")
+    wait(lambda: e.outputs[id].state == "running")
+    parts = [("in", pub), ("spot", spots[0]), ("spot", spots[1]), ("out", pub)]
+    with e.lock:
+        e.items = [e._new(e.library.get(m), ad="ads/2026-12-31/1958", part=part) for part, m in parts]
+        e._changed()
+    warm(e)
+    begin = e.clock.now() + 4
+    e.set_start(e.items[0]["id"], hard=begin)
+    wait(lambda: e.clock.now() > begin + 5, 30)
+    shown = [i for i in e.state()["items"] if i["state"] == "playing"][-1]
+    assert shown["asset"]["id"] == "toth" and abs(shown["asset_at"] - begin) < 0.01 and shown["at"] > begin + 3
+    wait(lambda: e.clock.now() > begin + 9, 30)
+    # The video of 3 seconds has its flash every second, and goes on from sound to sound until the block ends after 8.
+    light = [t + e.clock.offset - begin for t in rises(seen, 200)]
+    assert len(light) == 8 and max(abs(t - n) for n, t in enumerate(light)) < 0.08, light
+    told = {(c["id"], c["asset"]) for _, cues in frames.told for c in cues}
+    assert len(told) == 1 and told.pop()[1] == "toth"
+    at, cue = next((at, cues[0]) for at, cues in frames.told if cues)
+    assert cue["loop"] and abs(cue["ends"] - cue["starts"] - 8) < 0.1 and abs(at + cue["starts"] - (begin - e.clock.now() + time.time())) < 0.3
+    assert frames.told[-1][1] == [] and e.library.get(clip)      # still there for the next block
+    do(e, "save_ad_video", asset="")
+    e.library.set(clip, added=0)
+    wait(lambda: not e.library.rows("id=?", clip), 10)
+    assert e.conf["ads"]["video"] is None

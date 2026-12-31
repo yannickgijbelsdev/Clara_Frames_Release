@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { AudioLines, ChevronLeft, ChevronRight, Clock3, GripVertical, Lock, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { AudioLines, ChevronLeft, ChevronRight, Clock3, Film, GripVertical, Lock, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { act, connection, now, useAnswer, useStudio } from "./connection";
 import { Btn, Choice, Dialog, Field, Head, Picker, Tabs, clock, length } from "./parts";
 import AddDialog from "./AddDialog";
+import { AssetOfSound } from "./Assets";
 import { DAYS, long, parse, shift, text, weekday } from "./dates";
 
 const EVERY = [0, 1, 2, 3, 4, 5, 6];
@@ -19,11 +20,12 @@ function Sounds({ onClose }) {
   const [found] = useAnswer("search", { kind: "jingle", limit: 500 }, [library.version]);
   const options = [["", "None"], ...(found?.rows || []).map((m) => [m.id, `${m.title}, ${length(m.cue_out - m.cue_in)}`])];
   return (
-    <Dialog title="Sounds" sub="Around every block of commercials" onClose={onClose}>
+    <Dialog title="Sounds and video" sub="For every block of commercials" onClose={onClose}>
       {[["in", "Pub in"], ["between", "Between two commercials"], ["out", "Pub out"]].map(([name, label]) => (
         <div key={name} className="with-play"><Field label={label}><Picker label={label} value={ads.sounds[name]} options={options} onChange={(media) => act("save_ad_sounds", { [name]: media })} /></Field>
           <Btn round aria-label={`Listen to ${label}`} disabled={!ads.sounds[name]} onClick={() => act("preview", { media: ads.sounds[name] })}><AudioLines size={17} /></Btn></div>))}
       <p className="dim note2">These are the jingles of the database.</p>
+      <AssetOfSound block asset={ads.video} loop={ads.video?.loop} onChange={({ asset = ads.video, clip_loop: loop }) => act("save_ad_video", { asset: asset?.id || "", loop: loop === undefined ? ads.video?.loop ?? true : !!loop })} />
       <div className="row g10 end"><span className="r" /><Btn primary onClick={onClose}>Done</Btn></div>
     </Dialog>
   );
@@ -64,7 +66,7 @@ function SpotDialog({ spot, onClose }) {
   );
 }
 
-function Blocks() {
+function Blocks({ onVideo }) {
   const { ads, items, library } = useStudio();
   const today = text(new Date(now() * 1000));
   const [day, setDay] = useState(today);
@@ -92,6 +94,7 @@ function Blocks() {
           {chosen.own && !locked && <Btn round aria-label="Follow the planning again" title="Follow the planning again" onClick={() => save(null)}><RotateCcw size={17} /></Btn>}
           <Btn round aria-label="Time of this block" title="Time of this block" onClick={() => setDialog("time")}><Clock3 size={17} /></Btn><Btn disabled={locked} onClick={() => setDialog("add")}><Plus size={17} />Add</Btn></div>
         <div className="rows adb">{!chosen.items.length && <p className="hint">No commercial is planned at this time.</p>}
+          {ads.video && chosen.items.length > 0 && <button type="button" className="R ab snd" onClick={onVideo}><Film size={15} className="faint" /><span className="dim el">Over the whole block</span><span className="dim el">{ads.video.name}</span><span /><span /></button>}
           {chosen.items.map((i, k) => { const spot = i.part === "spot"; if (spot) count += 1; const n = count; return (
             <div key={`${k}-${i.media}`} className={`R ab ${spot ? "" : "snd"}`} draggable={spot && !locked} onDragStart={(e) => { e.dataTransfer.setData("text/plain", i.title); setDrag(n); }} onDragOver={(e) => spot && e.preventDefault()} onDrop={() => spot && drop(n)}>
               {spot ? <GripVertical size={16} className="faint" /> : <AudioLines size={15} className="faint" />}<span className="el">{spot ? <b>{i.title}</b> : <span className="dim">{PART[i.part]}</span>}</span><span className="dim el">{spot ? i.artist : i.title}</span><span className="n ra dim">{length(i.seconds)}</span>
@@ -124,9 +127,9 @@ export default function Commercials() {
   const choose = async (media) => { setDialog(null); const { rows } = await connection.send("search", { kind: "commercial", limit: 500 }); const m = rows.find((r) => r.id === media); if (m) setSpot({ media, title: m.title, artist: m.artist, seconds: m.cue_out - m.cue_in }); };
   return (
     <div className="page">
-      <Head title="Commercials"><Tabs value={tab} onChange={setTab} options={[["blocks", "Blocks"], ["spots", "Planning"]]} /><Btn onClick={() => setDialog("sounds")}><AudioLines size={17} />Sounds</Btn>
+      <Head title="Commercials"><Tabs value={tab} onChange={setTab} options={[["blocks", "Blocks"], ["spots", "Planning"]]} /><Btn onClick={() => setDialog("sounds")}><AudioLines size={17} />Sounds and video</Btn>
         {tab === "blocks" ? <Btn primary onClick={() => setDialog("time")}><Plus size={17} />New block</Btn> : <Btn primary onClick={() => setDialog("spot")}><Plus size={17} />Plan a commercial</Btn>}</Head>
-      {tab === "blocks" ? <Blocks /> : <Spots onEdit={setSpot} />}
+      {tab === "blocks" ? <Blocks onVideo={() => setDialog("sounds")} /> : <Spots onEdit={setSpot} />}
       {dialog === "sounds" && <Sounds onClose={() => setDialog(null)} />}
       {dialog === "time" && <TimeDialog onClose={() => setDialog(null)} />}
       {dialog === "spot" && <AddDialog only="commercial" title="Plan a commercial" onClose={() => setDialog(null)} onPick={choose} />}

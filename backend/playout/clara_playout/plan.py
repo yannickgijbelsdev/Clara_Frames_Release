@@ -34,6 +34,7 @@ class Voice:
     loop: int = 0           # samples after which the file starts again at `offset`
     role: str = "item"
     letter: str = ""        # of its player
+    block: tuple = None     # of a commercial: (which block, sample at which that block began)
 
     def gain(self, first: int, count: int):
         times, gains = zip(*self.env)
@@ -193,9 +194,12 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
         if known and prev and not item.get("cut"):
             _blend(rows, prev, row)
         free = row.end if item["kind"] not in ("emergency", "live") else row.at
+    began = {}
     for row in rows:
         if row.known and not row.skipped and row.item.get("media") and row.end > row.at:
-            voices.append(_voice(row))
+            if ad := row.item.get("ad"):        # what played before is no longer in the playlist
+                began.setdefault(ad, row.item.get("ad_began") or row.at)
+            voices.append(_voice(row, (ad, began[ad]) if ad else None))
     shown = {r.item["id"]: {"at": r.at / RATE, "end": min(r.end, r.at + FOREVER) / RATE, "sure": r.known, "note": r.note, "hard": r.hard,
                             "short": round(max(0.0, length(r.item) - r.offset - (r.end - r.at) / RATE), 1) if r.known and not r.skipped else 0}
              for r in rows}
@@ -205,12 +209,12 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
     return Plan(tuple(voices), shown, tuple(sorted(joins)), action, max((r.end for r in going), default=None), lives)
 
 
-def _voice(row: _Row) -> Voice:
+def _voice(row: _Row, block: tuple = None) -> Voice:
     i = row.item
     level = db(i.get("gain") or 0)
     loop = samples(length(i)) if i["kind"] == "emergency" or i.get("loop") else 0
     return Voice(i["id"], i["media"], row.at, row.end, samples(i["cue_in"] + row.offset), tuple((t, g * level) for t, g in row.env), loop,
-                 "emergency" if i["kind"] == "emergency" else "item", i.get("letter") or "")
+                 "emergency" if i["kind"] == "emergency" else "item", i.get("letter") or "", block)
 
 
 def _blend(rows, prev: _Row, row: _Row):

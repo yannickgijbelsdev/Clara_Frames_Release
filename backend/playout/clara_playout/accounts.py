@@ -22,7 +22,7 @@ COMMANDS = {
     "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output",
     "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media", "save_category", "remove_category", "set_category",
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "give_back", "clear_hour", "push_hour", "load_hour",
-    "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block",
+    "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
     "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key",
     "set_remote", "save_console", "set_feed", "set_fader", "finish_setup", "folders", "add_folder", "screens", "still", "picture", "set_video", "show", "install_update", "assets"}
@@ -33,7 +33,7 @@ MOST = 50
 SETTINGS = {"save_output", "remove_output", "switch_output", "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_headphones", "test_card", "screens", "still",
             "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "set_players", "set_warning", "set_video", "install_update", "join_sync", "leave_sync", "take_lead", "sync_key",
             "save_edition", "remove_edition", "finish_setup", "set_remote", "save_console", "set_feed", "set_fader"}
-COMMERCIALS = {"ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block"}
+COMMERCIALS = {"ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video"}
 NEWS = {"save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news"}
 NEEDS = {**{c: "settings" for c in SETTINGS}, **{c: "commercials" for c in COMMERCIALS}, **{c: "news" for c in NEWS}}
 AT_HOME = {"open_edition", "remove_edition", "finish_setup", "sync_key", "join_sync"}      # not from another computer
@@ -75,7 +75,7 @@ def perform(engine, name: str, args: dict, who, away=False, session: str = "") -
         if config.WEB:
             browser.check(engine, name, args)
         engine.accounts.check(name, who, away)
-        if name == "update_media" and args.get("asset"):       # the page only says which one
+        if name in ("update_media", "save_ad_video") and args.get("asset"):       # the page only says which one
             args = {**args, "asset": engine.assets.find(str(args["asset"]), engine.accounts.key(session))}
         if name == "assets":
             result = engine.assets.list(engine.accounts.key(session))

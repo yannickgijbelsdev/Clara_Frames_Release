@@ -157,10 +157,24 @@ class VideoOutput(Output):
             known[media] = found
         return known[media]
 
+    def _over(self, block):
+        """(name, path, None or its seconds, whether it repeats, whether its last picture stays) of what is seen over a whole block of commercials."""
+        over = self.engine.assets.block() if block else None
+        if not over or not over["clip"]:
+            return None
+        found = self._film(over["clip"])        # its file
+        if not found:
+            return None
+        try:
+            clip = self.engine.library.get(over["clip"])
+        except Problem:
+            return None
+        return (f"block {block[0]}", found[0], clip["seconds"], over["loop"], over["kind"] != "video") if clip["state"] == "ok" else None
+
     def _block(self, offset):
         out = super()._block(offset)
         first = self.wall + LATE + self.head.lead       # of the programme, in this piece
-        seen = [v for v in self.head.plan.at(first, BLOCK) if self._film(v.media)]
+        seen = [v for v in self.head.plan.at(first, BLOCK) if self._film(v.media) or self._over(v.block)]
         voice = max(seen, key=lambda v: v.start) if seen else None
         lives = [] if self.engine.sync.following else [x for x in self.head.plan.lives if x[2] < first + BLOCK and x[3] > first and x[1]["picture"]]
         now, always = max(lives, key=lambda x: x[2], default=None), self.spec.get("shows")
@@ -168,8 +182,9 @@ class VideoOutput(Output):
             voice = None
         cue = {"film": None}
         if voice:
-            path, seconds, again, stays = self._film(voice.media)
-            cue = {"film": f"{voice.key}@{voice.offset}", "path": path, "zero": round((voice.start - voice.offset - self.head.lead) / RATE - offset, 5)}
+            over = self._over(voice.block)
+            film, path, seconds, again, stays = over or (f"{voice.key}@{voice.offset}", *self._film(voice.media))
+            cue = {"film": film, "path": path, "zero": round(((voice.block[1] if over else voice.start - voice.offset) - self.head.lead) / RATE - offset, 5)}
             if seconds and again:
                 cue |= {"loop": seconds, "start": 0}
             elif seconds and not voice.loop and not stays:
@@ -195,7 +210,10 @@ class VideoOutput(Output):
             soon = [live(i["source"]) for i in self.engine.items[:3] if i.get("source") and i["source"]["picture"]]
             waiting = [i for i in self.engine.items[:8] if i.get("media") and i.get("started") is None and i["kind"] != "live"]
             for i in waiting:
-                if self._film(i["media"]):
+                if over := self._over((i["ad"],) if i.get("ad") else None):
+                    if i.get("ad_began") is None and all(s.get("film") != over[0] for s in soon):
+                        soon.append({"film": over[0], "path": over[1], "at": 0.0})
+                elif self._film(i["media"]):
                     at = samples(i["cue_in"] + (i.get("offset") or 0.0))
                     soon.append({"film": f"{i['id']}@{at}", "path": self._film(i["media"])[0], "at": self._place(i["media"], at / RATE)})
         if self.spec.get("shows"):

@@ -287,16 +287,18 @@ class Library:
                 if path:
                     path.unlink(missing_ok=True)
                 return
-            if not clip:
-                clip = uuid.uuid4().hex[:12]
-                self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner,asset) VALUES (?,?,?,'','video','',?,'new',?,?)", clip, str(path), name[:200], time.time(), EDITION, made)
-                self.prepare(clip, LATER)
-            self._do("UPDATE media SET clip=? WHERE id=?", clip, media)
+            self._do("UPDATE media SET clip=? WHERE id=?", clip or self.add_clip(path, name, made), media)
         self._changed()
 
-    def drop_clips(self):
-        """Videos of an asset that no sound has any more."""
-        for row in self._all("SELECT id FROM media WHERE kind='video' AND asset<>'' AND added<? AND id NOT IN (SELECT clip FROM media)", time.time() - 60):
+    def add_clip(self, path: Path, name: str, made: str) -> str:
+        clip = uuid.uuid4().hex[:12]
+        self._do("INSERT INTO media (id,path,title,artist,kind,category,added,state,owner,asset) VALUES (?,?,?,'','video','',?,'new',?,?)", clip, str(path), name[:200], time.time(), EDITION, made)
+        self.prepare(clip, LATER)
+        return clip
+
+    def drop_clips(self, used: str = ""):
+        """Videos of an asset that nothing has any more, except the one that is `used`."""
+        for row in self._all("SELECT id FROM media WHERE kind='video' AND asset<>'' AND added<? AND id<>? AND id NOT IN (SELECT clip FROM media)", time.time() - 60, used):
             self.remove(row["id"])
 
     def clips(self) -> set:

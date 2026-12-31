@@ -26,7 +26,7 @@ DEFAULTS = {
     # through: it goes to the outputs. first: playlist, or watchdog: what plays then.
     "templates": {"": [{"kind": "jingle", "category": ""}] + [{"kind": "song", "category": ""}] * 4},    # title of a show -> what it is filled with
     "schedule": "https://clr.koodh.com/api/public/schedule/grk/grk",
-    "ads": {"sounds": {"in": "", "between": "", "out": ""}, "times": [], "spots": []},      # commercials, see ads.py
+    "ads": {"sounds": {"in": "", "between": "", "out": ""}, "times": [], "spots": [], "video": None},      # commercials, see ads.py
     "news": {"source": {"kind": "", "host": "", "port": 22, "user": "", "password": "", "folder": "", "files": "*", "key": ""},     # see news.py
              "title": "News", "hours": 3, "one": True, "silence": 1.0, "last": "weather", "bed": -16, "sounds": {"open": "", "between": "", "close": ""}, "times": [],
              "parts": [{"id": "news", "name": "News", "words": "", "beds": []}, {"id": "weather", "name": "Weather", "words": "weer, weather", "beds": []}]},

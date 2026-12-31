@@ -99,13 +99,27 @@ class Assets:
                 known[media] = {}
         return known[media]
 
+    def block(self) -> dict:
+        """The asset over a whole block of commercials, or nothing."""
+        return self.engine.conf["ads"].get("video") or {}
+
     # -- the scenes of Clara Frames
     def _cues(self) -> list:
         engine = self.engine
         now, found = engine.clock.samples(), []
         with engine.lock:
             voices = [*engine.plan.voices, *engine.carts_now]
+        over, blocks = self.block(), {}
+        for v in voices:
+            if v.block and over and v.end > now:
+                start, end = blocks.get(v.block, (v.start, 0))
+                blocks[v.block] = min(start, v.start), max(end, v.end)
+        for (key, began), (start, end) in sorted(blocks.items(), key=lambda b: b[1]):
+            if start <= now + AHEAD * RATE:
+                found.append({"id": f"{key}@{began}"[-80:], "asset": over["id"], "starts": round((began - now) / RATE, 3), "ends": round((end - now) / RATE, 3), "loop": over["loop"], "from": began, "to": end})
         for v in sorted(voices, key=lambda v: v.start):
+            if v.block and over:
+                continue
             if v.start > now + AHEAD * RATE or v.end <= now or not (asset := self.of(v.media)):
                 continue
             ends = (v.end - now) / RATE
@@ -129,22 +143,26 @@ class Assets:
         library, engine = self.engine.library, self.engine
         if WEB or engine.sync.following or not engine.conf["video"]:
             return
-        for row in library.rows("asset<>'' AND clip='' AND kind<>'video' AND state='ok'"):
-            asset = read(row)
+        over = self.block()
+        for row in [*([None] if over and not library.rows("id=?", over["clip"]) else []), *library.rows("asset<>'' AND clip='' AND kind<>'video' AND state='ok'")]:
+            asset = read(row) if row else over
             if asset["id"] in self.trouble and time.monotonic() - self.trouble[asset["id"]][1] < LATER:
                 continue
-            longest = min(LONGEST, round(row["cue_out"] + 1)) if asset["kind"] == "html" else 0
+            longest = 0 if asset["kind"] != "html" else min(LONGEST, round(row["cue_out"] + 1)) if row else LONGEST
             made = json.dumps({"id": asset["id"], "kind": asset["kind"], "longest": longest})
             there = library.rows("kind='video' AND asset=?", made)
             if there:
-                library.give_clip(row["id"], row["asset"], there[0]["id"])
+                library.give_clip(row["id"], row["asset"], there[0]["id"]) if row else self._over(asset, there[0]["id"])
                 continue
             path = library.files / f"{uuid.uuid4().hex[:12]}.mp4"
             self.busy[asset["id"]] = 0.0
             engine.on_change()
             try:
                 path = self._fetch(asset, path) if asset["kind"] == "video" else self._draw(asset, path, longest)
-                library.give_clip(row["id"], row["asset"], None, path, asset["name"], made)
+                if row:
+                    library.give_clip(row["id"], row["asset"], None, path, asset["name"], made)
+                else:
+                    self._over(asset, library.add_clip(path, asset["name"], made))
                 self.trouble.pop(asset["id"], None)
             except (OSError, RuntimeError, ValueError) as e:
                 path.unlink(missing_ok=True)
@@ -155,7 +173,15 @@ class Assets:
             finally:
                 self.busy.pop(asset["id"], None)
                 engine.on_change()
-        library.drop_clips()
+        library.drop_clips(self.block().get("clip", ""))
+
+    def _over(self, asset: dict, clip: str):
+        """The video over a block is ready. When somebody chose another one meanwhile, it goes again by itself."""
+        with self.engine.lock:
+            if self.block().get("id") == asset["id"] and self.block()["url"] == asset["url"]:
+                self.engine.conf["ads"]["video"] = {**self.block(), "clip": clip}
+                config.save(self.engine.conf)
+        self.engine.library._changed()
 
     def _fetch(self, asset: dict, path: Path) -> Path:
         suffix = Path(urllib.parse.urlsplit(asset["url"]).path).suffix.lower()

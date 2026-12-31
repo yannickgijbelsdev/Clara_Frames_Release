@@ -51,20 +51,20 @@ function Pick({ value, onPick, onClose }) {
   );
 }
 
-/** What is seen while this sounds. */
-export function AssetOfSound({ asset, old, loop, onChange }) {
+/** What is seen while this sounds. `block`: over a whole block of commercials. */
+export function AssetOfSound({ asset, old, loop, block, onChange }) {
   const { assets, video } = useStudio();
   const [open, setOpen] = useState(false);
   const [Icon, setIcon] = useState(() => Film);
   useEffect(() => { setIcon(() => (asset ? KIND[asset.kind]?.[1] || Film : Film)); }, [asset]);
   const part = asset && video && assets?.busy[asset.id];
   const wrong = asset && video && assets?.trouble[asset.id];
-  const about = wrong || (asset && assets && !assets.linked && "Scenes do not show it yet. In Settings, Accounts, put “Open in the browser of another computer” on") || (part !== undefined && part !== false && part !== null && part !== "" ? `Getting it ready for the video outputs, ${Math.round(part * 100)}%` : asset ? `${KIND[asset.kind]?.[0]}, seen while this sounds. Only its picture, not its sound` : old ? "A video that was imported before" : "Seen while this sounds, in scenes and on video outputs");
+  const about = wrong || (asset && assets && !assets.linked && "Scenes do not show it yet. In Settings, Accounts, put “Open in the browser of another computer” on") || (part !== undefined && part !== false && part !== null && part !== "" ? `Getting it ready for the video outputs, ${Math.round(part * 100)}%` : asset ? `${KIND[asset.kind]?.[0]}, seen ${block ? "from the first until the last sound of a block" : "while this sounds"}. Only its picture, not its sound` : old ? "A video that was imported before" : block ? "One asset, seen from the first until the last sound" : "Seen while this sounds, in scenes and on video outputs");
   return (
-    <div className="vclip"><div className="row g10"><Icon size={20} /><div className="grow el"><b className="el">{asset ? asset.name : "Video with this sound"}</b><div className={wrong || (asset && !assets?.linked) ? "el bad" : "dim el"}>{about}</div></div>
+    <div className="vclip"><div className="row g10"><Icon size={20} /><div className="grow el"><b className="el">{asset ? asset.name : block ? "Video over the whole block" : "Video with this sound"}</b><div className={wrong || (asset && !assets?.linked) ? "el bad" : "dim el"}>{about}</div></div>
       {(asset || old) && <Btn onClick={() => onChange({ asset: null })}>Remove</Btn>}
       <Btn data-testid="choose-asset" onClick={() => setOpen(true)}>{asset ? "Change" : "Choose from assets"}</Btn></div>
-      {(asset || old) && <div className="row g10 rep"><Switch label="Repeat until the sound ends" on={!!loop} onChange={(on) => onChange({ clip_loop: on ? 1 : 0 })} /><span>Repeat until the sound ends</span></div>}
+      {(block ? asset?.kind === "video" : asset || old) && <div className="row g10 rep"><Switch label={`Repeat until the ${block ? "block" : "sound"} ends`} on={!!loop} onChange={(on) => onChange({ clip_loop: on ? 1 : 0 })} /><span>Repeat until the {block ? "block" : "sound"} ends</span></div>}
       {open && <Pick value={asset?.id} onClose={() => setOpen(false)} onPick={(a) => { onChange({ asset: a }); setOpen(false); }} />}</div>
   );
 }

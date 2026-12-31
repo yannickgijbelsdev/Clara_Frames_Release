@@ -327,6 +327,9 @@ class Engine:
             self.items.remove(old)
             if old.get("media") and not old.get("dog"):
                 self.library.was_played(old, self.clock.now(), 0, "skipped")
+        for other in self.items:        # what is seen over a whole block of commercials goes on from here
+            if item.get("ad") and other.get("ad") == item["ad"]:
+                other.setdefault("ad_began", at)
         item["started"] = at
         item.pop("paused", None)
         self.quiet_since, self._warned = None, False
@@ -400,7 +403,7 @@ class Engine:
     def never(self) -> set:
         """Sounds that only belong to commercials or the news, and videos that belong to a sound."""
         news = self.conf["news"]
-        return {*self.conf["ads"]["sounds"].values(), *news["sounds"].values(), *(b for p in news["parts"] for b in p["beds"]), *self.library.clips()}
+        return {*self.conf["ads"]["sounds"].values(), *news["sounds"].values(), *(b for p in news["parts"] for b in p["beds"]), *self.library.clips(), self.assets.block().get("clip", "")}
 
     def _warm(self):
         """Everything that can be needed soon is in memory: the next items, the carts, a filler and the emergency music."""
@@ -1455,7 +1458,7 @@ class Engine:
     def __getattr__(self, name):
         if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour", "push_hour", "load_hour") and self.__dict__.get("scheduler"):
             return getattr(self.scheduler, name)
-        if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block") and self.__dict__.get("planner"):
+        if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video") and self.__dict__.get("planner"):
             return getattr(self.planner, name)
         if name in ("save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news") and self.__dict__.get("news"):
             return getattr(self.news, name)
@@ -1473,12 +1476,13 @@ class Engine:
     def state(self) -> dict:
         with self.lock:
             now = self.clock.now()
-            rows = self.plan.rows
+            rows, over = self.plan.rows, self.assets.block()
+            began = {v.key: v.block[1] / RATE for v in self.plan.voices if v.block} if over else {}
             items = []
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "asset": self._cart_text(i["media"]).get("asset") if i.get("media") else None, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "slot": i.get("slot"), "part": i.get("part"), "letter": i.get("letter"),
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "asset": over if i.get("ad") and over else self._cart_text(i["media"]).get("asset") if i.get("media") else None, "asset_at": began.get(i["id"]), "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "slot": i.get("slot"), "part": i.get("part"), "letter": i.get("letter"),
                               "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": planning.linked(i, self.mode if self.over else self.conf["mode"]), "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix") and {"overlap": i["mix"]["overlap"]}, "bend": i.get("bend") or [], "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
