@@ -22,7 +22,7 @@ log = logging.getLogger("playout")
 KEY = os.environ.get("CLARA_BROWSER_KEY", "")          # who may talk to this engine, and how it talks to Clara Frames
 SECRET = os.environ.get("CLARA_BROWSER_SECRET", "")     # what the storage is encrypted with
 NEEDS_PROGRAM = "This needs the program on a computer. In the browser there are no sound cards, consoles, screens or folders"
-NOT_HERE = {"measure", "test_card", "set_headphones", "folders", "add_folder", "screens", "still", "picture", "set_video", "show", "save_input", "remove_input",
+NOT_HERE = {"measure", "test_card", "set_headphones", "folders", "add_folder", "screens", "still", "picture", "set_video", "show",
             "save_console", "set_feed", "set_fader", "open_edition", "remove_edition", "install_update", "set_remote", "join_sync", "leave_sync", "take_lead", "sync_key"}
 SMALL = ("config.json", "state.json", "editions.json")
 CALM = 3            # seconds without a change before the database goes to the storage
@@ -33,6 +33,8 @@ def check(engine, name: str, args: dict):
     """What a page may not ask here. The page itself does not offer it."""
     own = next((o for o in engine.conf["outputs"] if o["kind"] == "browser" and o["id"] == args.get("id")), None)
     if name in NOT_HERE or (name == "save_news_source" and args.get("kind") == "folder") or (name == "save_edition" and args.get("id") != config.EDITION):
+        raise Problem(NEEDS_PROGRAM)
+    if name == "save_input" and (args.get("device") or not (args.get("url") or args.get("id"))):     # a stream is possible here, a sound card is not
         raise Problem(NEEDS_PROGRAM)
     if name == "save_output" and (args.get("kind") or "icecast") != ("browser" if own else "icecast"):
         raise Problem(NEEDS_PROGRAM)

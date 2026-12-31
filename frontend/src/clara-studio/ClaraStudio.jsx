@@ -19,8 +19,8 @@ import "./style.css";
 
 const PAGES = [["air", "On air"], ["database", "Database"], ["scheduler", "Scheduler"], ["commercials", "Commercials"], ["news", "News"], ["outputs", "Outputs"]];
 const NEEDS = { settings: "settings", outputs: "settings", commercials: "commercials", news: "news" };
-const MODES = [["auto", "Auto"], ["assist", "Assist"], ["manual", "Manual"]];
-const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, hard starts go by themselves", manual: "Nothing starts by itself" };
+const MODES = [["auto", "Auto"], ["assist", "Live"], ["manual", "Manual"]];
+const HINTS = { auto: "Everything runs by itself", assist: "Each item waits for start, unless you link it. Commercials and hard starts go by themselves", manual: "Nothing starts by itself" };
 
 const Clock = () => <div className="clk n" data-testid="clock">{clock(useNow(50))}</div>;
 

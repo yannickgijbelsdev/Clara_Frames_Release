@@ -271,17 +271,21 @@ def test_the_watchdog_follows_a_template_when_nothing_is_left(studio, home):
     e.library.save_category("song", "Night")
     e.set_category([ids["a"], ids["b"]], "Night")
     assert e.state()["watchdog"]["plays"] == "music"        # there is emergency music and nobody chose something else
-    e.set_watchdog(plays="template", template=[{"kind": "jingle"}, {"kind": "song", "category": "Night"}])
+    e.set_watchdog(silence=2, on={"silence": False}, plays="template", template=[{"kind": "jingle"}, {"kind": "song", "category": "Night"}])
     e.add([ids["one"]])
     warm(e)
     wait(lambda: len(e._dogs) == 2)
     e.play()
-    wait(lambda: [i["title"] for i in e.state()["items"]][:2] == ["one", "ding"], 3)      # before it gets silent
-    assert not e.emergency
-    wait(lambda: e.emergency and item(e, "ding"), 5)
-    assert e.state()["emergency"]["empty"]
-    wait(lambda: item(e, "ding")["state"] == "playing", 2)
+    wait(lambda: item(e, "one") is None, 6)
+    over = time.monotonic()
+    assert not e.emergency and not e.items      # first it has to be silent for as long as somebody chose
+    time.sleep(1.4)
+    assert not e.emergency and not e.items
+    wait(lambda: e.emergency and item(e, "ding"), 3)
+    assert 1.6 < time.monotonic() - over < 2.8
+    assert e.state()["emergency"]["empty"] and 1.8 < e.emergency["started"] - e.emergency["since"] < 2.5
     assert item(e, "ding")["dog"]
+    wait(lambda: e.outputs["main"].silent == 0, 2)
     seen = []
     end = time.monotonic() + 6
     while time.monotonic() < end:
@@ -295,6 +299,21 @@ def test_the_watchdog_follows_a_template_when_nothing_is_left(studio, home):
     wait(lambda: item(e, "new")["state"] == "playing" and not e.emergency, 5)
     assert not any(i["dog"] and i["state"] == "waiting" for i in e.state()["items"])
     assert [x["what"] for x in e.events].count("Nothing was left to play") == 1
+
+
+def test_the_watchdog_waits_and_what_somebody_adds_goes_first(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 2), ("a", "song", 5), ("two", "song", 20)])
+    e.set_watchdog(silence=3, template=[{"kind": "song"}])
+    e.add([ids["one"]])
+    warm(e)
+    e.play()
+    wait(lambda: item(e, "one") is None, 5)
+    time.sleep(1)
+    e.add([ids["two"]])
+    e.play()
+    time.sleep(3.5)
+    assert item(e, "two")["state"] == "playing" and not e.emergency and len(e.items) == 1
 
 
 def test_the_template_after_silence_and_back_to_the_playlist(studio, home):
@@ -323,7 +342,7 @@ def test_the_template_ends_for_a_hard_start_and_stops_when_somebody_stops_it(stu
     ids = files(e, home, [("one", "song", 2), ("a", "song", 5), ("b", "song", 5), ("two", "song", 3)])
     e.library.save_category("song", "Night")
     e.set_category([ids["a"], ids["b"]], "Night")
-    e.set_watchdog(template=[{"kind": "song", "category": "Night"}])
+    e.set_watchdog(silence=2, template=[{"kind": "song", "category": "Night"}])
     e.add([ids["one"], ids["two"]])
     at = e.clock.now() + 14
     e.set_start(item(e, "two")["id"], hard=at)
@@ -338,6 +357,49 @@ def test_the_template_ends_for_a_hard_start_and_stops_when_somebody_stops_it(stu
     e.stop_item([i["id"] for i in e.state()["items"] if i["state"] == "playing"][-1])
     time.sleep(2)
     assert not e.items and not e.emergency
+
+
+def test_in_live_nothing_is_linked_until_somebody_does(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 2), ("two", "song", 2), ("three", "song", 9)])
+    e.add([ids["one"], ids["two"]])
+    e.set_mode("assist")
+    e.add([ids["three"]])
+    assert [i["linked"] for i in e.state()["items"]] == [False] * 3
+    e.link(item(e, "two")["id"], True)
+    warm(e)
+    e.play()
+    wait(lambda: item(e, "one") is None, 4)
+    time.sleep(1)
+    assert item(e, "two")["state"] == "waiting"
+    e.play()
+    wait(lambda: item(e, "three")["state"] == "playing", 5)
+    e.set_mode("manual")
+    with pytest.raises(Problem):
+        e.link(item(e, "three")["id"], True)
+    e.set_mode("auto")      # there everything runs on, as before
+    assert item(e, "three")["linked"]
+
+
+def test_the_history_and_the_last_one(studio, home):
+    e = studio()
+    ids = files(e, home, [("one", "song", 2), ("spot", "commercial", 1), ("two", "song", 30), ("ding", "jingle", 1)])
+    assert e.state()["last"] is None and e.history() == []
+    e.add([ids["one"], ids["spot"], ids["two"]])
+    e.save_cart(0, 0, ids["ding"])
+    warm(e)
+    e.play()
+    wait(lambda: item(e, "two")["state"] == "playing", 8)
+    wait(lambda: len(e.history()) == 2, 3)
+    assert e.state()["last"]["title"] == "one"      # a commercial is only in the history
+    assert [r["title"] for r in e.history()] == ["spot", "one"] and all(r["there"] for r in e.history())
+    e.cart(0, 0)
+    assert e.state()["last"]["title"] == "ding" and e.history(limit=1)[0]["note"] == "cart"
+    assert [r["title"] for r in e.history(text="ON")] == ["one"]
+    e.library.was_played({"media": "gone", "title": "Gone", "artist": "", "kind": "song"}, 5, 100)
+    assert e.history(text="gone")[0]["there"] is False
+    e.add([e.state()["last"]["media"]])     # and back in the playlist
+    assert item(e, "ding")["state"] == "waiting"
 
 
 def test_the_volume_only_changes_when_somebody_bends_it(studio, home):

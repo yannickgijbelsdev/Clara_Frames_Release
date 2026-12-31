@@ -19,6 +19,7 @@ PLAYLIST, CARTS = "playlist", "carts"
 PLAYERS = {x: f"player-{x.lower()}" for x in "ABCD"}       # one player alone, for a fader of its own on a mixing console
 OWN = [{"id": PLAYLIST, "level": 0}, {"id": CARTS, "level": 0}]     # what a new output gets
 KEEP = 4 * RATE         # sound of an input that is remembered
+HEARD = 10 ** (-50 / 20)        # louder than the noise of a line on which nothing plays
 
 
 class Input:
@@ -31,6 +32,7 @@ class Input:
         self.level = -90.0
         self._ring = np.zeros((KEEP, 2), np.float32)
         self._end, self._drift = None, 0.0
+        self.heard = self.loud = time.monotonic()       # when there was sound for the last time, and since when it goes on
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name=f"input {spec['name']}", daemon=True)
 
@@ -110,7 +112,20 @@ class Input:
         self._ring[place] = data
         self._end += len(data)
         top = float(np.abs(data).max()) if len(data) else 0.0
+        if top > HEARD:
+            now = self._end / RATE
+            if now - self.heard > 2:
+                self.loud = now
+            self.heard = now
         self.level = max(round(20 * np.log10(max(top, 3e-5)), 1), self.level - 60 * len(data) / RATE)      # falls slower than it rises
+
+    def quiet(self) -> float:
+        """How many seconds nothing was heard."""
+        return max(0.0, time.monotonic() - self.heard)
+
+    def back(self) -> float:
+        """How many seconds there is sound again, without a break."""
+        return time.monotonic() - self.loud if self.quiet() < 1 else 0.0
 
     def read(self, first: int, count: int) -> np.ndarray:
         """The sound from this sample of the computer clock on. What is not there is silent."""
@@ -146,7 +161,8 @@ class Routing:
             i.stop()
 
     def _open(self, spec):
-        made = self.inputs[spec["id"]] = Input(spec, self.engine.on_input)
+        from .listen import Stream
+        made = self.inputs[spec["id"]] = (Stream if spec.get("url") else Input)(spec, self.engine.on_input)
         made.start()
 
     # -- the links
@@ -237,16 +253,23 @@ class Routing:
             self._save()
 
     # -- inputs
-    def save_input(self, name: str = None, device: str = None, when: str = None, on: bool = None, id: str = None):
-        """when: "always", or "live": only while an item Live of the playlist is on air."""
+    def save_input(self, name: str = None, device: str = None, when: str = None, on: bool = None, id: str = None, url: str = None):
+        """when: "always", or "live": only while an item Live of the playlist is on air. url: a stream instead of a sound card."""
+        from .listen import address
         with self.engine.lock:
             old = next((i for i in self.conf["inputs"] if i["id"] == id), None)
             new = {"id": uuid.uuid4().hex[:8], "name": "", "device": "", "when": "live", "on": True, **(old or {})}
-            before = new["device"]
+            before = new["device"], new.get("url")
             if name is not None:
                 new["name"] = str(name).strip()[:40]
             if device is not None:
-                new["device"] = str(device)[:300]
+                new["device"], new["url"] = str(device)[:300], ""
+            if url:
+                new["device"], new["url"] = "", address(url)
+                if any(new["url"] in (o.get("url"), o.get("listen")) for o in self.conf["outputs"]):
+                    raise Problem("This is a stream that Clara Studio sends itself, so it would hear itself")
+                if not old and sum(bool(i.get("url")) for i in self.conf["inputs"]) >= 8:
+                    raise Problem("There can be 8 streams at most")
             if when is not None:
                 new["when"] = "always" if when == "always" else "live"
             if on is not None:
@@ -258,7 +281,7 @@ class Routing:
             else:
                 self.conf["inputs"].append(new)
             self._save()
-        if not old or before != new["device"]:
+        if not old or before != (new["device"], new.get("url")):
             if new["id"] in self.inputs:
                 self.inputs.pop(new["id"]).stop()
             self._open(old or new)
@@ -267,6 +290,8 @@ class Routing:
     def remove_input(self, id: str):
         with self.engine.lock:
             self.conf["inputs"] = [i for i in self.conf["inputs"] if i["id"] != id]
+            if self.conf["watchdog"]["source"] == id:
+                self.conf["watchdog"].update(source="", only=False)
             self._forget(id)
             self._save()
         if id in self.inputs:
@@ -274,7 +299,7 @@ class Routing:
 
     def is_open(self, id: str) -> bool:
         i = self.inputs.get(id)
-        return bool(i and i.spec["on"] and (i.spec["when"] == "always" or self.live))
+        return bool(i and i.spec["on"] and (i.spec["when"] == "always" or self.live or id == self.conf["watchdog"]["source"]))
 
     def with_live(self, output: str) -> bool:
         """Somebody can speak live on this output, so its playlist cannot be earlier than the clock."""
@@ -282,6 +307,6 @@ class Routing:
 
     def state(self) -> dict:
         return {"inputs": [{**i, "state": self.inputs[i["id"]].state if i["id"] in self.inputs else "starting", "error": self.inputs[i["id"]].error if i["id"] in self.inputs else "",
-                            "open": self.is_open(i["id"])} for i in self.conf["inputs"]],
+                            "open": self.is_open(i["id"]), "quality": self.engine.monitor.about(i["id"])} for i in self.conf["inputs"]],
                 "buses": [{"id": b["id"], "name": b["name"]} for b in self.conf["buses"]],
                 "links": {id: {s["id"]: s["level"] for s in self.sources(t)} for id, t in self._targets().items()}}

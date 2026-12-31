@@ -18,7 +18,7 @@ from .ads import _days, _hour
 from .clock import RATE
 from .config import Problem
 from .plan import db
-from .scheduler import EARLY, _at
+from .scheduler import AHEAD, EARLY, _at
 
 log = logging.getLogger("playout")
 
@@ -453,7 +453,7 @@ class News:
     def _place(self, start: float, media: str):
         engine, key = self.engine, self._key(start)
         now = engine.clock.now()
-        if not start - EARLY <= now < start - 1:
+        if not now + 1 < start <= min(now + AHEAD, max(now + EARLY, engine.scheduler.until() - 1)):
             return
         if media and start - now < 900:     # ready before it takes the place of the one before it
             engine.library.prepare(media, 0)

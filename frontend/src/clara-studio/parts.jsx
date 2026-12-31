@@ -102,6 +102,7 @@ export function Wave({ wave, from, to, color = "#96999f", gain }) {
           const b = Math.max(a + 1, Math.floor((from + ((to - from) * (x + 1)) / w) * 50));
           let v = 0;
           for (let i = Math.max(0, a); i < Math.min(wave.length, b); i += 1) v = Math.max(v, wave[i]);
+          if ((to - from) * 50 < w) { const p = (from + ((to - from) * x) / w) * 50 - a; v = v * (1 - p) + (wave[a + 1] || 0) * p; } // closer than the drawing itself: no steps
           const size = Math.max(1, (v / 256) * h * 0.92 * part * (gain ? gain(a / 50) : 1));
           c.rect(x, (h - size) / 2, 1, size);
         }

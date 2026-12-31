@@ -16,7 +16,8 @@ from .library import KINDS
 
 log = logging.getLogger("playout")
 
-EARLY = 2 * 3600        # seconds before its start that a show goes to the playlist
+EARLY = 600             # seconds before its start that a show goes to the playlist
+AHEAD = 2 * 3600        # the same for commercials and news, in what is in the playlist already
 REFRESH = 3600
 MAX_ANSWER = 5_000_000
 
@@ -54,6 +55,7 @@ class Scheduler:
         self.lock = threading.RLock()
         self.asked = 0
         self.error = ""
+        self.about = {"now": None, "next": None, "slots": {}}      # for the page: which show the playlist is for
 
     # -- shows
     def refresh(self, first: str = None):
@@ -169,7 +171,62 @@ class Scheduler:
             made = planning.make([{**rows[0], "started": start}, *rows[1:]], start)
             items = [{"n": int(r["id"]), "media": r["media"], "title": r["title"], "artist": r["artist"], "kind": r["kind"], "seconds": round(planning.length(r), 1),
                       "linked": r["linked"], "hard": r.get("hard"), "at": made.rows[r["id"]]["at"], "end": made.rows[r["id"]]["end"]} for r in rows]
-        return {**block, "items": items, "fed": block["start"] <= self.engine.fed}
+        live = block["start"] <= self.engine.clock.now() < block["end"]
+        with self.engine.lock:
+            there = any(i.get("slot") == key for i in self.engine.items) if live else block["start"] <= self.engine.fed
+            return {**block, "items": items, "fed": there, "live": live, "sends": len(self._left(block, items)) if live else 0}
+
+    def _left(self, block, items) -> list:
+        """What is left of a show that already goes on: from the item that would start about when the one on air is over."""
+        now = self.engine.clock.now()
+        playing = [i for i in self.engine.items if i.get("started") is not None and not i.get("cut")]
+        last = playing[-1] if playing else None
+        if last and last["kind"] not in ("emergency", "live") and not last.get("dog"):
+            now = max(now, min(self.engine.plan.rows.get(last["id"], {}).get("end", now), block["end"]))
+        if not items or items[-1]["end"] <= now:
+            return []
+        return items[min(range(len(items)), key=lambda n: abs(items[n]["at"] - now)):]
+
+    def push_hour(self, key: str) -> dict:
+        """A show that already goes on, to the playlist: right after what is on air. What waited there stays, after it."""
+        engine, hour = self.engine, self.hour(key)
+        if not hour["live"]:
+            raise Problem("This show does not go on now. It goes to the playlist by itself")
+        if not hour["items"]:
+            raise Problem("There is nothing in this show yet. Fill it first")
+        with engine.lock:
+            left = self._left(hour, hour["items"])
+            if not left:
+                raise Problem("What is in this show would be over by now. Add something first")
+            soon = engine.clock.now() + 1
+            made = [engine._new(self.library.get(i["media"]), linked=i["linked"], slot=key, **({"hard": i["hard"]} if i["hard"] and i["hard"] > soon else {})) for i in left]
+            items = [i for i in engine.items if i.get("slot") != key or i.get("started") is not None]
+            at = max((n + 1 for n, i in enumerate(items) if i.get("started") is not None), default=0)
+            while 0 < at < len(items) and items[at].get("ad") and items[at]["ad"] == items[at - 1].get("ad"):
+                at += 1         # not in the commercials that are on air
+            engine.items = self._put(items, at, made, hour["end"])
+            engine.fed = max(engine.fed, hour["start"])
+            engine._changed()
+        log.info("%s goes on in the playlist with %s items", hour["title"], len(made))
+        return {"items": len(made)}
+
+    def _put(self, items: list, at: int, made: list, end: float) -> list:
+        """The playlist with this show in it from place `at` on. What belongs after its end stays there."""
+        timed = planning.hard_time
+        later = next((n for n in range(at, len(items)) if (timed(items[n]) or 0) >= planning.samples(end)), len(items))
+        fixed, loose = [], []       # commercials and news with their own time go back to that time
+        for i in items[at:later]:
+            if fixed and i.get("ad") and i["ad"] == fixed[-1][0].get("ad"):
+                fixed[-1].append(i)
+            elif timed(i) is not None:
+                fixed.append([i])
+            else:
+                loose.append(i)
+        items = items[:at] + made + loose + items[later:]
+        for unit in fixed:
+            n = max(at, self.engine.planner._place(items, timed(unit[0]) / planning.RATE, True))
+            items[n:n] = unit
+        return items
 
     def save_hour(self, key: str, items: list):
         block = self._block(key)
@@ -239,29 +296,89 @@ class Scheduler:
         return bool(items)
 
     # -- to the playlist
-    def feed(self):
-        """Shows that start soon go to the playlist. The first item of a show starts exactly on time."""
+    def _coming(self) -> list:
+        """The shows of today and tomorrow that are not in the playlist yet and have something in them, or a template of their own."""
         now = self.engine.clock.now()
         day = datetime.fromtimestamp(now).date()
-        for block in self._blocks(day) + self._blocks(day + timedelta(days=1)):
-            if block["start"] > now + EARLY or block["start"] <= self.engine.fed or block["start"] < now - 1:
-                continue
-            planned = self._planned(block)
-            if not planned:
-                if not self.engine.conf["templates"].get(block["title"]) or not self._fill(block):
-                    continue    # nothing was planned here
-                planned = self._planned(block)
-            items = []
-            for i in planned["items"]:
-                try:
-                    items.append(self.engine._new(self.library.get(i["media"]), linked=i["linked"], hard=i.get("hard")))
-                except Problem:
-                    self.engine.event("file", f"{block['title']}: a file is gone", "Skipped")
-            if not items:
-                continue
-            items[0].update(hard=block["start"], show=block["title"])
-            with self.engine.lock:
-                self.engine.items += items
-                self.engine.fed = block["start"]
-                self.engine._changed()
-            log.info("%s is in the playlist with %s items", block["title"], len(items))
+        blocks = [b for b in self._blocks(day) + self._blocks(day + timedelta(days=1)) if b["start"] > self.engine.fed and b["start"] >= now - 1]
+        return [b for b in blocks if self.engine.conf["templates"].get(b["title"]) or self._planned(b)]
+
+    def until(self) -> float:
+        """The playlist is about the time before this moment: there the first show starts that is not in it."""
+        return next((b["start"] for b in self._coming()), float("inf"))
+
+    def feed(self):
+        """Shows that start soon go to the playlist. The first item of a show starts exactly on time."""
+        for block in self._coming():
+            if block["start"] <= self.engine.clock.now() + EARLY:
+                self._load(block)
+        self._tell()
+
+    def load_hour(self, key: str) -> dict:
+        """Somebody wants a show in the playlist now, before it goes there by itself."""
+        block = self._block(key)
+        if block["start"] <= self.engine.clock.now():
+            return self.push_hour(key)
+        if block["start"] <= self.engine.fed:
+            raise Problem(f"{block['title']} is in the playlist already")
+        first = next(iter(self._coming()), None)
+        if first and first["start"] < block["start"]:
+            raise Problem(f"{first['title']} comes first. Send that one to the playlist first")
+        made = self._load(block) if first else 0
+        if not made:
+            raise Problem(f"There is nothing in {block['title']} yet. Fill it in the scheduler first")
+        self._tell()
+        return {"items": made}
+
+    def _load(self, block) -> int:
+        planned = self._planned(block) or (self._fill(block) and self._planned(block))
+        items = []
+        for i in planned["items"] if planned else []:
+            try:
+                items.append(self.engine._new(self.library.get(i["media"]), linked=i["linked"], hard=i.get("hard"), slot=block["key"]))
+            except Problem:
+                self.engine.event("file", f"{block['title']}: a file is gone", "Skipped")
+        if not items:
+            return 0
+        items[0].update(hard=block["start"], show=block["title"])
+        engine = self.engine
+        with engine.lock:
+            if block["start"] <= engine.fed:       # it was just sent
+                return 0
+            waiting = [n for n, i in enumerate(engine.items) if i.get("started") is None]
+            at = next((n for n in waiting if (planning.hard_time(engine.items[n]) or 0) >= planning.samples(block["start"])), len(engine.items))
+            engine.items = self._put(engine.items, at, items, block["end"])
+            engine.fed = block["start"]
+            engine._changed()
+        log.info("%s is in the playlist with %s items", block["title"], len(items))
+        return len(items)
+
+    def over(self, key: str, now: float) -> bool:
+        try:
+            return self._block(key)["end"] <= now
+        except Problem:
+            return True
+
+    def _tell(self):
+        """Which show is on now, and which one is next."""
+        engine, now = self.engine, self.engine.clock.now()
+        day = datetime.fromtimestamp(now).date()
+        blocks = [b for n in (-1, 0, 1) for b in self._blocks(day + timedelta(days=n))]
+        with engine.lock:
+            slots = {i["slot"] for i in engine.items if i.get("slot")}
+            playing = [i for i in engine.items if i.get("started") is not None and not i.get("cut")]
+            fed = engine.fed
+        slot = playing[-1].get("slot") if playing else None     # a show that takes longer is still that show
+        current = next((b for b in blocks if b["key"] == slot), None) or max((b for b in blocks if b["start"] <= now < b["end"]), key=lambda b: (b["own"], b["start"]), default=None)     # one that somebody made goes before the programme of Clara
+        after = next((b for b in blocks if b["start"] >= max(now, current["start"] + 1 if current else 0)), None)
+
+        def shown(b):
+            planned = self._planned(b)
+            loaded = b["key"] in slots or b["start"] > now and b["start"] <= fed
+            return {**{k: b[k] for k in ("key", "title", "start", "end", "from", "to")}, "loaded": loaded,
+                    "full": bool(planned and planned["items"]) or b["start"] > now and bool(engine.conf["templates"].get(b["title"]))}
+        about = {"now": current and shown(current), "next": after and shown(after), "early": EARLY,
+                 "slots": {b["key"]: {k: b[k] for k in ("title", "from", "to")} for b in blocks if b["key"] in slots}}
+        if about != self.about:
+            self.about = about
+            engine.on_change()

@@ -57,6 +57,7 @@ class Output:
         self._stop = threading.Event()
         self._thread = None
         self._title = None
+        self.sender = None          # what sends to a server now
 
     @property
     def target(self) -> int:
@@ -163,7 +164,7 @@ class Output:
             raise
         try:
             if icecast:
-                sender = _Sender(icecast)
+                sender = self.sender = _Sender(icecast)
                 sink.connect("new-sample", sender.take)
             elif sink.get_name() == "test":
                 sink.connect("handoff", self.engine.on_test_sound, self)
@@ -208,6 +209,7 @@ class Output:
         finally:
             pipeline.set_state(Gst.State.NULL)
             if sender:
+                self.sender = None
                 sender.close()
 
     def _to_browser(self):
@@ -289,11 +291,11 @@ class Output:
             out = out + self._loud(CARTS, route.get(CARTS, 0.0), render(carts, at, BLOCK, self.engine.library.sound))
         quiet = np.abs(whole if apart else out).max() < QUIET       # a player that waits for its turn is not a silence
         for id, i in list(routing.inputs.items()):
-            gain = route.get(id, 0.0) if routing.is_open(id) else 0.0
+            gain = self.engine.guarded(id, route.get(id, 0.0) if routing.is_open(id) else 0.0, route.get(PLAYLIST, 0.0))
             if gain or self._levels.get(id):
                 live = self._loud(id, gain, i.read(self.wall - round(offset * RATE) - LIVE, BLOCK))
                 out = out + live
-                quiet = quiet and np.abs(live).max() < SPOKEN
+                quiet = quiet and np.abs(live).max() < (QUIET if id == self.engine.conf["watchdog"]["source"] else SPOKEN)
         for key, _source, gain in self._lives(at + self.head.lead):
             i = self.engine.sources.sounds.get(key)
             gain *= route.get(PLAYLIST, 0.0)
@@ -342,7 +344,7 @@ class Output:
         s = self.spec
         lead = self.head.lead / RATE if self.head else None
         return {"id": s["id"], "name": s["name"], "kind": s["kind"], "device": s.get("device", ""), "url": s.get("url", ""),
-                "user": s.get("user", ""), "has_password": bool(s.get("password")), "format": s.get("format"), "bitrate": s.get("bitrate"),
+                "user": s.get("user", ""), "has_password": bool(s.get("password")), "format": s.get("format"), "bitrate": s.get("bitrate"), "server": s.get("server", "icecast"), "listen": s.get("listen", ""), "check": s.get("check", True), "quality": self.engine.monitor.about(s["id"]),
                 "lead": s.get("lead", 0), "measured": s.get("measured"), "on": s.get("on", True), "processing": self.processor.settings, "state": self.state, "error": self.error,
                 "since": self.since, "with_live": self.engine.routing.with_live(s["id"]), "catching_up": lead is not None and abs(lead - self.target / RATE) > 0.1, "backup": self.on_backup,
                 "main": self is self.engine.main}

@@ -509,8 +509,14 @@ class Library:
     def times_played(self, media: str, since: float) -> int:
         return self._all("SELECT COUNT(*) n FROM log WHERE media=? AND at>=? AND seconds>0 AND note<>'skipped'", media, since)[0]["n"]
 
-    def history(self, limit=50):
-        return self._all("SELECT * FROM log ORDER BY at DESC LIMIT ?", min(500, int(limit)))
+    def history(self, limit=50, text: str = "", kinds=None) -> list:
+        """What was heard, the last one first. `there`: it can play again."""
+        kinds = list(kinds or [])
+        words = [f"%{w}%" for w in str(text).lower().split()[:8]]
+        where = "".join(" AND lower(log.title||' '||log.artist) LIKE ?" for _ in words) + (f" AND log.kind IN ({','.join('?' * len(kinds))})" if kinds else "")
+        return [{**r, "there": bool(r["there"])} for r in self._all(
+            f"SELECT log.*, media.state='ok' there FROM log LEFT JOIN media ON media.id=log.media WHERE log.seconds>0 AND log.note<>'skipped'{where} ORDER BY log.at DESC LIMIT ?",
+            *words, *kinds, max(1, min(1000, int(limit))))]
 
     # -- shows and planned hours, for the scheduler
     def shows(self) -> list:

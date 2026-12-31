@@ -6,6 +6,8 @@ import { Btn, Choice, Dialog, Field, Head, Picker, Switch, Tabs, clock } from ".
 import { CardPicker, cardName } from "./Cards";
 import { NeedsProgram } from "./Browser";
 import Routing from "./Routing";
+import Quality from "./Quality";
+import Guard from "./Guard";
 import { TemplateDialog } from "./Scheduler";
 import { Live, Shows, VideoFields, videoText } from "./Video";
 import { LargeMeters, SmallMeters } from "./Meters";
@@ -59,7 +61,7 @@ function Processing({ output, onClose }) {
 
 function OutputDialog({ output, onClose }) {
   const { video: pictures, web } = useStudio();
-  const [form, setForm] = useState(output ? { goes: "screen", ...output, password: "", still: undefined, lead: String(output.lead) } : { goes: "screen", screen: "", size: "1080", fps: 50, video_bitrate: 6000, name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0" });
+  const [form, setForm] = useState(output ? { goes: "screen", ...output, password: "", still: undefined, lead: String(output.lead) } : { goes: "screen", screen: "", size: "1080", fps: 50, video_bitrate: 6000, name: "", kind: "icecast", device: "", url: "", user: "source", password: "", format: "mp3", bitrate: 192, lead: "0", server: "icecast", listen: "", check: true });
   const [busy, setBusy] = useState(false);
   const set = (name) => (e) => setForm({ ...form, [name]: e?.target ? e.target.value : e });
   const card = form.kind === "soundcard";
@@ -71,9 +73,9 @@ function OutputDialog({ output, onClose }) {
     const lead = Number(String(form.lead).replace(",", "."));
     if (!Number.isFinite(lead)) { say("Write the delay in seconds, like 9.5", true); return; }
     setBusy(true);
-    const { name, kind, device, url, user, password, format, bitrate, goes, size, fps, still, idle } = form;
+    const { name, kind, device, url, user, password, format, bitrate, goes, size, fps, still, idle, server, listen, check } = form;
     const picture = { goes, still, idle: idle || null, ...(screen ? { screen: form.screen } : goes === "frames" ? { size, fps: Number(fps) } : { url, password, size, fps: Number(fps), video_bitrate: Number(form.video_bitrate) }) };
-    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Stream"), kind, lead, ...(video ? picture : card ? { device } : browser ? {} : { url, user, password, format, bitrate: Number(bitrate) }) });
+    const done = await act("save_output", { id: output?.id, name: name || (card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Stream"), kind, lead, ...(video ? picture : card ? { device } : browser ? {} : { url, user, password, format, bitrate: Number(bitrate), server, listen, check }) });
     setBusy(false);
     if (done) onClose();
   };
@@ -83,9 +85,12 @@ function OutputDialog({ output, onClose }) {
       {!output && !web && <Choice value={form.kind} options={[["icecast", "Stream"], ["soundcard", "Sound card"], ...(pictures ? [["video", "Video"]] : [])]} onChange={set("kind")} />}
       <Field label="Name"><input value={form.name} maxLength={60} placeholder={card ? "Radio" : screen ? "Studio screen" : form.goes === "frames" ? "Clara Frames Studio" : video ? "Online TV" : "Webstream"} onChange={set("name")} /></Field>
       {video ? <VideoFields form={form} setForm={setForm} output={output} /> : card ? <Field label="Sound card"><CardPicker value={form.device} onChange={set("device")} /></Field> : !browser && <>
-        <Field label="Address of the Icecast server"><input value={form.url} placeholder="https://stream.example.com:8000/radio" spellCheck={false} onChange={set("url")} /></Field>
-        <div className="grid2"><Field label="User"><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
-          <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div></>}
+        <div className="grid2"><Field label="Server"><Picker value={form.server} options={[["icecast", "Icecast"], ["shoutcast", "SHOUTcast"]]} onChange={set("server")} /></Field>
+          <Field label="Link of the server"><input value={form.url} placeholder={form.server === "shoutcast" ? "http://stream.example.com:8000" : "https://stream.example.com:8000/radio"} spellCheck={false} onChange={set("url")} /></Field>
+          <Field label={form.server === "shoutcast" ? "User, not needed" : "User"}><input value={form.user} autoComplete="off" onChange={set("user")} /></Field><Field label="Password"><input type="password" autoComplete="new-password" value={form.password} placeholder={output?.has_password ? "Not changed" : ""} onChange={set("password")} /></Field>
+          <Field label="Sound"><Picker value={form.format} options={[["mp3", "MP3"], ["aac", "AAC"]]} onChange={set("format")} /></Field><Field label="Quality"><Picker value={form.bitrate} options={[64, 96, 128, 160, 192, 256, 320].map((b) => [b, `${b} kbps`])} onChange={set("bitrate")} /></Field></div>
+        <div className="row g10 chk"><Switch label="Watch the quality" on={form.check} onChange={set("check")} /><span><b>Watch the quality</b><span className="dim blk">Clara Studio listens to the stream itself, and warns you when nobody can hear it</span></span></div>
+        {form.check && <Field label="Link where people listen, if it is another one"><input value={form.listen} placeholder={form.url || "https://stream.example.com/radio.mp3"} spellCheck={false} onChange={set("listen")} /></Field>}</>}
       {!browser && <><Field label={`Delay until people ${video ? "see" : "hear"} it, in seconds`}><input className="n" value={form.lead} inputMode="decimal" onChange={set("lead")} /></Field>
       <p className="dim note2">{form.goes === "frames" ? "Picture and sound start so much earlier there. Use 0 when Clara Frames Studio is heard at the same time." : screen ? "The picture starts so much earlier. Its sound comes from the other outputs." : video ? "Picture and sound start so much earlier, together. With Measure delay a microphone finds it for you." : web ? "This output starts so much earlier." : "This output starts so much earlier. With Measure delay a microphone finds it for you."}</p></>}
       <div className="row g10 end">{output && !browser && <Btn onClick={remove}><Trash2 size={16} />Remove</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary type="submit" disabled={busy}>Save</Btn></div>
@@ -125,7 +130,7 @@ function Streams() {
           return (
             <section key={o.id} className="outb" aria-label={o.name}><div className="out">
               {o.kind === "browser" ? <Globe size={24} /> : <Switch label={`${o.name} on air`} on={o.on} onChange={(on) => (on || window.confirm(`Stop ${o.name}? ${o.goes === "screen" ? "The screen goes back to Windows." : "Listeners hear nothing."}`)) && act("switch_output", { id: o.id, on })} />}
-              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "video" ? videoText(o) : o.kind === "browser" ? "Everybody who has this page open" : o.kind === "soundcard" ? cardName(o.device, cards) : `Icecast, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
+              <div className="el on0"><b className="on1 el blk">{o.name}</b><div className="dim el">{o.kind === "video" ? videoText(o) : o.kind === "browser" ? "Everybody who has this page open" : o.kind === "soundcard" ? cardName(o.device, cards) : `${o.server === "shoutcast" ? "SHOUTcast" : "Icecast"}, ${o.format.toUpperCase()} ${o.bitrate} kbps`}</div></div>
               {o.kind !== "browser" && <div className="early"><span className="cn n">{o.lead.toFixed(o.lead && o.lead < 10 ? 2 : 1).replace(/(\.\d)0$/, "$1")} s</span><span className="dim" title={o.with_live ? "Live sound can go to this output, so it does not start earlier" : o.catching_up ? "Somebody pressed a button, so this stream waits for the next song that starts by itself to be earlier again" : "This output starts so much earlier, so people hear it on time"}>{o.with_live ? "not used, live" : o.catching_up ? "catching up" : "earlier"}</span></div>}
               {o.kind === "video" && o.state === "running" && <Live id={o.id} label={`The picture of ${o.name}`} />}
               {o.kind === "video" && <Shows output={o} />}
@@ -133,6 +138,7 @@ function Streams() {
               <span className={`ok ${["running", "standby"].includes(o.state) ? "" : "strong"}`} title={o.error || ""}>{Icon && <Icon size={17} className={o.state === "starting" ? "spin" : ""} />}<span className="el">{o.backup ? "On the backup" : o.error && o.state !== "running" ? o.error : label}</span></span>
               {!web && !["screen", "frames"].includes(o.goes) && <Btn disabled={o.state !== "running"} onClick={() => setDialog(["measure", o.id])}>Measure delay</Btn>}<Btn round aria-label={`Settings of ${o.name}`} onClick={() => setDialog(["edit", o.id])}><Settings2 size={18} /></Btn></div>
               {o.processing.on && o.goes !== "screen" && <div className="proc"><b className="el">{presetName(o.processing.preset)}</b><SmallMeters id={o.id} /><Btn onClick={() => setDialog(["processing", o.id])}>Edit</Btn></div>}
+              {o.on && <Quality own name={o.name} quality={o.quality} />}
             </section>
           );
         })}
@@ -154,11 +160,11 @@ function Watchdog() {
   const [editing, setEditing] = useState(false);
   const template = dog.plays === "template";
   const broken = (o) => o.on && !["running", "standby"].includes(o.state);
-  const wrong = state.emergency ? "The watchdog is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no music yet" : "";
+  const wrong = state.guard?.over ? "Clara Studio took over" : state.emergency ? "The watchdog is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no music yet" : "";
   const Shield = wrong ? ShieldAlert : ShieldCheck;
   const rows = [
     ["silence", "No sound for", <Picker key="s" label="Seconds without sound" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => act("set_watchdog", { silence: Number(silence) })} />, template ? "The template starts" : "Emergency music starts"],
-    [null, "Nothing is left to play", template ? "At once" : `After ${dog.silence} seconds`, template ? "The template starts" : "Emergency music starts"],
+    [null, "Nothing is left to play", `After ${dog.silence} seconds of silence`, template ? "The template starts" : "Emergency music starts"],
     ["player", "A player stops by itself", "At once", "The next item starts"],
     [null, "Clara Studio crashes", "At once", "Restarts and goes on at the right place"],
     ["stream", "A stream drops", "At once", "Warns you, and connects again until it works"],
@@ -172,6 +178,7 @@ function Watchdog() {
         {dog.plays && <div className="out dogs"><div className="grow"><b>What the watchdog plays</b><div className="dim">{template ? "Chosen from the database with your template, until there is something to play again" : "The files under Emergency, until the playlist goes on"}</div></div>
           {template && <Btn onClick={() => setEditing(true)}>Edit template</Btn>}
           <Choice value={template} options={[[false, "Emergency music"], [true, "Template"]]} onChange={(on) => (on && !dog.template.length ? setEditing(true) : act("set_watchdog", { plays: on ? "template" : "music" }))} /></div>}</section>
+      <Guard />
       <div className="rows">{rows.map(([key, what, when, then]) => <div key={what} className="R dg"><b>{what}</b><span className="dim">{when}</span><span>{then}</span>{key ? <Switch label={what} on={dog.on[key]} onChange={(on) => act("set_watchdog", { on: { [key]: on } })} /> : <span className="dim">Always</span>}</div>)}</div>
       <div className="H sub"><h1>Last events</h1></div>
       <div className="rows">{!events.length && <p className="hint">Nothing happened yet.</p>}

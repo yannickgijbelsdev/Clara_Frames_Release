@@ -276,3 +276,21 @@ def test_streams_to_the_internet_and_not_to_the_server(program):
         assert p.ask("alive")["streams"] == 1       # it goes on without a page
     talk(p, work)
     assert radio.got > 20000 and not inside.heads
+
+
+def test_a_stream_as_a_source_is_never_in_the_network_of_the_server(tmp_path):
+    code = """
+import sys, time
+from clara_playout import browser
+browser.only_internet(); browser.only_files()
+from clara_playout.listen import Stream
+for url in sys.argv[1:]:
+    i = Stream({"id": "x", "name": "x", "url": url}); i.start()
+    end = time.monotonic() + 15
+    while not i.error and time.monotonic() < end: time.sleep(0.05)
+    print(i.error, flush=True)
+    i._stop.set()
+"""
+    done = subprocess.run([sys.executable, "-c", code, "http://192.168.1.10/radio.mp3", "http://127.0.0.1:80/", "http://169.254.169.254/latest"], capture_output=True, text=True, timeout=90,
+                          env={**os.environ, "CLARA_PLAYOUT_HOME": str(tmp_path), "PYTHONPATH": os.pathsep.join(sys.path)})
+    assert done.stdout.splitlines() == ["This address is on a private network"] * 3, done.stderr[-1000:]

@@ -20,6 +20,7 @@ from .console import Console
 from .editions import Editions
 from .icecast import target as icecast_target
 from .library import Library
+from .listen import Monitor, address
 from .plan import Voice, samples
 from .routing import Routing
 from .sources import Sources, clean
@@ -35,8 +36,9 @@ LETTERS = "ABCD"
 USES = {"music": "Music", "jingles": "Jingles", "commercials": "Commercials", "news": "News"}     # what a player can play
 WARM = 15 * 60          # seconds ahead that sound is put in memory
 WARM_ITEMS = 6
-AHEAD = 20              # seconds before the playlist is empty that the template of the watchdog comes in it
-HOLE = 180              # seconds before a hard start that are too long for a filler
+LAST = ("song", "jingle", "video", "voice")     # what the page shows as the last one that was played
+BACK = 10               # seconds that a guarded source has to be heard again before Clara Studio gives way
+SHORT = 5               # seconds before a hard start for which the watchdog no longer starts
 NEAR = 0.05             # an item is fixed this long before it starts
 FROM_MEDIA = ("title", "artist", "kind", "cue_in", "cue_out", "next", "intro", "gain", "trim")
 
@@ -51,10 +53,13 @@ class Engine:
         self.items = saved.get("items", [])
         self.follows = saved.get("follows", False)  # the last item had an arrow, so sound should go on
         self.emergency = saved.get("emergency")
+        self.over = saved.get("over")       # took over from the source that is guarded: {since, started, name}
+        self._idle, self._taking = None, False
         self.events = deque(saved.get("events", []), maxlen=100)
         self.count = saved.get("count", 0)
         self._warned = False
         self._dogs, self._dog_at, self._dog_of = deque(), 0, None    # what the watchdog plays next, from its template
+        self.last, self.played = next(iter(library.history(1, kinds=LAST)), None), 0       # what was heard last, and how often something was added to the history
         self.quiet_since = None     # clock, when sound disappeared that should be there
         self.plan = planning.Plan()
         self._past = deque([(0, self.plan)], maxlen=400)     # (from when, plan): what was on air, for measuring
@@ -66,6 +71,7 @@ class Engine:
         self.ads_fed = saved.get("ads_fed", {})     # blocks of commercials that went to the playlist -> their time
         self.routing = Routing(self)
         self.sources = Sources(self)
+        self.monitor = Monitor(self)
         self.scheduler = self.planner = self.news = None
         self.editions = Editions(self)
         self.updates = Updates(self)
@@ -119,6 +125,7 @@ class Engine:
         self.accounts.start()
         self.remote.start()
         self.console.start()
+        self.monitor.start()
         for target in (self._loop, self._save_loop, self._slow_loop):
             threading.Thread(target=target, name=target.__name__, daemon=True).start()
 
@@ -129,6 +136,7 @@ class Engine:
             o._stop.set()
         for o in list(self.outputs.values()):
             o.stop()
+        self.monitor.stop()
         self.routing.stop()
         self.sources.stop()
         self.sync.stop()
@@ -227,6 +235,7 @@ class Engine:
                     fed = time.monotonic()
                     self.scheduler.feed()
                     self.planner.feed()
+                    self._forget_past()
             except Exception:  # noqa: BLE001
                 log.exception("Preparing failed")
 
@@ -247,7 +256,7 @@ class Engine:
     def _write_state(self):
         with self.lock:
             self._unsaved = False
-            state = copy.deepcopy({"items": self.items, "follows": self.follows, "emergency": self.emergency,
+            state = copy.deepcopy({"items": self.items, "follows": self.follows, "emergency": self.emergency, "over": self.over,
                                    "events": list(self.events), "count": self.count, "fed": self.fed, "ads_fed": self.ads_fed})
         config.write(config.home() / "state.json", state)
 
@@ -301,6 +310,7 @@ class Engine:
             if item.get("started") is not None and row and samples(row["end"]) <= now:
                 self._finish(item, row)
         self.routing.live = not self.sync.following and any(i["kind"] == "live" and i.get("started") is not None and not i.get("cut") for i in self.items)
+        self._guard()
         self._watch(now, edge)
         if self._dirty or time.monotonic() - getattr(self, "_planned", 0) > 1:
             self._replan()
@@ -326,11 +336,17 @@ class Engine:
 
     def _finish(self, item, row):
         self.items.remove(item)
-        self.follows = bool(item["linked"]) and self.conf["mode"] == "auto" and not self.items and item["kind"] != "emergency"
+        self.follows = planning.linked(item, self.mode) and item["kind"] != "emergency" and self._nothing_left()
         if item.get("media"):
-            self.library.was_played(item, item["started"] / RATE, row["end"] - item["started"] / RATE,
-                                    "emergency" if item["kind"] == "emergency" or item.get("dog") else item.get("why", ""))
+            self._heard(item, item["started"] / RATE, row["end"] - item["started"] / RATE,
+                        "emergency" if item["kind"] == "emergency" or item.get("dog") else item.get("why", ""))
         self._changed()
+
+    def _heard(self, item, at: float, seconds: float, note: str):
+        self.library.was_played(item, at, seconds, note)
+        self.played += 1
+        if item["kind"] in LAST and seconds > 0:
+            self.last = {"at": at, "media": item["media"], "title": item["title"], "artist": item["artist"], "kind": item["kind"], "seconds": seconds, "there": True}
 
     def _drop(self, item):
         """Something that cannot play makes room for the next one."""
@@ -345,7 +361,7 @@ class Engine:
     def _replan(self):
         self._dirty, self._planned = False, time.monotonic()
         self._letters()
-        new = planning.make(self.items, self._edge(), self.conf["mode"], self._fills(), self._action)
+        new = planning.make(self.items, self._edge(), self.mode, self._fills(), self._action)
         old = self.plan
         if (new.voices, new.joins, new.action) == (old.voices, old.joins, old.action):
             old.rows, old.ends = new.rows, new.ends     # the outputs keep the same plan
@@ -365,7 +381,7 @@ class Engine:
         """What fills a gap before a hard start. The same choice until it was used, so the plan stays the same."""
         if self.sync.following:
             return getattr(self, "_fill", {})       # what the other location chose
-        if not any(planning.hard_time(i, self.conf["mode"]) for i in self.items):
+        if not any(planning.hard_time(i, self.mode) for i in self.items):
             return {}
         if time.monotonic() - getattr(self, "_filled", -99) > 60 and not any(v.role == "fill" and v.start < self._edge() + samples(60) for v in self.plan.voices):
             self._filled = time.monotonic()
@@ -498,19 +514,139 @@ class Engine:
                     self.event("player", f"{item['title']} stopped by itself", "The next item started" if len(self.items) > 1 else "")
                     self._drop(item)
                     return
+        if not playing and not self.over and self._listens():     # that source is on air, see _guard
+            self.quiet_since = None
+            return
         # Quiet on purpose: somebody paused, or there is no arrow to the next item.
         speaks = lambda i: i["kind"] == "live" and not (i.get("source") or {}).get("sound")  # noqa: E731 - who speaks may be quiet, a stream or a camera with sound not
-        expected = bool(playing) and not any(speaks(i) for i in playing) or (self.follows and not self.items)
+        expected = bool(playing) and not any(speaks(i) for i in playing) or (self.follows and not playing and self._nothing_left())
         if expected and not playing and self.quiet_since is None:
             self.quiet_since = self.clock.now()
         if not expected:
             self.quiet_since = None
-        if expected and dog["on"]["silence"]:
+        if expected and (dog["on"]["silence"] or not playing):      # nothing left to play: that always counts
             # Quiet before this item started does not count.
             since = max(i["started"] for i in playing) if playing else samples(self.quiet_since)
             quiet = min(main.silent, edge - since) / RATE
             if quiet >= dog["silence"] and not any(self._mute(i) for i in playing):
-                self._start_emergency(playing[-1] if playing else None, quiet)
+                self._start_emergency(playing[-1] if playing else None, quiet, empty=not playing)
+
+    # -- guarding a source
+    def _listens(self):
+        """The input that is guarded."""
+        found = self.routing.inputs.get(self.conf["watchdog"]["source"])
+        return found if found and found.spec["on"] and not self.sync.following else None
+
+    @property
+    def held(self) -> bool:
+        """The players wait until the source is silent."""
+        return bool(self.conf["watchdog"]["only"] and not self.over and self._listens())
+
+    @property
+    def mode(self) -> str:
+        return "auto" if self.over else "manual" if self.held else self.conf["mode"]
+
+    def guarded(self, id: str, gain: float, playlist: float) -> float:
+        """How loud an input is on an output. The guarded one is there where the playlist is, while no player plays."""
+        dog = self.conf["watchdog"]
+        if id != dog["source"] or self.sync.following:
+            return gain
+        return 0.0 if self.over else max(gain, playlist) if dog["through"] and self._idle is not None else gain
+
+    def _passes(self) -> bool:
+        """The guarded source is what people hear now."""
+        source = self._listens()
+        return bool(source and self.conf["watchdog"]["through"] and not self.over and source.quiet() < 5)
+
+    def _guard(self):
+        source, dog, now = self._listens(), self.conf["watchdog"], time.monotonic()
+        if any(i.get("started") is not None and not i.get("cut") for i in self.items):
+            self._idle = None
+        elif self._idle is None:
+            self._idle = now
+        if not source:
+            if self.over and not self.sync.following:       # nobody listens any more: the playlist goes on
+                self.over = None
+                self._changed()
+            return
+        if self._taking:
+            return
+        if self.over and dog["back"] and min(source.back(), self.clock.now() - self.over["started"]) >= BACK:
+            self._give_way(f"{self.over['name']} is back")
+        elif self._idle is not None and min(source.quiet(), now - self._idle) >= dog["silence"]:
+            self._take_over(source, f"{source.spec['name']} was silent for {source.quiet():.0f} seconds")
+
+    def _take_over(self, source, why: str):
+        now = self.clock.now()
+        self.over = {"since": now - source.quiet(), "started": now, "name": source.spec["name"]}
+        self._taking = True
+        self.event("silence", why, "Clara Studio took over")
+        self._changed()
+        threading.Thread(target=self._start_guard, args=(source.quiet(),), name="take over", daemon=True).start()
+
+    def _start_guard(self, quiet):
+        """The playlist, from where it should be now, or what the watchdog plays."""
+        try:
+            if self.conf["watchdog"]["first"] == "playlist":
+                try:
+                    show = self.scheduler.about["now"] if self.scheduler and self.conf["watchdog"]["only"] else None
+                    if show:
+                        self.scheduler.push_hour(show["key"])
+                except Problem:
+                    pass
+                try:
+                    return self.play()
+                except Problem as e:
+                    log.info("Taking over without the playlist: %s", e)
+            with self.lock:
+                if self.over:
+                    self._start_emergency(None, quiet, empty=True)
+                    self._replan()
+        except Exception:  # noqa: BLE001 - it is tried again
+            log.exception("Taking over failed")
+        finally:
+            self._idle, self._taking = time.monotonic(), False
+
+    def _give_way(self, why: str):
+        """The source is on air again and the players stop."""
+        at = self._act()
+        for item in self.items:
+            if item.get("started") is not None and not item.get("cut"):
+                item["cut"], item["linked"], item["live_link"] = {"at": at, "fade": 1.5}, False, False
+        self._no_dogs()
+        self.over = self.emergency = None
+        self.follows, self.title = False, ""
+        self.event("silence", why, "Clara Studio gave way")
+        self._changed()
+        self._replan()
+
+    def give_back(self):
+        """Somebody wants the source on air again."""
+        with self.lock:
+            if not self.over:
+                raise Problem("Clara Studio did not take over")
+            source = self._listens()
+            self._give_way(f"Back to {self.over['name']}")
+            if source:
+                source.heard = max(source.heard, time.monotonic())      # it gets the whole time again
+
+    def _forget_past(self):
+        """While the players only guard, shows and commercials go by without being played."""
+        if not self.held:
+            return
+        now = self.clock.now()
+        with self.lock:
+            ended = lambda i: i.get("slot") and self.scheduler.over(i["slot"], now)  # noqa: E731
+            late = {i.get("ad") or i["id"] for i in self.items if (i.get("ad") or i.get("news")) and i.get("started") is None and 0 < (i.get("hard") or i.get("near") or 0) < now - 30}
+            left = [i for i in self.items if i.get("started") is not None or not ((i.get("ad") or i["id"]) in late or ended(i))]
+            if len(left) != len(self.items):
+                self.items = left
+                self._changed()
+
+    def _nothing_left(self) -> bool:
+        """Nothing in the playlist, or for the template: nothing for a while."""
+        hard = planning.hard_time(self.items[0], self.mode) if self.items else None
+        return not self.items or hard is not None and self._by_template() and hard - self._edge() > samples(SHORT)
 
     def _mute(self, item) -> bool:
         """A video without sound is quiet on purpose."""
@@ -582,7 +718,7 @@ class Engine:
         return None
 
     def _follow_template(self, edge):
-        """Nothing left to play: the watchdog goes on with its template, before it gets silent. What somebody adds goes first."""
+        """Once the watchdog plays, its template goes on without a break. What somebody adds goes first. It starts in _watch, after the silence."""
         if self.sync.following:
             return
         playing = [i for i in self.items if i.get("started") is not None and not i.get("cut")]
@@ -594,22 +730,14 @@ class Engine:
         if not last:
             if waiting:
                 self._no_dogs()
-            elif self.follows and not self.items and not self.emergency and self._by_template() and self._dogs:
-                self._start_emergency(None, 0, empty=True)
             return
-        mode, on = self.conf["mode"], bool(last.get("dog"))
         end = self.plan.rows.get(last["id"], {}).get("end")
-        if end is None or not (on or waiting or end * RATE - edge < samples(AHEAD)):
+        if end is None or not (last.get("dog") or waiting):
             return
         after = next((i for i in self.items[self.items.index(last) + 1:] if not i.get("dog")), None)
-        hard = after and planning.hard_time(after, mode)
-        room = 0 if on or waiting else HOLE if self._fills().get("music") else 5
-        empty = not after or hard is not None and hard - end * RATE > samples(room)
-        if on:
-            wanted = last["linked"] and (empty or not (self.emergency or {}).get("empty"))
-        else:
-            wanted = last["linked"] and mode == "auto" and empty and last["kind"] not in ("emergency", "live") and self._by_template()
-        if not wanted:
+        hard = after and planning.hard_time(after, self.mode)
+        empty = not after or hard is not None and hard > end * RATE
+        if not (last.get("dog") and last["linked"] and (empty or not (self.emergency or {}).get("empty"))):
             if waiting:
                 self._no_dogs()
         elif len(waiting) < 2 and self._dogs:
@@ -625,7 +753,7 @@ class Engine:
     def _start_emergency(self, culprit, quiet: float, test=False, empty=False):
         # Silence in the template itself: then the emergency music.
         dog = self._take_dog() if not (culprit or {}).get("dog") and self._by_template() else None
-        media = dog["media"] if dog else self._emergency_media()
+        media, empty = dog["media"] if dog else self._emergency_media(), empty and bool(dog)
         if not media:
             if not self._warned:
                 self._warned = True
@@ -756,7 +884,9 @@ class Engine:
             after = self.items[self.items.index(item) + 1:][:1]
             if not on and item.get("ad") and after and after[0].get("ad") == item["ad"]:
                 raise Problem("A block of commercials always stays together")
-            item["linked"] = bool(on)
+            if self.conf["mode"] == "manual":
+                raise Problem("In Manual nothing starts by itself. Choose Auto or Live to link items")
+            item["linked" if self.conf["mode"] == "auto" else "live_link"] = bool(on)      # each keeps its own
             self._changed()
 
     def set_start(self, id: str, hard: float = None, ends: float = None, over: str = "fade", gap: str = "music"):
@@ -799,6 +929,8 @@ class Engine:
 
     def play(self, id: str = None):
         """Starts an item now, or the next one. What plays fades out."""
+        if self.held:
+            raise Problem(f"The players only guard now. They play when {self._listens().spec['name']} is silent")
         with self.lock:     # one that is still loading starts as soon as it can
             first = next((i for i in self.items if (i["id"] == id if id else i.get("started") is None)), None)
             media = first and self._block(first)[0].get("media")
@@ -848,7 +980,7 @@ class Engine:
                 item.pop("paused")
                 item["offset"] = 0
             else:
-                item["cut"], item["linked"] = {"at": at, "fade": 0.1}, False
+                item["cut"], item["linked"], item["live_link"] = {"at": at, "fade": 0.1}, False, False
                 if item["kind"] == "emergency" or item.get("dog"):
                     self.emergency = None
                     self._no_dogs()
@@ -861,7 +993,7 @@ class Engine:
             if not self.emergency:
                 return
             self._no_dogs()
-            if all(i.get("started") is not None for i in self.items):
+            if self.held or all(i.get("started") is not None for i in self.items):
                 return self.stop_item(next(i["id"] for i in reversed(self.items) if i["kind"] == "emergency" or i.get("dog")))
         self.play()
 
@@ -898,6 +1030,7 @@ class Engine:
                 seconds, level = row["cue_out"] - row["cue_in"], planning.db(row["gain"])
                 end = now + (planning.FOREVER if found.get("loop") else samples(seconds))
                 left.append(Voice(key, row["id"], now, end, samples(row["cue_in"]), ((now, level),), samples(seconds) if found.get("loop") else 0, "cart"))
+                self._heard({**row, "media": row["id"]}, now / RATE, seconds, "cart")
             self.carts_now = tuple(left)
         self.on_change()
 
@@ -977,9 +1110,13 @@ class Engine:
             if new["kind"] == "video" or spec.get("kind") == "video":
                 new = {"goes": "screen", "screen": "", "size": "1080", "fps": 50, "video_bitrate": 6000, "still": 0, "idle": None, "shows": None, **new}
             before = dict(new)
-            for name in ("name", "kind", "device", "url", "user", "format", "goes", "screen", "size"):
+            for name in ("name", "kind", "device", "url", "user", "format", "goes", "screen", "size", "server"):
                 if spec.get(name) is not None:
                     new[name] = str(spec[name]).strip()[:300]
+            if spec.get("listen") is not None:
+                new["listen"] = address(spec["listen"]) if str(spec["listen"]).strip() else ""
+            if spec.get("check") is not None:
+                new["check"] = bool(spec["check"])
             if spec.get("password"):    # empty: it stays as it was
                 new["password"] = str(spec["password"])
             if spec.get("bitrate") is not None:
@@ -996,7 +1133,12 @@ class Engine:
             if not new["name"]:
                 raise Problem("Give it a name")
             if new["kind"] == "icecast":
-                icecast_target(new["url"])
+                if new.setdefault("server", "icecast") not in ("icecast", "shoutcast"):
+                    raise Problem("These settings do not exist")
+                icecast_target(new["url"], new["server"])
+                heard = {i.get("url") for i in self.conf["inputs"] if i.get("url")}
+                if heard & {new["url"], new.get("listen")}:
+                    raise Problem("Clara Studio listens to this stream as a source, so it would hear itself")
             if new["kind"] == "video":
                 if not self.conf["video"]:
                     raise Problem("Turn on video in the settings first")
@@ -1014,7 +1156,7 @@ class Engine:
                 self.conf["outputs"].append(new)
             config.save(self.conf)
         running = self.outputs.get(new["id"])
-        same = running and all(before[k] == new[k] for k in new if k not in ("lead", "processing", "on", "measured", "sources", "shows"))
+        same = running and all(before[k] == new[k] for k in new if k not in ("lead", "processing", "on", "measured", "sources", "shows", "listen", "check"))
         if not same:    # another delay is taken over without a break
             if running:
                 running.stop()
@@ -1149,8 +1291,9 @@ class Engine:
         self.on_change()
         return {"lead": output.spec["lead"], "late": round(late, 3)}
 
-    def set_watchdog(self, silence: float = None, on: dict = None, backup: str = None, plays: str = None, template: list = None):
-        """plays: music or template. template: what the watchdog plays, again and again, when nothing is left to play."""
+    def set_watchdog(self, silence: float = None, on: dict = None, backup: str = None, plays: str = None, template: list = None, source: str = None, only: bool = None, through: bool = None,
+                     back: bool = None, first: str = None):
+        """source, only, through, back, first: see config.py. plays: music or template. template: what the watchdog plays, again and again, when nothing is left to play."""
         from .scheduler import clean_slots
         dog = self.conf["watchdog"]
         if silence is not None:
@@ -1164,6 +1307,18 @@ class Engine:
             dog["plays"] = plays
         if template is not None:
             dog["template"] = clean_slots(template)
+        if source is not None:
+            if source and source not in self.routing.inputs:
+                raise Problem("This source no longer exists")
+            with self.lock:
+                dog["source"], self._idle = source, time.monotonic()
+                if source:
+                    self.routing.inputs[source].heard = max(self.routing.inputs[source].heard, time.monotonic())
+        for name, value in (("only", only), ("through", through), ("back", back)):
+            if value is not None:
+                dog[name] = bool(value)
+        if first in ("playlist", "watchdog"):
+            dog["first"] = first
         self._hurry.set()
         config.save(self.conf)
         self.on_change()
@@ -1171,8 +1326,10 @@ class Engine:
     def test_watchdog(self):
         """Emergency music for real, as if the sound was gone."""
         with self.lock:
-            if self.emergency:
-                raise Problem("The emergency music already plays")
+            if self.emergency or self.over:
+                raise Problem("The watchdog already plays")
+            if self._listens() and not self._taking and not any(i.get("started") is not None for i in self.items):
+                return self._take_over(self._listens(), "The watchdog was tested")
             if not self._emergency_media():
                 raise Problem("There is no emergency music in the database")
             self._start_emergency(None, 0, test=True)
@@ -1279,12 +1436,12 @@ class Engine:
     def wave(self, media: str) -> list:
         return list(self.library.wave(media))
 
-    def history(self, limit: int = 50):
-        return self.library.history(limit)
+    def history(self, limit: int = 50, text: str = ""):
+        return self.library.history(limit, text)
 
     # -- the scheduler
     def __getattr__(self, name):
-        if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour") and self.__dict__.get("scheduler"):
+        if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour", "push_hour", "load_hour") and self.__dict__.get("scheduler"):
             return getattr(self.scheduler, name)
         if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block") and self.__dict__.get("planner"):
             return getattr(self.planner, name)
@@ -1309,20 +1466,24 @@ class Engine:
             for i in self.items[:200]:
                 row = rows.get(i["id"], {})
                 state = "paused" if i.get("paused") else "stopping" if i.get("cut") else "playing" if i.get("started") is not None and i["started"] / RATE <= now + 0.3 else "waiting"
-                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "part": i.get("part"), "letter": i.get("letter"),
-                              "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": i["linked"], "state": state,
+                items.append({"id": i["id"], "media": i.get("media"), "title": i["title"], "artist": i["artist"], "kind": i["kind"], "source": i.get("source"), "trouble": self.sources.trouble(i["source"]) if i.get("source") else "", "film": self._cart_text(i["media"]).get("film", False) if i.get("media") else False, "ad": i.get("ad"), "news": bool(i.get("news")), "dog": bool(i.get("dog")), "slot": i.get("slot"), "part": i.get("part"), "letter": i.get("letter"),
+                              "seconds": round(planning.length(i), 2), "offset": i.get("offset") or 0, "intro": i.get("intro") or 0, "linked": planning.linked(i, self.mode if self.over else self.conf["mode"]), "state": state,
                               "hard": i.get("hard"), "ends": i.get("ends"), "over": i.get("over", "fade"), "gap": i.get("gap", "music"), "mix": i.get("mix") and {"overlap": i["mix"]["overlap"]}, "bend": i.get("bend") or [], "cue_in": i["cue_in"], "cue_out": i["cue_out"], "gain": i.get("gain") or 0, "trim": i.get("trim") or 0,
                               "at": round(row.get("at", 0), 3), "end": round(row.get("end", 0), 3), "sure": row.get("sure", False), "note": row.get("note", ""),
                               "short": row.get("short", 0), "file": "ok" if not i.get("media") or self.library.ready(i["media"]) else self._cached_state(i)})
             carts = [{"name": b["name"], "slots": [s and {**s, **self._cart_text(s["media"])} for s in b["slots"]]} for b in self.conf["carts"]]
             playing = {v.key: {"start": v.start / RATE, "end": None if v.loop else v.end / RATE} for v in self.carts_now if v.end / RATE > now}
-            return {"edition": config.EDITION, "web": config.WEB, "ready": self.conf["ready"], "editions": self.editions.state(), "update": self.updates.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "emergency": self.emergency,
-                    "clock": self.clock.state(), "on_air": any(i["state"] in ("playing", "stopping") for i in items) and any(o.state == "running" for o in self.outputs.values()),
+            return {"edition": config.EDITION, "web": config.WEB, "ready": self.conf["ready"], "editions": self.editions.state(), "update": self.updates.state(), "mode": self.conf["mode"], "items": items, "more": max(0, len(self.items) - 200), "undo": len(self.removed), "shows": self.scheduler.about if self.scheduler else None, "last": self.last, "played": self.played, "emergency": self.emergency,
+                    "clock": self.clock.state(), "on_air": (any(i["state"] in ("playing", "stopping") for i in items) or self._passes()) and any(o.state == "running" for o in self.outputs.values()),
                     "outputs": [self.outputs[s["id"]].status() for s in self.conf["outputs"] if s["id"] in self.outputs],
                     "headphones": self.conf["headphones"], "listening": bool(self.headphones and any(v.end / RATE > now for v in self.headphones.voices)),
                     "carts": carts, "carts_now": playing, "watchdog": self._templates() and self._watchdog_now, "events": list(self.events)[:20], "films": any(o.spec["kind"] == "video" and o.state == "running" for o in self.outputs.values()), "since": self.started_at, "video": self.conf["video"], "sources": self.sources.state() if self.conf["video"] else None,
                     "ads": self.conf["ads"], "routing": self.routing.state(), "news": self.news.state() if self.news else None, "rules": self.conf["rules"], "templates": self._templates(), "players": self.conf["players"], "warn": self.conf["warn"], "sync": self.sync.state(), "remote": self.remote.state(), "console": self.console.state(), "presets": self.conf["presets"], "library": {"version": self.library.version, "busy": self.library.busy()},
-                    "emergency_ready": bool(self._emergency_media())}
+                    "guard": self._guard_state(), "emergency_ready": bool(self._emergency_media())}
+
+    def _guard_state(self):
+        source = self._listens()
+        return source and {"name": source.spec["name"], "only": self.conf["watchdog"]["only"], "quiet": round(source.quiet()), "heard": source.quiet() < 2, "over": self.over}
 
     def _cached_state(self, item):
         cache = self.__dict__.setdefault("_states", {})

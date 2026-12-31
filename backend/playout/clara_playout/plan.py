@@ -69,6 +69,11 @@ def length(item) -> float:
     return max(0.05, item["cue_out"] - item["cue_in"])
 
 
+def linked(item, mode="auto") -> bool:
+    """Does the next item start by itself after this one? In Live only where somebody linked them; commercials stay together anyway."""
+    return bool(item["linked"] if mode == "auto" else mode == "assist" and item.get("live_link"))
+
+
 def hard_time(item, mode="auto"):
     """The time at which this item must start, whatever is playing."""
     if mode == "manual":
@@ -105,8 +110,8 @@ def bends(points, longest: float) -> list:
 
 
 class _Row:
-    def __init__(self, item, at):
-        self.item, self.at = item, at
+    def __init__(self, item, at, mode="auto"):
+        self.item, self.at, self.linked = item, at, linked(item, mode)
         self.offset = item.get("offset") or 0.0     # seconds after cue_in, for something that was paused
         self.end = at + (FOREVER if item["kind"] in ("emergency", "live") else samples(length(item) - self.offset))
         # As loud as the file itself, unless somebody bent the line in the mix editor.
@@ -174,12 +179,12 @@ def make(items: list, now: int, mode: str = "auto", fills: dict = None, action: 
             start, known = free, False
         elif item.get("paused"):
             start, known = max(free, now), False
-        elif known and (block or after or (prev.item["linked"] and mode == "auto")) and prev.item["kind"] not in ("emergency", "live"):
+        elif known and (block or after or prev.linked) and prev.item["kind"] not in ("emergency", "live"):
             start = _join(prev, item)
             joins.append(start)
         else:
             start, known = max(now, prev.end if prev.item["kind"] not in ("emergency", "live") else now), False
-        row = _Row(item, start)
+        row = _Row(item, start, mode)
         row.note, row.known = note, known
         row.hard = hard is not None
         if item.get("cut"):
@@ -238,7 +243,7 @@ def _make_room(rows, item, hard, voices, fills, known, now):
     last = left[-1]
     # Something that lost its follower sounds on to its own end.
     gap = hard - last.end
-    if not known or not last.known or not last.item["linked"] or gap < samples(0.5):
+    if not known or not last.known or not last.linked or gap < samples(0.5):
         return
     kind = "jingle" if item.get("gap") == "jingle" else "music"
     found = (fills.get(kind) or fills.get("music") or fills.get("jingle") or [None])[0]

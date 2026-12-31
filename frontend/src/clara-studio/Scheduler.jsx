@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, GripVertical, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripVertical, ListPlus, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { act, now, say, useAnswer, useStudio } from "./connection";
 import { Badge, Btn, Choice, Dialog, Field, Head, Picker, clock, dayTime, kindName, kindsOf, length } from "./parts";
 import AddDialog from "./AddDialog";
+import { PushDialog } from "./ShowBar";
 import { nextTime } from "./StartDialog";
 import { DAYS, long, parse, shift, text, weekday } from "./dates";
 
@@ -81,6 +82,7 @@ function Show({ block, onBack }) {
   const [time, setTime] = useState(null); // {n, text}
   if (!show) return <div className="page" />;
   const items = show.items;
+  const load = async () => { if (await act("load_hour", { key: block.key })) { say(`${show.title} is in the playlist`); again(); } };
   const save = async (list) => { if ((await act("save_hour", { key: block.key, items: list.map(({ media, linked, hard }) => ({ media, linked, hard })) })) !== undefined) again(); };
   const drop = (n) => { if (drag === null) return; const l = [...items]; const [x] = l.splice(drag, 1); l.splice(n > drag ? n - 1 : n, 0, x); setDrag(null); setOver(null); save(l); };
   const fill = async () => { if (items.length && !window.confirm("Replace everything in this show?")) return; if (await act("fill", { key: block.key })) again(); };
@@ -97,7 +99,9 @@ function Show({ block, onBack }) {
     <div className="page">
       <Head title={show.title} sub={`${long(show.key.split("/")[0])}, ${dayTime(show.from)} to ${dayTime(show.to)}. ${!items.length ? "Empty" : Math.abs(short) < 30 ? "Full" : short > 0 ? `${length(short)} left to fill` : `${length(-short)} too long, the next show starts on time`}`}>
         <Btn onClick={onBack}><ChevronLeft size={17} />Week</Btn>{show.own && <Btn onClick={() => setDialog("show")}>Times</Btn>}<Btn onClick={() => setDialog("template")}>Template</Btn><Btn disabled={show.fed} onClick={fill}>Fill</Btn>
-        <Btn primary disabled={show.fed} onClick={() => setDialog("add")}><Plus size={17} />Add</Btn></Head>
+        <Btn primary={!show.live} disabled={show.fed} onClick={() => setDialog("add")}><Plus size={17} />Add</Btn>
+        {show.live && <Btn primary disabled={!items.length} title={items.length ? undefined : "Fill this show first"} onClick={() => { again(); setDialog("push"); }}><ListPlus size={17} />Send to playlist</Btn>}
+        {!show.live && !show.fed && items.length > 0 && show.start > now() && show.start < now() + 86400 && <Btn title="It goes there by itself 10 minutes before it starts" onClick={load}><ListPlus size={17} />Send to playlist</Btn>}</Head>
       {show.fed && <p className="hint">This show is already in the playlist. Change it on the page On air.</p>}
       <div className="rows scroll">
         {!items.length && !show.fed && <p className="hint">Nothing in this show yet. Fill it with the template, or add music yourself.</p>}
@@ -111,6 +115,7 @@ function Show({ block, onBack }) {
           </div>))}
         {items.length > 0 && drag !== null && <div className="tail" onDragOver={(e) => e.preventDefault()} onDrop={() => drop(items.length)} />}
       </div>
+      {dialog === "push" && <PushDialog show={show} onClose={() => setDialog(null)} onDone={again} />}
       {dialog === "add" && <AddDialog title={`Add to ${show.title}`} onClose={() => setDialog(null)} onAdd={(media) => save([...items, ...media.map((m) => ({ media: m, linked: true }))])} />}
       {dialog === "template" && <TemplateDialog title={show.title} onClose={() => setDialog(null)} />}
       {dialog === "show" && <ShowDialog show={{ ...block, ...show, days: block.days, date: block.date }} day={show.key.split("/")[0]} onClose={() => setDialog(null)} onDone={onBack} />}
@@ -128,6 +133,7 @@ export default function Scheduler() {
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
   const [week, again] = useAnswer("week", { first }, [first, open, library.version]);
+  const d0 = new Date(now() * 1000), second = d0.getHours() * 3600 + d0.getMinutes() * 60 + d0.getSeconds();
   if (open) return <Show block={open} onBack={() => setOpen(null)} />;
   const fill = async () => { setBusy(true); const done = await act("fill", { first }); setBusy(false); if (done) { say(done.filled ? `${done.filled} shows filled` : "Every show already has music"); again(); } };
   return (
@@ -139,7 +145,7 @@ export default function Scheduler() {
         <span className="day" />{week?.days.map((d) => <span key={d.date} className={`day ${d.date === today ? "strong" : ""}`}>{DAYS[weekday(d.date)]} {parse(d.date).getDate()}</span>)}
         <div className="col" style={{ height: HOUR * 24 }}>{[0, 3, 6, 9, 12, 15, 18, 21].map((h) => <span key={h} className="n dim hour" style={{ top: h * HOUR }}>{dayTime(h * 3600)}</span>)}</div>
         {week?.days.map((d) => <div key={d.date} className="col">{d.shows.map((s) => (
-          <button type="button" key={s.key} className={`sh ${s.count ? "full" : ""}`} title={`${s.title}, ${dayTime(s.from)} to ${dayTime(s.to)}${s.count ? `, ${s.count} items` : ", empty"}`} style={{ top: (s.from / 3600) * HOUR + 2, height: Math.max(14, ((s.to - s.from) / 3600) * HOUR - 4) }} onClick={() => setOpen(s)}><span className="el">{s.title}</span></button>))}</div>)}
+          <button type="button" key={s.key} className={`sh ${s.count ? "full" : ""} ${d.date === today && s.from <= second && second < s.to ? "live" : ""}`} title={`${s.title}, ${dayTime(s.from)} to ${dayTime(s.to)}${s.count ? `, ${s.count} items` : ", empty"}`} style={{ top: (s.from / 3600) * HOUR + 2, height: Math.max(14, ((s.to - s.from) / 3600) * HOUR - 4) }} onClick={() => setOpen(s)}><span className="el">{s.title}</span></button>))}</div>)}
       </div>
       {dialog === "rules" && <RulesDialog onClose={() => setDialog(null)} onTemplate={() => setDialog("template")} />}
       {dialog === "template" && <TemplateDialog title="" onClose={() => setDialog(null)} />}

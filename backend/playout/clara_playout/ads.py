@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 from . import config, plan as planning
 from .config import Problem
-from .scheduler import EARLY, _at, _day
+from .scheduler import AHEAD, EARLY, _at, _day
 
 log = logging.getLogger("playout")
 
@@ -219,8 +219,9 @@ class Ads:
         engine, now = self.engine, self.engine.clock.now()
         engine.ads_fed = {k: t for k, t in engine.ads_fed.items() if t > now - 86400}
         day = datetime.fromtimestamp(now).date()
+        until = min(now + AHEAD, max(now + EARLY, engine.scheduler.until() - 1))      # those of the next show come with that show
         for block in self._blocks(day) + self._blocks(day + timedelta(days=1)):
-            if not now - 1 < block["start"] <= now + EARLY or block["key"] in engine.ads_fed:
+            if not now - 1 < block["start"] <= until or block["key"] in engine.ads_fed:
                 continue
             with engine.lock:
                 made = self._new(block)
