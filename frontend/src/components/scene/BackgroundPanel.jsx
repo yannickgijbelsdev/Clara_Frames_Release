@@ -29,7 +29,7 @@ export default function BackgroundPanel({ background, onChange }) {
       {mode === "color" && <Color label="Colour" value={bg.color || "#0b1020"} onChange={(color) => onChange({ mode: "color", color })} />}
       {mode === "media" && (
         <>
-          <ImageUpload accept="image/*,video/*" maxMB={50} previewClass="h-20" value={bg.src || ""} testid="bg-media"
+          <ImageUpload accept="image/*,video/*" previewClass="h-20" value={bg.src || ""} testid="bg-media"
             onChange={(url) => onChange({ ...bg, mode: "media", type: /\.(mp4|webm|mov|ogg)$/i.test(url || "") ? "video" : "image", src: url || "", fit: bg.fit || "cover" })} />
           {bg.src && (
             <>

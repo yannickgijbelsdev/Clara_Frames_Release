@@ -6,6 +6,7 @@ import LoadingSkeleton from "@/components/shell/LoadingSkeleton";
 import { EmptyState } from "@/components/shell/Overview";
 import { PrimaryButton } from "@/components/PrimaryButton";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { BIG_VIDEO, uploadError, uploadFile, uploadLabel } from "@/lib/upload";
 import { toast } from "sonner";
 import { Copy, Trash2, Film, Code2, Image as ImageIcon, UploadCloud, Loader2 } from "lucide-react";
 
@@ -24,7 +25,7 @@ function Preview({ o }) {
       </div>
     );
   }
-  if (o.kind === "video") return <video src={o.url} muted loop autoPlay playsInline className="w-full h-full object-contain" />;
+  if (o.kind === "video") return <video src={o.url} muted loop autoPlay={o.size <= BIG_VIDEO} preload="metadata" playsInline className="w-full h-full object-contain" />;
   return <img src={o.url} alt={o.name} className="w-full h-full object-contain" />;
 }
 
@@ -34,6 +35,7 @@ export default function Overlays() {
   const [overlays, setOverlays] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [percent, setPercent] = useState(0);
 
   const load = () => {
     if (!current) return;
@@ -45,16 +47,14 @@ export default function Overlays() {
   const onFile = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
+    setPercent(0);
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      fd.append("workspace_id", current);
-      const { data } = await api.post("/overlays/upload", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      const data = await uploadFile(f, { into: "overlays", workspace: current, onProgress: setPercent });
       setOverlays((l) => [data, ...l]);
       toast.success("Asset uploaded");
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Upload failed");
+      toast.error(uploadError(err));
     }
     setUploading(false);
     e.target.value = "";
@@ -72,7 +72,7 @@ export default function Overlays() {
       actions={
         <PrimaryButton icon={uploading ? Loader2 : UploadCloud} data-testid="upload-overlay-btn"
           onClick={() => !uploading && fileRef.current?.click()}>
-          {uploading ? "Uploading…" : "Upload asset"}
+          {uploading ? uploadLabel(percent) : "Upload asset"}
         </PrimaryButton>
       }>
       <input ref={fileRef} type="file" className="hidden" data-testid="overlay-file-input"

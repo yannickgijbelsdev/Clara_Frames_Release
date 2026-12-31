@@ -103,7 +103,7 @@ export default function PancarteEditor() {
               onChange={(e) => setPan({ ...pan, background: { ...pan.background, color: e.target.value } })}
               className="w-full h-9 rounded-lg cursor-pointer border border-zinc-200" />
             <Label className="text-[12px] font-medium text-zinc-500 pt-1 block">Image / video background</Label>
-            <ImageUpload accept="image/*,video/*" maxMB={50} previewClass="h-20"
+            <ImageUpload accept="image/*,video/*" previewClass="h-20"
               value={pan.background?.type && pan.background?.type !== "color" ? pan.background?.src : ""}
               onChange={(url) => setPan({ ...pan, background: url
                 ? { color: pan.background?.color || "#0b1020", type: /\.(mp4|webm|mov|ogg)$/i.test(url) ? "video" : "image", src: url }

@@ -1,15 +1,17 @@
 import { useRef, useState } from "react";
 import api from "@/lib/api";
+import { VIDEO_MB, uploadError, uploadFile } from "@/lib/upload";
 import { toast } from "sonner";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { Upload, Loader2, X, Images, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function ImageUpload({ value, onChange, testid = "image-upload", previewClass = "h-16", preview = true, accept = "image/*", maxMB = 10 }) {
+export function ImageUpload({ value, onChange, testid = "image-upload", previewClass = "h-16", preview = true, accept = "image/*" }) {
   const { current } = useWorkspace();
   const ref = useRef(null);
   const [loading, setLoading] = useState(false);
+  const [percent, setPercent] = useState(0);
   const [libOpen, setLibOpen] = useState(false);
   const [media, setMedia] = useState([]);
   const isVideo = /\.(mp4|webm|mov|ogg)$/i.test(value || "");
@@ -28,16 +30,16 @@ export function ImageUpload({ value, onChange, testid = "image-upload", previewC
   const onFile = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    if (f.size > maxMB * 1024 * 1024) { toast.error(`File too large (max ${maxMB} MB)`); e.target.value = ""; return; }
+    const video = f.type.startsWith("video/"), maxMB = video ? VIDEO_MB : 10;
+    if (f.size > maxMB * 1024 * 1024) { toast.error(`File too large (max ${video ? "2 GB" : "10 MB"})`); e.target.value = ""; return; }
+    setPercent(0);
     setLoading(true);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const { data } = await api.post("/uploads", fd, { params: current ? { workspace_id: current } : {}, headers: { "Content-Type": "multipart/form-data" } });
+      const data = await uploadFile(f, { workspace: current, onProgress: setPercent });
       onChange(data.url);
       toast.success("Uploaded to storage");
     } catch (err) {
-      toast.error(err.response?.data?.detail || "Upload failed");
+      toast.error(uploadError(err));
     }
     setLoading(false);
     e.target.value = "";
@@ -50,7 +52,7 @@ export function ImageUpload({ value, onChange, testid = "image-upload", previewC
         <button type="button" onClick={() => ref.current?.click()} disabled={loading}
           data-testid={`${testid}-btn`}
           className="shrink-0 inline-flex items-center gap-1.5 px-3 h-10 rounded-xl border border-zinc-200 text-sm text-zinc-700 hover:bg-zinc-50 disabled:opacity-60">
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Upload
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}{loading && percent ? `${percent}%` : "Upload"}
         </button>
         <button type="button" onClick={openLib} data-testid={`${testid}-lib`}
           className="shrink-0 inline-flex items-center justify-center px-3 h-10 rounded-xl border border-zinc-200 text-zinc-700 hover:bg-zinc-50" title="Media library">

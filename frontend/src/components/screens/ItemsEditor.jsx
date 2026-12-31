@@ -69,7 +69,7 @@ export function ItemFields({ item, set, lib, fonts, part = false, full = false }
         <Color label="Colour of the times" value={item.accent} onChange={(v) => set({ accent: v })} />
       </>}
       {kind === "image" && <Row label="Image"><ImageUpload value={item.url} onChange={(v) => set({ url: v })} testid="item-image" /></Row>}
-      {kind === "video" && <Row label="Video"><ImageUpload value={item.url} onChange={(v) => set({ url: v })} testid="item-video" accept="video/*" maxMB={50} /></Row>}
+      {kind === "video" && <Row label="Video"><ImageUpload value={item.url} onChange={(v) => set({ url: v })} testid="item-video" accept="video/*" /></Row>}
       {(ref || kind === "image" || kind === "video" || (kind === "cover" && item.look === "full")) && (
         <Pick label="When the shape differs" value={item.fit} onChange={(v) => set({ fit: v })} testId="item-fit" options={[["cover", "Fill, cut off the edges"], ["contain", "Show everything"]]} />
       )}

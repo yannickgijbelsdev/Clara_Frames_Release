@@ -1,21 +1,40 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import api from "@/lib/api";
 import AppLayout from "@/components/AppLayout";
 import LoadingSkeleton from "@/components/shell/LoadingSkeleton";
 import { EmptyState } from "@/components/shell/Overview";
+import { PrimaryButton } from "@/components/PrimaryButton";
+import { useMode } from "@/lib/modes";
+import { useWorkspace } from "@/context/WorkspaceContext";
+import { BIG_VIDEO, uploadError, uploadFile, uploadLabel } from "@/lib/upload";
 import { toast } from "sonner";
-import { Copy, Trash2, Film, Image as ImageIcon, Search } from "lucide-react";
+import { Copy, Trash2, Film, Image as ImageIcon, Loader2, Search, UploadCloud } from "lucide-react";
 
 export default function MediaLibrary() {
   const [media, setMedia] = useState([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
+  const [uploading, setUploading] = useState(false);
+  const [percent, setPercent] = useState(0);
+  const input = useRef(null);
+  const { current } = useWorkspace();
+  const { can } = useMode();
 
   const load = () => api.get("/media").then(({ data }) => setMedia(data)).catch(() => {}).finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
 
+  const upload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setPercent(0);
+    setUploading(true);
+    try { await uploadFile(file, { workspace: current, onProgress: setPercent }); await load(); toast.success("Uploaded"); }
+    catch (err) { toast.error(uploadError(err)); }
+    setUploading(false);
+  };
   const remove = async (m) => {
     try { await api.delete(`/media/${m.id}`); setMedia((l) => l.filter((x) => x.id !== m.id)); toast.success("Deleted from storage"); }
     catch (e) { toast.error("Delete failed"); }
@@ -35,11 +54,18 @@ export default function MediaLibrary() {
     (m.name || "").toLowerCase().includes(q.toLowerCase()));
 
   return (
-    <AppLayout title="Media Library" subtitle={`${media.length} upload(s) on your storage — reuse or delete`}>
+    <AppLayout title="Media Library" subtitle={`${media.length} upload(s) on your storage — reuse or delete`}
+      actions={can("edit") && (
+        <PrimaryButton icon={uploading ? Loader2 : UploadCloud} disabled={uploading} data-testid="media-upload" onClick={() => input.current?.click()}>
+          {uploading ? uploadLabel(percent) : "Upload"}
+        </PrimaryButton>
+      )}>
+      <input ref={input} type="file" className="hidden" data-testid="media-input" onChange={upload}
+        accept="video/mp4,video/webm,video/quicktime,image/png,image/jpeg,image/webp,image/gif" />
       {loading ? (
         <LoadingSkeleton variant="cards" rows={6} />
       ) : media.length === 0 ? (
-        <EmptyState title="No uploads yet" hint="Add logos, photos or background videos from the scene editor." />
+        <EmptyState title="No uploads yet" hint="Upload a logo, photo or video, also a long one of up to 2 GB." />
       ) : (
         <>
           <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
@@ -67,7 +93,7 @@ export default function MediaLibrary() {
               data-testid={`media-${m.id}`} className="clara-card clara-lift overflow-hidden">
               <div className="aspect-video bg-zinc-100 flex items-center justify-center overflow-hidden">
                 {m.is_video
-                  ? <video src={m.url} muted loop autoPlay playsInline className="w-full h-full object-cover" />
+                  ? <video src={m.url} muted loop autoPlay={m.size <= BIG_VIDEO} preload="metadata" playsInline className="w-full h-full object-cover" />
                   : <img src={m.url} alt={m.name} className="w-full h-full object-cover" />}
               </div>
               <div className="p-3">

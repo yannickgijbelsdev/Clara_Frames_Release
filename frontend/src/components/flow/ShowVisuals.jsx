@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import api, { apiErr } from "@/lib/api";
+import api from "@/lib/api";
+import { uploadError, uploadFile, uploadLabel } from "@/lib/upload";
 import { Pick, Toggle } from "@/components/fields";
 import PancarteView from "@/components/PancarteView";
 import { PrimaryButton, SecondaryButton } from "@/components/PrimaryButton";
@@ -41,6 +42,7 @@ export default function ShowVisuals({ workspace, scenes, onClose, onDone }) {
   const [name, setName] = useState("");
   const [picked, setPicked] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [percent, setPercent] = useState(0);
   const [busy, setBusy] = useState(false);
   const input = useRef(null);
   const lengths = useRef({}); // seconds of each video
@@ -57,13 +59,11 @@ export default function ShowVisuals({ workspace, scenes, onClose, onDone }) {
     setUploading(true);
     for (const file of list) {
       try {
-        const body = new FormData();
-        body.append("file", file);
-        body.append("workspace_id", workspace);
-        const { data } = await api.post("/overlays/upload", body, { headers: { "Content-Type": "multipart/form-data" } });
+        setPercent(0);
+        const data = await uploadFile(file, { into: "overlays", workspace, onProgress: setPercent });
         setFiles((l) => [data, ...l]);
         setChosen((c) => [...c, data.id]);
-      } catch (err) { toast.error(`${file.name}: ${apiErr(err.response?.data?.detail)}`); }
+      } catch (err) { toast.error(`${file.name}: ${uploadError(err)}`); }
     }
     setUploading(false);
   };
@@ -91,7 +91,7 @@ export default function ShowVisuals({ workspace, scenes, onClose, onDone }) {
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <PageTabs size="sm" value={tab} onChange={setTab} tabs={[{ id: "files", label: "Pictures and videos", testId: "visuals-files" }, { id: "overlays", label: "My overlays", testId: "visuals-overlays" }]} />
-          <SecondaryButton type="button" icon={uploading ? Loader2 : Upload} disabled={uploading} onClick={() => input.current.click()} data-testid="visuals-upload">{uploading ? "Uploading…" : "Upload"}</SecondaryButton>
+          <SecondaryButton type="button" icon={uploading ? Loader2 : Upload} disabled={uploading} onClick={() => input.current.click()} data-testid="visuals-upload">{uploading ? uploadLabel(percent) : "Upload"}</SecondaryButton>
           <input ref={input} type="file" multiple accept={ACCEPT} onChange={upload} className="hidden" data-testid="visuals-input" />
         </div>
         {list.length === 0 ? <p className="rounded-xl border border-dashed border-zinc-300 p-4 text-center text-xs text-zinc-500">{tab === "files" ? "No pictures or videos yet. Upload one, for example a PNG of 1920 by 1080." : "No overlays yet."}</p> : (

@@ -76,7 +76,7 @@ ISSUER = "Clara Frames"
 S3_ENDPOINT = os.environ.get("S3_ENDPOINT", "")
 S3_BUCKET = os.environ.get("S3_BUCKET", "")
 S3_REGION = os.environ.get("S3_REGION", "eu-central")
-_s3_client = None
+_s3_client = _s3_parts = None
 
 def get_s3():
     global _s3_client
@@ -90,6 +90,20 @@ def get_s3():
             config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
         )
     return _s3_client
+
+def get_s3_parts():
+    """For files that go in parts. The checksums that boto3 adds by itself have to be repeated for every part at the end: without them."""
+    global _s3_parts
+    if _s3_parts is None:
+        _s3_parts = boto3.client(
+            "s3",
+            endpoint_url=S3_ENDPOINT,
+            region_name=S3_REGION,
+            aws_access_key_id=os.environ.get("S3_ACCESS_KEY"),
+            aws_secret_access_key=os.environ.get("S3_SECRET_KEY"),
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, request_checksum_calculation="when_required"),
+        )
+    return _s3_parts
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -1240,6 +1254,106 @@ async def delete_overlay(overlay_id: str, user: dict = Depends(allow("edit"))):
     except Exception as e:
         logger.error(f"S3 overlay delete failed: {e}")
     await db.overlays.delete_one({"id": overlay_id})
+    return {"ok": True}
+
+# ---- Large videos, in parts ----
+# The web server in front refuses a request of more than about 50 MB, and a part that fails can be sent again on its own.
+UPLOAD_PART = 8 * 2**20
+MAX_VIDEO = 2 * 2**30
+
+class LargeUpload(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    content_type: str = Field(max_length=100)
+    size: int = Field(gt=0)
+    into: Literal["media", "overlays"]
+    workspace_id: Optional[str] = Field(None, max_length=64)
+
+async def _drop_upload(doc: dict):
+    try:
+        await asyncio.to_thread(get_s3_parts().abort_multipart_upload, Bucket=S3_BUCKET, Key=doc["key"], UploadId=doc["upload_id"])
+    except Exception as e:  # noqa: BLE001 - it may be gone already
+        logger.warning(f"A large upload was not removed from the storage: {e}")
+    await db.large_uploads.delete_one({"id": doc["id"]})
+
+async def _large_upload(upload_id: str, user: dict) -> dict:
+    doc = await db.large_uploads.find_one({"id": upload_id, "user_id": user["id"]})
+    if not doc:
+        raise HTTPException(status_code=404, detail="This upload no longer exists. Start again")
+    return doc
+
+@api_router.post("/large-uploads")
+async def start_large_upload(body: LargeUpload, user: dict = Depends(allow("edit"))):
+    if body.content_type not in ALLOWED_VIDEO_TYPES:
+        raise HTTPException(status_code=400, detail="Only videos can be this large")
+    if body.size > MAX_VIDEO:
+        raise HTTPException(status_code=400, detail=f"File too large (max {MAX_VIDEO // 2**30} GB)")
+    limited = scope.here().limited
+    if (body.workspace_id or limited or body.into == "overlays") and not await db.workspaces.find_one({"id": body.workspace_id, "user_id": user["id"]}):
+        scope.refuse()
+    for old in await db.large_uploads.find({"user_id": user["id"], "at": {"$lt": datetime.now(timezone.utc) - timedelta(days=1)}}).to_list(100):
+        await _drop_upload(old)
+    key = f"{'uploads' if body.into == 'media' else 'overlays'}/{user['id']}/{uuid.uuid4().hex}.{_TYPE_EXT[body.content_type]}"
+    try:
+        made = await asyncio.to_thread(get_s3_parts().create_multipart_upload, Bucket=S3_BUCKET, Key=key, ContentType=body.content_type, ACL="public-read")
+    except Exception as e:
+        logger.error(f"S3 large upload failed to start: {e}")
+        raise HTTPException(status_code=502, detail="Upload to storage failed")
+    doc = {**body.model_dump(), "id": str(uuid.uuid4()), "user_id": user["id"], "key": key, "upload_id": made["UploadId"],
+           "parts": {}, "at": datetime.now(timezone.utc)}
+    await db.large_uploads.insert_one(doc)
+    return {"id": doc["id"], "part_size": UPLOAD_PART}
+
+@api_router.put("/large-uploads/{upload_id}/{number}")
+async def put_large_part(upload_id: str, number: int, request: Request, user: dict = Depends(allow("edit"))):
+    """Part 1, 2, and so on. The same part may come again."""
+    doc = await _large_upload(upload_id, user)
+    expected = min(UPLOAD_PART, doc["size"] - (number - 1) * UPLOAD_PART)
+    if number < 1 or expected <= 0:
+        raise HTTPException(status_code=400, detail="This part does not belong to the file")
+    data = await request.body()
+    if len(data) != expected:
+        raise HTTPException(status_code=400, detail="This part did not arrive completely")
+    try:
+        done = await asyncio.to_thread(get_s3_parts().upload_part, Bucket=S3_BUCKET, Key=doc["key"], UploadId=doc["upload_id"], PartNumber=number, Body=data)
+    except Exception as e:
+        logger.error(f"S3 upload of a part failed: {e}")
+        raise HTTPException(status_code=502, detail="Upload to storage failed")
+    await db.large_uploads.update_one({"id": upload_id}, {"$set": {f"parts.{number}": done["ETag"]}})
+    return {"ok": True}
+
+@api_router.post("/large-uploads/{upload_id}/done")
+async def finish_large_upload(upload_id: str, user: dict = Depends(allow("edit"))):
+    """Answers with the same as an upload in one piece. May be asked again when the answer got lost."""
+    for name in ("media", "overlays"):
+        if ready := await db[name].find_one({"id": upload_id, "user_id": user["id"]}, {"_id": 0}):
+            return ready
+    doc = await _large_upload(upload_id, user)
+    parts = [doc["parts"].get(str(n + 1)) for n in range(-(-doc["size"] // UPLOAD_PART))]
+    if None in parts:
+        raise HTTPException(status_code=409, detail="The file did not arrive completely")
+    where = {"Bucket": S3_BUCKET, "Key": doc["key"]}
+    try:
+        try:
+            await asyncio.to_thread(get_s3_parts().complete_multipart_upload, **where, UploadId=doc["upload_id"],
+                                    MultipartUpload={"Parts": [{"PartNumber": n, "ETag": tag} for n, tag in enumerate(parts, 1)]})
+        except Exception:  # noqa: BLE001 - an earlier try may have finished it
+            head = await asyncio.to_thread(get_s3_parts().head_object, **where)
+            if head["ContentLength"] != doc["size"]:
+                raise
+    except Exception as e:
+        logger.error(f"S3 large upload failed to finish: {e}")
+        raise HTTPException(status_code=502, detail="Upload to storage failed")
+    saved = {k: doc[k] for k in ("id", "user_id", "workspace_id", "key", "content_type", "size", "name")}
+    saved |= {"url": f"{S3_ENDPOINT.rstrip('/')}/{S3_BUCKET}/{doc['key']}", "created_at": datetime.now(timezone.utc).isoformat(),
+              **({"is_video": True} if doc["into"] == "media" else {"kind": "video"})}
+    await db[doc["into"]].insert_one(saved)
+    await db.large_uploads.delete_one({"id": upload_id})
+    saved.pop("_id", None)
+    return saved
+
+@api_router.delete("/large-uploads/{upload_id}")
+async def cancel_large_upload(upload_id: str, user: dict = Depends(allow("edit"))):
+    await _drop_upload(await _large_upload(upload_id, user))
     return {"ok": True}
 
 

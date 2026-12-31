@@ -168,7 +168,7 @@ function OnScene({ b, set, lib }) {
           {b.kind === "now_playing" && (list.length ? <Pick label="Design" value={b.ref || undefined} onChange={(ref) => set({ ref })} testId="show-ref" options={list.map((d) => [d.id, d.name || "Untitled"])} />
             : <Hint>Make one on the <To to="/now-playing">Now playing</To> page first.</Hint>)}
           {b.kind === "image" && <Row label="Image"><ImageUpload value={b.url} onChange={setUrl} testid="show-image" /></Row>}
-          {b.kind === "video" && <Row label="Video"><ImageUpload value={b.url} onChange={setUrl} testid="show-video" accept="video/*" maxMB={50} /></Row>}
+          {b.kind === "video" && <Row label="Video"><ImageUpload value={b.url} onChange={setUrl} testid="show-video" accept="video/*" /></Row>}
           {(b.kind === "video" || b.kind === "image") && <Pick label="When the shape differs" value={b.fit} onChange={(fit) => set({ fit })} options={[["contain", "Show everything"], ["cover", "Fill, cut off the edges"]]} />}
           {b.kind === "video" && <>
             <Toggle label="With sound" checked={b.sound} onChange={(sound) => set({ sound })} />
