@@ -25,7 +25,7 @@ def rights_of(route):
     for dep in route.dependant.dependencies:
         if dep.call.__qualname__ == "allow.<locals>.check":
             return dep.call.__closure__[0].cell_contents
-        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user", "get_studio_user", "get_sync", "get_clara_user", "get_clara_program", "get_clara_browser"):
+        if dep.call.__name__ in ("get_session_user", "get_current_user", "require_admin", "get_deck_user", "get_studio_user", "get_sync", "get_clara_user", "get_clara_program", "get_clara_browser", "get_clara_place"):
             return dep.call.__name__
     return None
 
@@ -41,7 +41,8 @@ def test_every_endpoint_says_who_may_use_it():
     own_login = {"clara_session", "change_password", "update_profile", "reset_2fa", "confirm_2fa", "regen_backup_codes", "me", "upload_file"}
     open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root",
                    "noxdock_start", "noxdock_login", "noxdock_sync",  # the last two: signed by Noxdock
-                   "clara_browser_line"}   # looks itself, before it answers: test_clara_browser.py
+                   "clara_browser_line",    # looks itself, before it answers: test_clara_browser.py
+                   "clara_assets"}          # the same: test_clara_overlays.py
     for route in every_route():
         name, right = route.endpoint.__name__, rights_of(route)
         if right is None:
@@ -49,7 +50,7 @@ def test_every_endpoint_says_who_may_use_it():
         elif right in ("get_session_user", "get_current_user"):
             assert name in own_login, name
         else:
-            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user", "get_studio_user", "get_sync", "get_clara_user", "get_clara_program", "get_clara_browser"), name
+            assert right in server.FULL_RIGHTS or right in ("require_admin", "get_deck_user", "get_studio_user", "get_sync", "get_clara_user", "get_clara_program", "get_clara_browser", "get_clara_place"), name
 
 
 @pytest.mark.parametrize("role", ["operator", "editor", "presenter"])

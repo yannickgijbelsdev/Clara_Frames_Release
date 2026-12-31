@@ -63,7 +63,7 @@ class Assets:
                 self._stop.wait(10)
 
     def state(self) -> dict:
-        return {"busy": dict(self.busy), "trouble": {k: v[0] for k, v in self.trouble.items()}}
+        return {"linked": bool(self.key), "busy": dict(self.busy), "trouble": {k: v[0] for k, v in self.trouble.items()}}
 
     # -- which there are
     @property
