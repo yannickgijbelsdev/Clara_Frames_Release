@@ -76,13 +76,13 @@ function RulesDialog({ onClose, onTemplate }) {
 }
 
 function Show({ block, onBack }) {
-  const [show, again] = useAnswer("hour", { key: block.key }, [block.key]);
+  const { library, sync } = useStudio();
+  const [show, again] = useAnswer("hour", { key: block.key }, [block.key, library.version]); // also what comes from another computer
   const [dialog, setDialog] = useState(null);
   const [drag, setDrag] = useState(null);
   const [over, setOver] = useState(null);
   const [time, setTime] = useState(null); // {n, text}
   const [record, setRecord] = useState(null); // {n}: a voice track before this item
-  const { sync } = useStudio();
   const watch = !!sync?.watch;
   const mic = !connection.away; // that is on the computer where the page is
   if (!show) return <div className="page" />;

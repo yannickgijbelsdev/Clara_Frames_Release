@@ -116,14 +116,14 @@ class Assets:
                 blocks[v.block] = min(start, v.start), max(end, v.end)
         for (key, began), (start, end) in sorted(blocks.items(), key=lambda b: b[1]):
             if start <= now + AHEAD * RATE:
-                found.append({"id": f"{key}@{began}"[-80:], "asset": over["id"], "starts": round((began - now) / RATE, 3), "ends": round((end - now) / RATE, 3), "loop": over["loop"], "from": began, "to": end})
+                found.append({"id": f"{key}@{began}"[-80:], "asset": over["id"], "starts": round((began - now) / RATE, 3), "ends": round((end - now) / RATE, 3), "loop": over["loop"], "under": bool(over.get("under")), "from": began, "to": end})
         for v in sorted(voices, key=lambda v: v.start):
             if v.block and over:
                 continue
             if v.start > now + AHEAD * RATE or v.end <= now or not (asset := self.of(v.media)):
                 continue
             ends = (v.end - now) / RATE
-            found.append({"id": f"{v.key}@{v.start - v.offset}"[-80:], "asset": asset["id"], "starts": round((v.start - v.offset - now) / RATE, 3), "ends": round(BLIND if ends > 86400 else ends, 3), "loop": asset["loop"], "from": v.start, "to": v.end})
+            found.append({"id": f"{v.key}@{v.start - v.offset}"[-80:], "asset": asset["id"], "starts": round((v.start - v.offset - now) / RATE, 3), "ends": round(BLIND if ends > 86400 else ends, 3), "loop": asset["loop"], "under": bool(asset.get("under")), "from": v.start, "to": v.end})
         return found[:20]
 
     def _tell(self):
@@ -132,7 +132,7 @@ class Assets:
             self._told = []
             return
         cues = self._cues()
-        what = [(c["id"], c["asset"], c["from"], c["to"], c["loop"]) for c in cues]
+        what = [(c["id"], c["asset"], c["from"], c["to"], c["loop"], c["under"]) for c in cues]
         if what == self._told and (not cues or time.monotonic() - self._told_at < AGAIN):
             return
         accounts.ask("clara-studio/overlays", {"cues": [{k: v for k, v in c.items() if k not in ("from", "to")} for c in cues]}, key, timeout=5)

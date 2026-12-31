@@ -48,10 +48,10 @@ class Ads:
                 self.conf["sounds"][name] = self.library.get(media)["id"] if media else ""
         self._save()
 
-    def save_ad_video(self, asset: dict = None, loop: bool = True):
+    def save_ad_video(self, asset: dict = None, loop: bool = True, under: bool = False):
         """An asset of Clara Frames that is seen from the first until the last sound of every block. Without one: what belongs to each commercial."""
         old = self.conf.get("video") or {}
-        self.conf["video"] = {**{k: str(asset[k])[:2000] for k in ("id", "kind", "name", "url")}, "loop": bool(loop) and asset["kind"] == "video",
+        self.conf["video"] = {**{k: str(asset[k])[:2000] for k in ("id", "kind", "name", "url")}, "loop": bool(loop) and asset["kind"] == "video", "under": bool(under),
                               "clip": old.get("clip", "") if old.get("id") == asset["id"] and old.get("url") == asset["url"] else ""} if asset else None
         self._save()
 

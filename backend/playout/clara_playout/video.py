@@ -121,6 +121,7 @@ class _Child:
 class VideoOutput(Output):
     def __init__(self, engine, spec):
         super().__init__(engine, spec)
+        self._ended = 0             # where the last video of the programme stops
         self._broken = set()        # encoders that do not work here
         self._child = None
         self._cue = self._soon = None
@@ -196,7 +197,11 @@ class VideoOutput(Output):
         if cue != self._cue:
             self._cue, self.shows = cue, voice.media if voice else now[0] if now and not always else None
             begin = max(first, voice.start if voice else now[2] if now and not always else first)
+            if cue["film"] is None:       # it ended in the piece before this one, so not a picture longer than the sound
+                begin = max(first - BLOCK, min(first, self._ended))
             self._child.tell({"cue": {**cue, "from": (begin - self.head.lead) / RATE - offset}})
+        if voice:
+            self._ended = voice.end
         return out
 
     def _place(self, media, at: float) -> float:

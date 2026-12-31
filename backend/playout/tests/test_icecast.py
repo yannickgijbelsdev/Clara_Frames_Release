@@ -1,6 +1,7 @@
 """A stream to a server that behaves like Icecast, also when it drops the connection."""
 import socket
 import threading
+import time
 
 import pytest
 
@@ -36,7 +37,7 @@ class Fake:
             c.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
             if head[:3] == b"GET":
                 return
-            self.now = c
+            self.now, self.began = c, time.monotonic()
             try:
                 while part := c.recv(65536):
                     self.got += len(part)
@@ -63,4 +64,46 @@ def test_stream(studio, home):  # noqa: F811
     wait(lambda: any(x["what"] == "Web dropped" for x in e.state()["events"]), 20)
     wait(lambda: out.state == "running" and server.got > first + 20000, 30)
     assert e.state()["items"][0]["state"] == "playing" and out.head.next > RATE
+    server.door.close()
+
+
+@pytest.mark.timeout(90)
+def test_listeners_stay_as_far_behind_after_a_restart(studio, home):  # noqa: F811
+    """A stream has no hole after Clara Studio was away: else the sound comes that much earlier from then on."""
+    server = Fake()
+    e = studio()
+    song = files(e, home, [("song", "song", 80)])["song"]
+    id = e.save_output(name="Web", kind="icecast", url=f"http://127.0.0.1:{server.port}/live", password="secret", bitrate=128, lead=4)
+    e.add([song])
+    warm(e)
+    e.play()
+
+    def ahead():
+        """How many seconds of sound the server got more than the time that went by."""
+        return server.got / 16000 - time.monotonic()
+    wait(lambda: e.outputs[id].state == "running")
+    time.sleep(2.5)
+    first = ahead()
+
+    e.stop()        # shorter than listeners are behind: they get all of it
+    time.sleep(1.5)
+    e = studio()
+    wait(lambda: e.outputs[id].state == "running")
+    time.sleep(1)
+    assert abs(ahead() - first) < 0.3
+    assert e.state()["items"][0]["state"] == "playing" and not e.emergency
+
+    server.now.shutdown(socket.SHUT_RDWR)       # and when only the connection was gone
+    wait(lambda: e.outputs[id].drops == 1)
+    wait(lambda: e.outputs[id].state == "running")
+    time.sleep(1)
+    assert abs(ahead() - first) < 0.3
+
+    e.stop()        # longer: as much as listeners are behind, not more
+    time.sleep(6)
+    before = server.got
+    e = studio()
+    wait(lambda: e.outputs[id].state == "running")
+    time.sleep(1)
+    assert abs((server.got - before) / 16000 - (time.monotonic() - server.began) - 4) < 0.6
     server.door.close()

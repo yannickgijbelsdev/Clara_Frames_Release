@@ -52,7 +52,7 @@ function Pick({ value, onPick, onClose }) {
 }
 
 /** What is seen while this sounds. `block`: over a whole block of commercials. */
-export function AssetOfSound({ asset, old, loop, block, onChange }) {
+export function AssetOfSound({ asset, old, loop, under, block, onChange }) {
   const { assets, video } = useStudio();
   const [open, setOpen] = useState(false);
   const [Icon, setIcon] = useState(() => Film);
@@ -65,6 +65,7 @@ export function AssetOfSound({ asset, old, loop, block, onChange }) {
       {(asset || old) && <Btn onClick={() => onChange({ asset: null })}>Remove</Btn>}
       <Btn data-testid="choose-asset" onClick={() => setOpen(true)}>{asset ? "Change" : "Choose from assets"}</Btn></div>
       {(block ? asset?.kind === "video" : asset || old) && <div className="row g10 rep"><Switch label={`Repeat until the ${block ? "block" : "sound"} ends`} on={!!loop} onChange={(on) => onChange({ clip_loop: on ? 1 : 0 })} /><span>Repeat until the {block ? "block" : "sound"} ends</span></div>}
+      {asset && <div className="row g10 rep"><Switch label="Elements of the scene on top" on={!!under} onChange={(on) => onChange({ under: on })} /><span>Elements of the scene on top</span></div>}
       {open && <Pick value={asset?.id} onClose={() => setOpen(false)} onPick={(a) => { onChange({ asset: a }); setOpen(false); }} />}</div>
   );
 }

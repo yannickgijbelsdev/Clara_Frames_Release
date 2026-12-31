@@ -61,7 +61,7 @@ export function RecordDialog({ sub, put, onClose }) {
     <Dialog title="Record a voice track" sub={sub} onClose={onClose}>
       <div className="rec-d"><span className="time n" data-testid="recorded">{length(mic.seconds)}</span>
         {mic.on ? <Btn primary onClick={mic.stop}><Square size={13} fill="#e5453a" color="#e5453a" />Stop</Btn> : <Btn primary={!blob} disabled={busy} onClick={() => { silent(); setBlob(null); mic.start(); }}><Mic size={17} />{blob ? "Record again" : "Record"}</Btn>}</div>
-      <p className="dim note2">It uses the microphone that this computer uses for everything.</p>
+      <p className="dim note2">It uses the standard microphone of this computer.</p>
       <div className="row g10 end">{blob && <Btn disabled={busy} onClick={listen}>{heard ? <Square size={13} fill="currentColor" /> : <Headphones size={17} />}{heard ? "Stop" : "Listen"}</Btn>}<span className="r" /><Btn onClick={onClose}>Cancel</Btn><Btn primary={!!blob} disabled={!blob || busy} onClick={save}>{busy ? "Saving" : "Save"}</Btn></div>
     </Dialog>
   );

@@ -14,7 +14,7 @@ from clara_studio import processing
 
 from . import config, folders, plan as planning
 from .accounts import Accounts
-from .assets import Assets
+from .assets import Assets, read
 from .clock import RATE, Clock
 from .config import Problem
 from .console import Console
@@ -1253,7 +1253,9 @@ class Engine:
         return self.outputs[id]
 
     def remove_output(self, id: str):
-        self._output(id).stop()
+        output = self._output(id)
+        output.stop()
+        output._note.unlink(missing_ok=True)
         with self.lock:
             del self.outputs[id]
             self.conf["outputs"] = [o for o in self.conf["outputs"] if o["id"] != id]
@@ -1421,10 +1423,14 @@ class Engine:
             self._templates_of = key
         return self._templates_now
 
-    def update_media(self, media: str, **changes):
-        if "asset" in changes:      # its video is made again, see assets.py
-            asset = changes["asset"]
-            changes.update(asset=json.dumps({k: str(asset[k])[:2000] for k in ("id", "kind", "name", "url")}) if asset else "", clip="")
+    def update_media(self, media: str, under: bool = False, **changes):
+        """under: the elements of a scene stay on top of its asset."""
+        if "asset" in changes:
+            asset, row = changes["asset"], self.library.get(media)
+            old = read(row)
+            changes["asset"] = json.dumps({**{k: str(asset[k])[:2000] for k in ("id", "kind", "name", "url")}, **({"under": True} if under else {})}) if asset else ""
+            if not asset or any(old.get(k) != asset[k] for k in ("id", "url")):
+                changes["clip"] = ""        # the video of another one is made again, see assets.py
         return self.library.update(media, **changes)
 
     def install_update(self):

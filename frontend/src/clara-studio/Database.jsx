@@ -30,7 +30,7 @@ function MediaDialog({ media, onClose }) {
   };
   const save = async () => {
     const changes = Object.fromEntries(["title", "artist", "kind", "category", "cue_in", "cue_out", "next", "intro", "clip_loop"].filter((k) => form[k] !== media[k]).map((k) => [k, form[k]]));
-    if (chose) changes.asset = asset?.id || "";
+    if (chose) Object.assign(changes, { asset: asset?.id || "", under: !!asset?.under });
     if (await act("update_media", { media: media.id, ...changes })) onClose();
   };
   const remove = async () => { if (window.confirm(`Remove "${media.title}" from the database?${shared ? " Other editions that share it lose it too." : ""}`) && (await act("remove_media", { media: media.id })) !== undefined) onClose(); };
@@ -47,7 +47,7 @@ function MediaDialog({ media, onClose }) {
         <Field label="Title"><input value={form.title} maxLength={200} onChange={set("title")} /></Field><Field label="Artist"><input value={form.artist} maxLength={200} onChange={set("artist")} /></Field>
         <Field label="Kind"><Picker value={form.kind} options={KINDS} onChange={(kind) => setForm({ ...form, kind, category: "" })} /></Field><Field label="Category"><Picker value={form.category} options={[["", "None"], ...names.map((n) => [n, n])]} onChange={(category) => setForm({ ...form, category })} /></Field>
       </div>
-      {!["video", "news"].includes(media.kind) && <AssetOfSound asset={asset} old={!chose && !asset && !!media.clip} loop={form.clip_loop} onChange={({ clip_loop: loop, ...change }) => { if (loop !== undefined) setForm((f) => ({ ...f, clip_loop: loop })); if ("asset" in change) { setAsset(change.asset); setChose(true); } }} />}
+      {!["video", "news"].includes(media.kind) && <AssetOfSound asset={asset} old={!chose && !asset && !!media.clip} loop={form.clip_loop} under={asset?.under} onChange={({ clip_loop: loop, under, ...change }) => { if (loop !== undefined) setForm((f) => ({ ...f, clip_loop: loop })); if (under !== undefined) { setAsset((a) => ({ ...a, under })); setChose(true); } if ("asset" in change) { setAsset(change.asset && { ...change.asset, under: !!asset?.under }); setChose(true); } }} />}
       {media.state === "ok" && <div className="fld lvls"><span className="dim lvl">Level<br /><small>{media.lufs != null ? `Brought to ${(media.lufs + media.gain - media.trim).toFixed(1)} LUFS by itself` : ""}</small></span><span className="r" /><Trim media={media.id} trim={media.trim} title={media.title} /></div>}
       <div className="row g10 end"><Btn onClick={remove}>Remove</Btn><Btn onClick={() => act("preview", { media: media.id, at: point === "intro" ? 0 : Math.max(0, at(point) - (point === "cue_in" ? 0 : 5)) })}><Headphones size={17} />Listen</Btn><span className="r" />
         <Btn onClick={async () => { if ((await act("add", { media: [media.id] })) !== undefined) say(`${media.title} is in the playlist`); }}>Add to the playlist</Btn><Btn primary onClick={save}>Save</Btn></div>

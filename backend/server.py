@@ -3835,6 +3835,13 @@ function showCues(list){
 // What belongs to a sound in Clara Studio: an animation, a video or a picture over the whole scene, exactly while it sounds.
 // It is told some seconds before, so a video is there in time.
 var claraOn={};
+// Under the elements: only pictures and videos at the back that fill the whole scene lie under it, or it would not be seen.
+function claraSpot(){
+  var els=SCENE.elements||[], n=0;
+  function picture(el){ return el.type==='image' || (el.type==='overlay' && (el.props||{}).kind!=='html'); }
+  while(n<els.length && picture(els[n]) && els[n].x<=0 && els[n].y<=0 && els[n].x+els[n].w>=SCENE.width && els[n].y+els[n].h>=SCENE.height) n++;
+  return layerSpot(els.slice(0,n).map(function(el){ return el.id; }));
+}
 function showClara(d){
   var now={}, offset=d ? d.now-Date.now() : 0;
   (d ? d.cues : []).forEach(function(c){
@@ -3844,7 +3851,7 @@ function showClara(d){
     var kind=c.kind==='video' ? 'video' : c.kind==='image' ? 'img' : 'iframe', node=document.createElement(kind);
     o=claraOn[c.id]={node:node, until:c.until-offset};
     var at=c.at-offset, url=safeUrl(c.url);
-    node.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;object-fit:contain;opacity:0;transition:opacity .15s;z-index:900;pointer-events:none;';
+    node.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:transparent;object-fit:contain;opacity:0;transition:opacity .15s;pointer-events:none;'+(c.under ? '' : 'z-index:900;');
     function see(){ if(claraOn[c.id]===o) node.style.opacity=1; }
     function place(){ return (Date.now()-at)/1000; }
     if(kind==='video'){
@@ -3855,7 +3862,7 @@ function showClara(d){
       node.setAttribute('scrolling','no'); node.setAttribute('allowtransparency','true'); node.setAttribute('sandbox','allow-scripts');
       node.onload=function(){ if(node.src) see(); };
     } else node.src=url;
-    stage.appendChild(node);
+    stage.insertBefore(node, c.under ? claraSpot() : null);
     function begin(){
       if(claraOn[c.id]!==o) return;
       if(kind==='video'){
@@ -4673,6 +4680,7 @@ class ClaraCue(BaseModel):
     starts: float = Field(ge=-86400, le=120)        # seconds from now, so no clocks have to be compared
     ends: float = Field(ge=-86400, le=86400)
     loop: bool = False
+    under: bool = False     # the elements of the scene stay on top of it
 
 class ClaraCues(BaseModel):
     cues: List[ClaraCue] = Field(max_length=20)
@@ -4722,7 +4730,7 @@ async def clara_overlays(body: ClaraCues, place: dict = Depends(get_clara_place)
         at, old = now + round(c.starts * 1000), before.get(c.id)
         if old and abs(old["at"] - at) < 250:       # only the internet was a bit slower
             at = old["at"]
-        cues.append({"id": c.id, "kind": a["kind"], "url": a["url"], "at": at, "until": now + round(c.ends * 1000), "loop": c.loop, "customer": homes.get(c.asset)})
+        cues.append({"id": c.id, "kind": a["kind"], "url": a["url"], "at": at, "until": now + round(c.ends * 1000), "loop": c.loop, "under": c.under, "customer": homes.get(c.asset)})
     CLARA_SEEN[place["id"]] = {"user_id": place["user_id"], "cues": cues}
     if not cues:
         del CLARA_SEEN[place["id"]]

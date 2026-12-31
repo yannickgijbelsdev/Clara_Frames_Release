@@ -59,7 +59,9 @@ def test_only_a_scene_with_the_switch(api, boss):  # noqa: F811
     assert seen(api, off)["cues"] == []
     found = seen(api, on)
     [c] = found["cues"]
-    assert (c["kind"], c["url"]) == ("html", "https://files.test/toth") and "customer" not in c
+    assert (c["kind"], c["url"]) == ("html", "https://files.test/toth") and "customer" not in c and c["under"] is False
+    tell(studio, cue("toth", under=True))       # the elements of the scene stay on top
+    assert seen(api, on)["cues"][0]["under"] is True
     assert 500 < c["at"] - found["now"] <= 1000 and 8000 < c["until"] - found["now"] <= 9000
     # a page of the editor from before the switch does not put it off
     boss.put(f"/api/scenes/{on['id']}", json={"name": "On", "workspace_id": ws})

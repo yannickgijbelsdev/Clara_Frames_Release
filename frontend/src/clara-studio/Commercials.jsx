@@ -25,7 +25,7 @@ function Sounds({ onClose }) {
         <div key={name} className="with-play"><Field label={label}><Picker label={label} value={ads.sounds[name]} options={options} onChange={(media) => act("save_ad_sounds", { [name]: media })} /></Field>
           <Btn round aria-label={`Listen to ${label}`} disabled={!ads.sounds[name]} onClick={() => act("preview", { media: ads.sounds[name] })}><AudioLines size={17} /></Btn></div>))}
       <p className="dim note2">These are the jingles of the database.</p>
-      <AssetOfSound block asset={ads.video} loop={ads.video?.loop} onChange={({ asset = ads.video, clip_loop: loop }) => act("save_ad_video", { asset: asset?.id || "", loop: loop === undefined ? ads.video?.loop ?? true : !!loop })} />
+      <AssetOfSound block asset={ads.video} loop={ads.video?.loop} under={ads.video?.under} onChange={({ asset = ads.video, clip_loop: loop, under = !!ads.video?.under }) => act("save_ad_video", { asset: asset?.id || "", under, loop: loop === undefined ? ads.video?.loop ?? true : !!loop })} />
       <div className="row g10 end"><span className="r" /><Btn primary onClick={onClose}>Done</Btn></div>
     </Dialog>
   );

@@ -26,3 +26,15 @@ test("the overlay page has the same rule", () => {
   const at = (over) => new Function("SCENE", "elementNodes", `${code}; return layerSpot(${JSON.stringify(over)})`)({ elements }, { back: "back", photo: "photo", song: "song" }); // the clock is hidden
   expect([at(null), at([]), at(["back"]), at(["back", "photo"]), at(["song"])]).toEqual([null, "back", "photo", "song", null]);
 });
+
+test("an asset of Clara Studio under the elements still covers the pictures at the back", () => {
+  const page = fs.readFileSync(path.resolve(__dirname, "../../../backend/server.py"), "utf8");
+  const code = page.slice(page.indexOf("function layerSpot("), page.indexOf("// ---- Flows of pancartes ----")) + page.slice(page.indexOf("function claraSpot("), page.indexOf("function showClara("));
+  const spot = (els) => new Function("SCENE", "elementNodes", `${code}; return claraSpot()`)({ width: 1920, height: 1080, elements: els }, Object.fromEntries(els.map((e) => [e.id, e.id])));
+  const kind = (e, type) => ({ ...e, type });
+  const [back, photo, clock, song] = elements;
+  expect(spot([{ ...kind(back, "overlay"), props: { kind: "video" } }, kind(photo, "image"), kind(clock, "clock"), kind(song, "now_playing")])).toBe("clock");
+  expect(spot([{ ...kind(photo, "overlay"), props: { kind: "html" } }, kind(clock, "clock")])).toBe("photo");
+  expect(spot([kind(photo, "now_playing"), kind(clock, "clock")])).toBe("photo"); // a design over the whole scene is no background
+  expect(spot([kind(back, "image")])).toBe(null);
+});

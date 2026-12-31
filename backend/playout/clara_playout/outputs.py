@@ -1,4 +1,5 @@
 """Where the sound goes: sound cards and webstreams. Each has its own thread, its own lead and its own sound processing."""
+import json
 import logging
 import queue
 import threading
@@ -58,11 +59,48 @@ class Output:
         self._thread = None
         self._title = None
         self.sender = None          # what sends to a server now
+        self._sent = self._last_sent()      # until where the server has the programme, also from before a restart
 
     @property
     def target(self) -> int:
         """How much earlier than on the clock the programme has to leave here."""
         return 0 if self.engine.routing.with_live(self.spec["id"]) else round(float(self.spec.get("lead") or 0) * RATE)
+
+    # -- the delay of a stream stays the same after a hole. Players of listeners go on with what they have when nothing
+    #    comes, and are that much less behind after it. So the server gets what it missed, as fast as it takes it.
+    @property
+    def _keeps(self) -> int:
+        """How many samples a stream may catch up: never more than its listeners are behind."""
+        return round(min(60.0, float(self.spec.get("lead") or 0)) * RATE) if self.stream else 0
+
+    @property
+    def _note(self):
+        return config.home() / f"sent-{self.spec['id']}.json"
+
+    def _where(self) -> str:
+        return f"{self.spec['url']}#{self.spec.get('sid', 1)}"
+
+    def _last_sent(self):
+        if self.spec["kind"] != "icecast":
+            return None
+        try:
+            note = json.loads(self._note.read_text("utf-8"))
+            return int(note["at"]) if note["to"] == self._where() else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _keep_sent(self, offset):
+        if self.sender and self.sender.at:
+            self._sent = round((self.sender.at + offset) * RATE)
+            try:
+                config.write(self._note, {"to": self._where(), "at": self._sent}, safe=False)
+            except OSError:     # a full disk does not stop a stream
+                pass
+
+    def _first(self, offset) -> int:
+        """The first sample to send: where the server stopped, or as much as listeners are behind."""
+        now = round((time.monotonic() + offset) * RATE) + AHEAD
+        return max(min(self._sent or 0, now), now - self._keeps, round(offset * RATE))
 
     def start(self):
         self._stop.clear()
@@ -174,10 +212,10 @@ class Output:
             pipeline.set_base_time(0)
             offset = self.engine.clock.offset
             self.head = Head(self._pcm, self.target)
-            self.wall = round((time.monotonic() + offset) * RATE) + AHEAD
+            self.wall = self._first(offset)
             if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
                 self._raise(pipeline)
-            bus, began = pipeline.get_bus(), time.monotonic()
+            bus, began, kept = pipeline.get_bus(), time.monotonic(), time.monotonic()
 
             def push(at, sound):
                 data = Gst.Buffer.new_wrapped(sound)
@@ -195,6 +233,9 @@ class Output:
                     self._raise(pipeline, msg)
                 if sender:
                     sender.check()
+                    if time.monotonic() - kept > 1:
+                        kept = time.monotonic()
+                        self._keep_sent(offset)
                     if self._standby():
                         return
                     self._send_title(icecast)
@@ -209,6 +250,7 @@ class Output:
         finally:
             pipeline.set_state(Gst.State.NULL)
             if sender:
+                self._keep_sent(offset)
                 self.sender = None
                 sender.close()
 
@@ -234,11 +276,12 @@ class Output:
     def _fill(self, offset, push):
         """Makes the sound that has to be ready now. push(when it leaves, in seconds of the computer, the samples)."""
         now = round((time.monotonic() + offset) * RATE)
-        if self.wall < now + BEHIND:
+        if self.wall < now + min(BEHIND, AHEAD - self._keeps):
             self.drops += 1
             log.warning("%s: %.0f ms too late", self.spec["name"], (now + AHEAD - self.wall) / RATE * 1000)
-            self.wall = now + AHEAD
-        while self.wall < now + AHEAD + BLOCK:
+            self.wall = now + AHEAD - self._keeps
+        while self.wall < now + AHEAD + BLOCK and not self._stop.is_set():
+            self.beat = time.monotonic()
             out = self._block(offset)
             push(self.wall / RATE - offset, out.T.astype("<f4").tobytes())
             self.wall += BLOCK
@@ -303,7 +346,8 @@ class Output:
                 live = self._loud(key, gain, i.read(self.wall - round(offset * RATE) - LIVE, BLOCK))
                 out = out + live
                 quiet = quiet and i.state != "running"      # who listens in an interview is not a silence, a source that is gone is
-        self.silent = self.silent + BLOCK if quiet else 0
+        late = self.wall < round((time.monotonic() + offset) * RATE)     # it catches up: this is no silence of now
+        self.silent = self.silent + BLOCK if quiet and not late else self.silent if late else 0
         out = self.processor.process(out)
         self._measure(out)
         return out
@@ -353,7 +397,8 @@ class Output:
 class _Sender:
     """Sends in its own thread, so a slow connection does not hold up the sound."""
     def __init__(self, icecast):
-        self.icecast, self.queue, self.error, self.sent = icecast, queue.Queue(maxsize=600), None, 0
+        self.icecast, self.queue, self.error, self.sent = icecast, queue.Queue(maxsize=4000), None, 0
+        self.at = 0.0       # until where it was sent, in seconds of the computer
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -362,19 +407,21 @@ class _Sender:
         if sample:
             buffer = sample.get_buffer()
             try:
-                self.queue.put_nowait(buffer.extract_dup(0, buffer.get_size()))
+                self.queue.put_nowait((buffer.extract_dup(0, buffer.get_size()), (buffer.pts + buffer.duration) / Gst.SECOND if buffer.pts != Gst.CLOCK_TIME_NONE != buffer.duration else 0.0))
             except queue.Full:
                 self.error = self.error or "The connection is too slow"
         return Gst.FlowReturn.OK
 
     def _loop(self):
         while True:
-            data = self.queue.get()
-            if data is None:
+            piece = self.queue.get()
+            if piece is None:
                 return
+            data, at = piece
             try:
                 self.icecast.send(data)
                 self.sent += len(data)
+                self.at = at or self.at
             except OSError as e:
                 log.info("The stream stopped: %s", e)
                 self.error = "The connection was lost"

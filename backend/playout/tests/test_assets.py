@@ -115,6 +115,20 @@ def test_an_asset_that_belongs_to_a_sound(studio, home, frames):  # noqa: F811
     assert e.library.get(jingle)["asset"] == "" and e.state()["carts"][0]["slots"][0]["asset"] is None
 
 
+def test_the_elements_of_a_scene_on_top(studio, home, frames):  # noqa: F811
+    e = studio()
+    e.conf["remote"]["key"] = "cfcp_1"
+    write_wav(home / "in.wav", beep(1, 300))
+    jingle, = add(e, home / "in.wav", kind="jingle")
+    do(e, "update_media", media=jingle, asset="toth")
+    assert "under" not in e.assets.of(jingle)
+    e.library._do("UPDATE media SET clip='made' WHERE id=?", jingle)
+    do(e, "update_media", media=jingle, asset="toth", under=True)
+    assert e.assets.of(jingle)["under"] and e.library.get(jingle)["clip"] == "made"      # its video stays, it is the same asset
+    do(e, "update_media", media=jingle, asset="page", under=True)
+    assert e.assets.of(jingle)["under"] and e.library.get(jingle)["clip"] == ""
+
+
 @pytest.mark.timeout(150)
 def test_one_asset_over_a_whole_block_of_commercials(studio, home, frames):  # noqa: F811
     for name, seconds, tone in (("in", 1, 300), ("a", 3, 440), ("b", 3, 550)):
@@ -126,7 +140,7 @@ def test_one_asset_over_a_whole_block_of_commercials(studio, home, frames):  # n
     spots = add(e, home / "a.wav", home / "b.wav", kind="commercial")
     e.save_ad_sounds(**{"in": pub, "out": pub})
     do(e, "update_media", media=spots[0], asset="page")     # the one of the block goes first
-    do(e, "save_ad_video", asset="toth", loop=True)
+    do(e, "save_ad_video", asset="toth", loop=True, under=True)
     clip = wait(lambda: e.conf["ads"]["video"]["clip"], 20)
     wait(lambda: e.library.get(clip)["state"] == "ok")
     e.library.set(clip, added=0)
@@ -148,11 +162,14 @@ def test_one_asset_over_a_whole_block_of_commercials(studio, home, frames):  # n
     wait(lambda: e.clock.now() > begin + 9, 30)
     # The video of 3 seconds has its flash every second, and goes on from sound to sound until the block ends after 8.
     light = [t + e.clock.offset - begin for t in rises(seen, 200)]
-    assert len(light) == 8 and max(abs(t - n) for n, t in enumerate(light)) < 0.08, light
+    # The next flash is exactly at the end: the picture just before it can already have it.
+    assert all(t < 8.02 for t in light), light
+    light = [t for t in light if t < 7.95]
+    assert len(light) == 8 and max(abs(t - n) for n, t in enumerate(light)) < 0.08, [round(t, 3) for t in light]
     told = {(c["id"], c["asset"]) for _, cues in frames.told for c in cues}
     assert len(told) == 1 and told.pop()[1] == "toth"
     at, cue = next((at, cues[0]) for at, cues in frames.told if cues)
-    assert cue["loop"] and abs(cue["ends"] - cue["starts"] - 8) < 0.1 and abs(at + cue["starts"] - (begin - e.clock.now() + time.time())) < 0.3
+    assert cue["loop"] and cue["under"] and abs(cue["ends"] - cue["starts"] - 8) < 0.1 and abs(at + cue["starts"] - (begin - e.clock.now() + time.time())) < 0.3
     assert frames.told[-1][1] == [] and e.library.get(clip)      # still there for the next block
     do(e, "save_ad_video", asset="")
     e.library.set(clip, added=0)
