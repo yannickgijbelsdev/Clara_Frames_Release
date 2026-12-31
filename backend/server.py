@@ -6956,6 +6956,18 @@ function show(now){
 function listen(){
   var a=sound=new Audio(playing), again=function(){ if(sound===a){ sound=null; setTimeout(function(){ if(!sound&&playing) listen(); }, 3000); } };
   a.onerror=again; a.onended=again; a.play().catch(again);
+  // A live stream that runs dry for a moment goes on where it was, so from then on it is later than the picture.
+  // What came in meanwhile is still waiting: play a little faster until it is as late as at the start.
+  var began=null, usual=0, steady=0;
+  var watch=setInterval(function(){
+    if(sound!==a){ clearInterval(watch); return; }
+    if(isFinite(a.duration) || a.paused || a.readyState<3 || !a.buffered.length){ steady=0; a.playbackRate=1; return; }
+    steady+=1; if(steady<5) return;
+    var behind=performance.now()/1000-a.currentTime, ahead=a.buffered.end(a.buffered.length-1)-a.currentTime;
+    if(began===null){ began=behind; usual=ahead; return; }
+    if(a.playbackRate>1 && ahead<usual*0.6){ began=behind; a.playbackRate=1; return; }  // nothing more is waiting
+    a.playbackRate=behind-began>(a.playbackRate>1?0.05:0.5)?1.02:1;
+  }, 1000);
 }
 // Counts how often the page is really drawn. A page that is too heavy can't keep up.
 var drawn=0, counted=performance.now(), fps='';
