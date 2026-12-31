@@ -12,6 +12,7 @@ from clara_studio.gst import Gst
 from .browser import Private
 from .clock import RATE
 from .config import Problem
+from .icecast import SHOUTCAST
 from .routing import Input
 
 log = logging.getLogger("playout")
@@ -219,8 +220,9 @@ class Monitor:
         w.drops += broke
         w.ran = running
         w.sent.take(now, sender.sent if sender else 0, running and sender is not None)
-        link = o.spec.get("listen") or o.spec["url"]
-        wants = running and o.spec.get("check", True)
+        # Where people listen on a SHOUTcast server is only known when somebody fills it in.
+        link = o.spec.get("listen") or ("" if o.spec.get("server") in SHOUTCAST else o.spec["url"])
+        wants = running and link and o.spec.get("check", True)
         if w.ear and (not wants or w.ear.spec["url"] != link):
             self._deaf(w)
         if wants and not w.ear and time.time() - (o.since or 0) > 4:       # the server needs a moment

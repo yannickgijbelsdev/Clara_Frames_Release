@@ -19,6 +19,7 @@ from .clock import RATE, Clock
 from .config import Problem
 from .console import Console
 from .editions import Editions
+from .icecast import SHOUTCAST, STREAMS
 from .icecast import target as icecast_target
 from .library import Library
 from .listen import Monitor, address
@@ -1125,7 +1126,7 @@ class Engine:
                 new["password"] = str(spec["password"])
             if spec.get("bitrate") is not None:
                 new["bitrate"] = int(spec["bitrate"])
-            for name in ("fps", "video_bitrate"):
+            for name in ("fps", "video_bitrate", "sid"):
                 if spec.get(name) is not None:
                     new[name] = int(spec[name])
             if spec.get("lead") is not None:
@@ -1137,9 +1138,14 @@ class Engine:
             if not new["name"]:
                 raise Problem("Give it a name")
             if new["kind"] == "icecast":
-                if new.setdefault("server", "icecast") not in ("icecast", "shoutcast"):
+                if new.setdefault("server", "icecast") not in ("icecast", *SHOUTCAST):
                     raise Problem("These settings do not exist")
                 icecast_target(new["url"], new["server"])
+                if new["server"] in SHOUTCAST:
+                    if "://" not in new["url"]:
+                        new["url"] = f"http://{new['url']}"
+                    if not 1 <= new.setdefault("sid", 1) <= STREAMS:
+                        raise Problem("The stream number (SID) is 1 or higher")
                 heard = {i.get("url") for i in self.conf["inputs"] if i.get("url")}
                 if heard & {new["url"], new.get("listen")}:
                     raise Problem("Clara Studio listens to this stream as a source, so it would hear itself")

@@ -344,7 +344,7 @@ class Output:
         s = self.spec
         lead = self.head.lead / RATE if self.head else None
         return {"id": s["id"], "name": s["name"], "kind": s["kind"], "device": s.get("device", ""), "url": s.get("url", ""),
-                "user": s.get("user", ""), "has_password": bool(s.get("password")), "format": s.get("format"), "bitrate": s.get("bitrate"), "server": s.get("server", "icecast"), "listen": s.get("listen", ""), "check": s.get("check", True), "quality": self.engine.monitor.about(s["id"]),
+                "user": s.get("user", ""), "has_password": bool(s.get("password")), "format": s.get("format"), "bitrate": s.get("bitrate"), "server": s.get("server", "icecast"), "sid": s.get("sid", 1), "listen": s.get("listen", ""), "check": s.get("check", True), "quality": self.engine.monitor.about(s["id"]),
                 "lead": s.get("lead", 0), "measured": s.get("measured"), "on": s.get("on", True), "processing": self.processor.settings, "state": self.state, "error": self.error,
                 "since": self.since, "with_live": self.engine.routing.with_live(s["id"]), "catching_up": lead is not None and abs(lead - self.target / RATE) > 0.1, "backup": self.on_backup,
                 "main": self is self.engine.main}

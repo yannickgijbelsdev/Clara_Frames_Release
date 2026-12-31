@@ -179,8 +179,71 @@ def test_shoutcast(studio, home):  # noqa: F811
             got.append(part)
     threading.Thread(target=serve, daemon=True).start()
     e = studio()
-    id = e.save_output(name="Old", kind="icecast", server="shoutcast", url=f"http://127.0.0.1:{a.getsockname()[1]}", password="secret", check=False)
+    id = e.save_output(name="Old", kind="icecast", server="shoutcast", sid=2, url=f"http://127.0.0.1:{a.getsockname()[1]}", password="secret", check=False)
     wait(lambda: e.outputs[id].state == "running" and sum(map(len, got)) > 5000, 20)
-    assert got[0] == b"secret\r\n" and b"icy-name:Old" in b"".join(got[1:4])
+    assert got[0] == b"secret:#2\r\n" and b"icy-name:Old" in b"".join(got[1:4])
     assert np.any(np.frombuffer(b"".join(got)[-200:], np.uint8))
     a.close(), b.close()
+
+
+class Dnas:
+    """A SHOUTcast 2 server with stream 3, as far as somebody who sends notices it."""
+    def __init__(self, deny=""):
+        import socket
+        self.deny, self.told, self.sound = deny, [], b""
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                c, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._talk, args=(c.makefile("rwb"),), daemon=True).start()
+
+    def _talk(self, f):
+        import struct
+        while len(head := f.read(6)) == 6:
+            mark, flags, kind, size = struct.unpack(">BBHH", head)
+            data, end = f.read(size), f.read(1)
+            assert (mark, flags, end) == (0x5A, 0, b"\0"), head
+            if kind == 0x7000:
+                assert data[0] == 0xFF and data[1] & 0xE0 == 0xE0       # whole pieces
+                self.sound += data
+                continue
+            self.told.append((kind, data))
+            answer = {0x1009: "ACK:foobar", 0x1001: self.deny or "ACK:2.1:Allow", 0x1004: "ACK:Data transfer mode"}.get(kind, "ACK").encode() + b"\0"
+            f.write(struct.pack(">BBHH", 0x5A, 0, kind, len(answer)) + answer + b"\0")
+            f.flush()
+
+
+def test_shoutcast_2(studio, home):  # noqa: F811
+    from clara_playout.icecast import scramble
+    # numbers that everybody who makes XTEA uses
+    assert scramble("ABCDEFGH", bytes(range(16))) == "497df3d072612cb5" and scramble("\0" * 8, b"") == "dee9d4d8f7131ed9"
+    assert len(scramble("a longer password", b"foobar")) == 48 and scramble("", b"foobar") == ""
+    server, e = Dnas(), studio()
+    about = {"kind": "icecast", "server": "shoutcast2", "password": "secret", "bitrate": 320}
+    id = e.save_output(name="Remote", url=f"127.0.0.1:{server.port}", sid=3, user="source", **about)
+    wait(lambda: e.outputs[id].state == "running" and len(server.sound) > 100_000, 20)
+    told = dict(server.told)
+    assert [k for k, _ in server.told] == [0x1009, 0x1001, 0x1040, 0x1002, 0x1003, 0x1008, 0x1100, 0x1103, 0x1004]
+    assert told[0x1009] == b"2.1\0" and told[0x1001] == f"2.1:3::{scramble('secret', b'foobar')}\0".encode()
+    assert told[0x1040] == b"audio/mpeg\0" and told[0x1002] == b"320000:320000\0" and told[0x1100] == b"Remote\0" and told[0x1004] == b""
+    shown = next(o for o in e.state()["outputs"] if o["id"] == id)
+    assert shown["sid"] == 3 and shown["url"] == f"http://127.0.0.1:{server.port}"
+    wait(lambda: e.monitor.about(id)["grade"] == "good", 25)        # nobody said where to listen: that is no fault
+    for sid in (0, -1, 5000):
+        with pytest.raises(Problem):
+            e.save_output(name="x", url="stream.test:8000", sid=sid, **about)
+    for deny, why in (("NAK:2.1:Deny", "Is the password right"), ("NAK:2.1:Stream In Use", "already sends to stream 1")):
+        no = Dnas(deny)
+        bad = e.save_output(name="No", url=f"127.0.0.1:{no.port}", **about)
+        wait(lambda: why in e.outputs[bad].error, 10)       # noqa: B023
+        e.remove_output(bad)
+        no.server.close()
+    gone = e.save_output(name="Gone", url=f"127.0.0.1:{no.port}", **about)
+    wait(lambda: f"does not answer on port {no.port}" in e.outputs[gone].error, 10)
+    server.server.close()
