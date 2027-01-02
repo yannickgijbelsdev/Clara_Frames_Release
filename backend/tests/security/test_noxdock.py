@@ -159,3 +159,28 @@ def test_noxdock_lists_the_projects_to_link_a_customer_to(api):
     assert ask({"q": "("}).json()["tenants"] == []
     assert ask({}, secret="wrong").status_code == 401
     assert api.session().post("/api/noxdock/tenants", json={}).status_code == 401
+
+
+def test_going_out_of_noxdock_ends_the_sessions_but_not_the_equipment(api):
+    api.add_user("boss@koodh.com", "admin")
+    now, row = int(time.time()), {"email": "Boss@koodh.com", "linked": True}
+    sync(api, {"staff": [row]})
+    c, _ = come_in(api, "boss@koodh.com", iat=now - 50, exp=now + 30)
+    key = {"Authorization": "Bearer " + c.post("/api/clara-studio/session").json()["key"]}
+    studio = {"Authorization": "Bearer " + c.post("/api/studio/link").json()["key"]}
+    place = {"computer": "pc", "name": "PC"}
+    reached = api.session().post("/api/studio/live", json=place, headers=studio).status_code
+    assert reached != 401
+    sync(api, {"staff": [{**row, "out_at": now - 60}]})                            # an older clock-out
+    assert c.get("/api/auth/me").status_code == 200 and api.session().get("/api/clara-studio/me", headers=key).status_code == 200
+    sync(api, {"staff": [{**row, "out_at": now - 20}]})
+    assert c.get("/api/auth/me").status_code == 401 and c.get("/api/users").status_code == 401
+    assert api.session().get("/api/clara-studio/me", headers=key).status_code == 401
+    assert api.session().post("/api/studio/live", json=place, headers=studio).status_code == reached     # a broadcast goes on
+    assert come_in(api, "boss@koodh.com", iat=now - 30, exp=now + 30)[1].status_code == 401       # a link from before
+    c, r = come_in(api, "boss@koodh.com")
+    sync(api, {"full": True, "staff": [{**row, "out_at": now - 20}]})
+    assert r.status_code == 303 and c.get("/api/auth/me").status_code == 200
+    for odd in ("x", -5, True, None, 1.5):
+        assert sync(api, {"staff": [{**row, "out_at": odd}]}).status_code == 200
+    assert c.get("/api/auth/me").status_code == 200

@@ -41,6 +41,9 @@ def is_staff(user: Optional[dict]) -> bool:
     return (user or {}).get("role") == "admin" or bool((user or {}).get("noxdock_linked"))
 
 
+OUT = "You clocked out or signed out in Noxdock. Sign in there again"
+
+
 async def closed(db) -> bool:
     """Is every other way in closed for staff? Once closed it is remembered; before that it is looked up every 30 s."""
     if not enabled():
@@ -57,11 +60,26 @@ async def close_other_ways(db, user: dict):
         _closed.update(at=time.time(), value=True)
 
 
-async def check_session(db, user: dict, via: Optional[str]):
+def out_moment(row: dict) -> int:
+    """From Noxdock: when this colleague last clocked out or signed out there (unix seconds, 0 = not known). Never in the future."""
+    at = row.get("out_at")
+    return min(at, int(time.time())) if isinstance(at, int) and not isinstance(at, bool) and at > 0 else 0
+
+
+def went_out(user: Optional[dict], made: Optional[int]) -> bool:
+    """Was this session made before they clocked out or signed out in Noxdock? `made`: when Noxdock made the sign-in link
+    (its own clock, as out_at). Sessions from before this was kept count as old."""
+    out = (user or {}).get("noxdock_out_at") or 0
+    return bool(out) and (made or 0) <= out
+
+
+async def check_session(db, user: dict, via: Optional[str], made: Optional[int] = None):
     """For every request: may this account go on with a session that was made this way?"""
     if via == VIA:
         if enabled() and not user.get("noxdock_linked"):
             raise HTTPException(status_code=401, detail="Your account is no longer linked in Noxdock")
+        if enabled() and went_out(user, made):
+            raise HTTPException(status_code=401, detail=OUT)
     elif is_staff(user) and await closed(db):
         raise HTTPException(status_code=401, detail=THROUGH_NOXDOCK)
 
