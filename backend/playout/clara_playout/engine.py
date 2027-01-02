@@ -28,6 +28,7 @@ from .plan import Voice, samples
 from .routing import Routing
 from .sources import Sources, clean
 from .sound import SILENCE, VIDEO
+from .playlists import Playlists, about
 from .remote import Remote
 from .sync import Sync
 from .updates import Updates
@@ -77,7 +78,7 @@ class Engine:
         self.sources = Sources(self)
         self.monitor = Monitor(self)
         self.assets = Assets(self)
-        self.scheduler = self.planner = self.news = None
+        self.scheduler = self.planner = self.news = self.kept = None
         self.editions = Editions(self)
         self.watch = Watch(self)
         self.updates = Updates(self)
@@ -109,7 +110,7 @@ class Engine:
         self.library.start()
         self.editions.start()
         self.updates.start()
-        self.scheduler, self.planner, self.news = Scheduler(self), Ads(self), News(self)
+        self.scheduler, self.planner, self.news, self.kept = Scheduler(self), Ads(self), News(self), Playlists(self)
         why, playing = os.environ.pop("CLARA_PLAYOUT_AGAIN", ""), any(i.get("started") for i in self.items)
         if why or playing:
             self.event("crash", "Clara Studio started again", ". ".join(x for x in (why, "It went on where the programme should be" if playing else "") if x))
@@ -358,11 +359,13 @@ class Engine:
         self.follows = planning.linked(item, self.mode) and item["kind"] != "emergency" and self._nothing_left()
         if item.get("media"):
             self._heard(item, item["started"] / RATE, row["end"] - item["started"] / RATE,
-                        "emergency" if item["kind"] == "emergency" or item.get("dog") else item.get("why", ""))
+                        "emergency" if item["kind"] == "emergency" or item.get("dog") else item.get("why", ""), about(item))
+        elif item["kind"] == "live":        # only for a template of what was played
+            self.library.was_played(item, item["started"] / RATE, row["end"] - item["started"] / RATE, "", about(item))
         self._changed()
 
-    def _heard(self, item, at: float, seconds: float, note: str):
-        self.library.was_played(item, at, seconds, note)
+    def _heard(self, item, at: float, seconds: float, note: str, more: dict = None):
+        self.library.was_played(item, at, seconds, note, more)
         self.played += 1
         if item["kind"] in LAST and seconds > 0:
             self.last = {"at": at, "media": item["media"], "title": item["title"], "artist": item["artist"], "kind": item["kind"], "seconds": seconds, "there": True}
@@ -1486,6 +1489,8 @@ class Engine:
     def __getattr__(self, name):
         if name in ("week", "hour", "refresh", "save_template", "save_show", "remove_show", "fill", "save_hour", "clear_hour", "push_hour", "load_hour", "record_in_hour") and self.__dict__.get("scheduler"):
             return getattr(self.scheduler, name)
+        if name in ("playlists", "save_playlist", "rename_playlist", "remove_playlist", "played_playlist", "use_playlist") and self.__dict__.get("kept"):
+            return getattr(self.kept, name)
         if name in ("ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video") and self.__dict__.get("planner"):
             return getattr(self.planner, name)
         if name in ("save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news") and self.__dict__.get("news"):

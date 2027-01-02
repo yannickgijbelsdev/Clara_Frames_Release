@@ -47,7 +47,7 @@ LATER = ("clip", "clip_loop", "asset")       # a location with an older version 
 # What changes the programme happens at the location that leads. All the rest is about this computer.
 LEADER = {"add", "add_live", "move", "remove", "undo", "clear", "link", "set_start", "set_mix", "set_bend", "play", "pause", "stop_item", "back_to_playlist", "set_mode",
           "cart", "give_back", "save_cart", "save_bank", "test_watchdog", "set_rules", "set_warning", "update_media", "remove_media", "set_trim", "save_category", "remove_category", "set_category",
-          "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour", "push_hour", "load_hour", "record_in_hour",
+          "save_show", "remove_show", "save_template", "fill", "save_hour", "clear_hour", "push_hour", "load_hour", "record_in_hour", "save_playlist", "rename_playlist", "remove_playlist", "use_playlist",
           "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video",
           "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news"}
 

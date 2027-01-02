@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { ArrowRight, Blend, Check, Ellipsis, Film, Hand, History as Clock, LayoutGrid, Library as Books, Lock, Pause, Play, Plus, ShieldAlert, ShieldCheck, Square, Trash2, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Blend, Check, Ellipsis, Film, Hand, History as Clock, LayoutGrid, Library as Books, ListMusic, Lock, Pause, Play, Plus, ShieldAlert, ShieldCheck, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { act, connection, say, useNow, useStudio } from "./connection";
 import { Badge, Btn, Menu, clock, dayTime, kindName, left, length, playersOf, LETTERS, USES } from "./parts";
 import StartDialog from "./StartDialog";
@@ -9,6 +9,7 @@ import { aboutSource } from "./Sources";
 import Library from "./Library";
 import MixEditor from "./MixEditor";
 import ShowBar from "./ShowBar";
+import Templates from "./Templates";
 import Carts from "./Carts";
 import History, { again } from "./History";
 import { rightsOf } from "./Login";
@@ -149,6 +150,7 @@ export default function OnAir({ go }) {
   const [over, setOver] = useState(null);
   const [picked, setPicked] = useState([]); // ids of the playlist
   const [menu, setMenu] = useState(null); // {x, y, item}
+  const [templates, setTemplates] = useState(false);
   const { items } = state;
   const watch = !!state.sync?.watch;
   const sides = SIDES.filter(([id]) => !watch || RECORDS.includes(id));
@@ -217,6 +219,7 @@ export default function OnAir({ go }) {
         <section className="pane" aria-label="Playlist">
           <div className="H"><h1>Playlist</h1><span className="r" />
             {chosenIds.length > 0 && <Btn data-testid="remove" onClick={() => removeItems(chosenIds)}><Trash2 size={16} />{chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove"}</Btn>}
+            {!watch && <Btn data-testid="templates" onClick={() => setTemplates(true)}><ListMusic size={17} />Templates</Btn>}
             {!watch && <Btn onClick={() => act("add_live")}><Hand size={16} />Live</Btn>}
             {!side && <><Btn data-testid="open-database" onClick={() => show("database")}><Books size={17} />Database</Btn><Btn data-testid="open-mix" onClick={() => show("mix")}><Blend size={17} />Mix editor</Btn>{!watch && <><Btn data-testid="open-carts" onClick={() => show("carts")}><LayoutGrid size={17} />Carts</Btn><Btn data-testid="open-history" onClick={() => show("history")}><Clock size={17} />History</Btn></>}</>}</div>
           <ShowBar />
@@ -259,6 +262,7 @@ export default function OnAir({ go }) {
         free && onMenu.part === "spot" && ["Remove only this commercial", () => act("save_ad_block", { key: onMenu.ad, spots: items.filter((i) => i.ad === onMenu.ad && i.part === "spot" && i.id !== onMenu.id).map((i) => i.media) })],
         free && onMenu.ad ? ["Remove the block", () => removeItems(chosenIds.length ? chosenIds : together(onMenu))] : free && [chosenIds.length > 1 ? `Remove ${chosenIds.length}` : "Remove", () => removeItems(chosenIds.length ? chosenIds : [onMenu.id])],
       ].filter(Boolean).map(([label, run]) => <button type="button" role="menuitem" key={label} onClick={run}>{label}</button>)}</div>}
+      {templates && <Templates onClose={() => setTemplates(false)} />}
       {level && <LevelDialog id={level} onClose={() => setLevel(null)} />}
       {chosen && <StartDialog key={chosen.id} item={chosen} before={items[items.indexOf(chosen) - 1]} onClose={() => setStart(null)} />}
     </>

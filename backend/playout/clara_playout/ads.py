@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 
 from . import config, plan as planning
 from .config import Problem
+from .playlists import OWN
 from .scheduler import AHEAD, EARLY, _at, _day
 
 log = logging.getLogger("playout")
@@ -188,6 +189,16 @@ class Ads:
 
     def save_ad_block(self, key: str, spots: list = None):
         """Other spots, or another order, in one block. Without spots it follows the planning again."""
+        if key.startswith(OWN):     # from a template: only what is in the playlist
+            with self.engine.lock:
+                left = list(spots or [])
+                for i in [i for i in self.engine.items if i.get("ad") == key and i.get("part") == "spot" and i.get("started") is None]:
+                    if i["media"] in left:
+                        left.remove(i["media"])
+                    else:
+                        self.engine.items.remove(i)
+                self.engine._changed()
+            return
         block = self._find(key)
         if spots is None:
             self.library.remove_planned(key)
@@ -264,7 +275,7 @@ class Ads:
         """The planning changed: also for a block that is already in the playlist, but not on air yet."""
         engine = self.engine
         with engine.lock:
-            for key in {i["ad"] for i in engine.items if i.get("ad")}:
+            for key in {i["ad"] for i in engine.items if i.get("ad") and not i["ad"].startswith(OWN)}:
                 old = [i for i in engine.items if i.get("ad") == key]
                 if any(i.get("started") is not None or i.get("paused") for i in old):
                     continue

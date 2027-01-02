@@ -57,12 +57,15 @@ class Library:
               year INTEGER, seconds REAL DEFAULT 0, cue_in REAL DEFAULT 0, cue_out REAL DEFAULT 0, next REAL DEFAULT 0, intro REAL DEFAULT 0,
               gain REAL DEFAULT 0, trim REAL DEFAULT 0, lufs REAL, added REAL, played REAL, state TEXT, error TEXT DEFAULT '', wave BLOB, owner TEXT DEFAULT '', hash TEXT DEFAULT '', synced INTEGER DEFAULT 0, clip TEXT DEFAULT '', clip_loop INTEGER DEFAULT 0, asset TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS {self.shared}.categories (kind TEXT, name TEXT COLLATE NOCASE, moved TEXT, PRIMARY KEY (kind, name));
-            CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT);
+            CREATE TABLE IF NOT EXISTS log (at REAL, media TEXT, title TEXT, artist TEXT, kind TEXT, seconds REAL, note TEXT, more TEXT DEFAULT '');
             CREATE INDEX IF NOT EXISTS log_at ON log (at);
             CREATE INDEX IF NOT EXISTS log_media ON log (media, at);
             CREATE TABLE IF NOT EXISTS shows (id TEXT PRIMARY KEY, data TEXT);
             CREATE TABLE IF NOT EXISTS hours (key TEXT PRIMARY KEY, start REAL, data TEXT);
+            CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, data TEXT);
         """)
+        if "more" not in {r["name"] for r in self._all("PRAGMA main.table_info(log)")}:       # not in the first version
+            self._do("ALTER TABLE main.log ADD COLUMN more TEXT DEFAULT ''")
         have = {r["name"] for r in self._all(f"PRAGMA {self.shared}.table_info(media)")}
         for name, kind in (("hash", "TEXT DEFAULT ''"), ("synced", "INTEGER DEFAULT 0"), ("clip", "TEXT DEFAULT ''"), ("clip_loop", "INTEGER DEFAULT 0"), ("asset", "TEXT DEFAULT ''")):       # not in the first version
             if name not in have:
@@ -509,7 +512,7 @@ class Library:
             pass    # it is made again
 
     def planning(self, since: float) -> dict:
-        return {"shows": self._all("SELECT * FROM shows"), "hours": self._all("SELECT * FROM hours WHERE start>=?", since), "categories": self._all("SELECT kind,name,moved FROM categories")}
+        return {"shows": self._all("SELECT * FROM shows"), "hours": self._all("SELECT * FROM hours WHERE start>=?", since), "categories": self._all("SELECT kind,name,moved FROM categories"), "playlists": self._all("SELECT * FROM playlists")}
 
     def set_planning(self, planning: dict, since: float):
         with self._lock, self._db:
@@ -517,6 +520,9 @@ class Library:
             self._db.execute("DELETE FROM hours WHERE start>=?", (since,))
             self._db.executemany("INSERT OR REPLACE INTO shows VALUES (?,?)", [(r["id"], r["data"]) for r in planning["shows"]])
             self._db.executemany("INSERT OR REPLACE INTO hours VALUES (?,?,?)", [(r["key"], r["start"], r["data"]) for r in planning["hours"]])
+            if "playlists" in planning:
+                self._db.execute("DELETE FROM playlists")
+                self._db.executemany("INSERT OR REPLACE INTO playlists VALUES (?,?)", [(r["id"], r["data"]) for r in planning["playlists"]])
             if "categories" in planning:
                 self._db.execute("DELETE FROM categories")
                 self._db.executemany("INSERT OR REPLACE INTO categories VALUES (?,?,?)", [(r["kind"], r["name"], r["moved"]) for r in planning["categories"]])
@@ -537,10 +543,11 @@ class Library:
                 left.sort(key=lambda r: r["played"] or 0)
                 return random.choice(left[:max(1, len(left) // 3)])["id"]
 
-    def was_played(self, item: dict, at: float, seconds: float, note: str = ""):
+    def was_played(self, item: dict, at: float, seconds: float, note: str = "", more: dict = None):
+        """more: what somebody made of it in the playlist, see playlists.py."""
         if self._all("SELECT 1 FROM log WHERE at=? AND media IS ? AND note=?", at, item.get("media"), note):
             return      # another location told it again
-        self._do("INSERT INTO log VALUES (?,?,?,?,?,?,?)", at, item.get("media"), item["title"], item["artist"], item["kind"], seconds, note)
+        self._do("INSERT INTO log (at,media,title,artist,kind,seconds,note,more) VALUES (?,?,?,?,?,?,?,?)", at, item.get("media"), item["title"], item["artist"], item["kind"], seconds, note, json.dumps(more) if more else "")
         self._do("UPDATE media SET played=? WHERE id=?", at, item.get("media"))
 
     def times_played(self, media: str, since: float) -> int:
@@ -552,8 +559,31 @@ class Library:
         words = [f"%{w}%" for w in str(text).lower().split()[:8]]
         where = "".join(" AND lower(log.title||' '||log.artist) LIKE ?" for _ in words) + (f" AND log.kind IN ({','.join('?' * len(kinds))})" if kinds else "")
         return [{**r, "there": bool(r["there"])} for r in self._all(
-            f"SELECT log.*, media.state='ok' there FROM log LEFT JOIN media ON media.id=log.media WHERE log.seconds>0 AND log.note<>'skipped'{where} ORDER BY log.at DESC LIMIT ?",
+            f"SELECT log.at,log.media,log.title,log.artist,log.kind,log.seconds,log.note, media.state='ok' there FROM log LEFT JOIN media ON media.id=log.media WHERE log.seconds>0 AND log.note<>'skipped' AND log.kind<>'live'{where} ORDER BY log.at DESC LIMIT ?",
             *words, *kinds, max(1, min(1000, int(limit))))]
+
+    def log(self, first: float, last: float, newest: int = 0) -> list:
+        """What came from the playlist between these moments, the first one first. Carts, news and the watchdog do not belong to it."""
+        rows = self._all("SELECT * FROM log WHERE at>=? AND at<? AND seconds>0 AND note NOT IN ('skipped','cart','emergency') AND kind NOT IN ('emergency','news') ORDER BY at DESC, rowid DESC LIMIT ?",
+                         first, last, newest or -1)
+        return rows[::-1]
+
+    # -- playlists with a name, see playlists.py
+    def playlists(self) -> list:
+        return sorted((json.loads(r["data"]) for r in self._all("SELECT data FROM playlists")), key=lambda p: p["name"].casefold())
+
+    def save_playlist(self, playlist: dict):
+        self._do("INSERT OR REPLACE INTO playlists VALUES (?,?)", playlist["id"], json.dumps(playlist))
+        self._changed()
+
+    def remove_playlist(self, id: str):
+        self._do("DELETE FROM playlists WHERE id=?", id)
+        self._changed()
+
+    def states(self, media) -> set:
+        """Which of these are in the database and can play."""
+        have = {r["id"] for r in self._all("SELECT id FROM media WHERE state<>'error'")}
+        return have & set(media)
 
     # -- shows and planned hours, for the scheduler
     def shows(self) -> list:

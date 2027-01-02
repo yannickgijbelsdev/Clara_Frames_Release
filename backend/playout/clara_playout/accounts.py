@@ -22,6 +22,7 @@ COMMANDS = {
     "cart", "save_cart", "save_bank", "preview", "preview_mix", "set_headphones", "save_output", "remove_output", "switch_output", "catch_up",
     "set_processing", "save_preset", "measure", "set_watchdog", "test_watchdog", "set_rules", "devices", "microphones", "search", "update_media", "remove_media", "save_category", "remove_category", "set_category",
     "wave", "history", "week", "hour", "save_show", "remove_show", "save_template", "fill", "save_hour", "give_back", "clear_hour", "push_hour", "load_hour", "record_in_hour",
+    "playlists", "save_playlist", "rename_playlist", "remove_playlist", "played_playlist", "use_playlist",
     "ads", "ad_spots", "save_ad_sounds", "save_ad_time", "remove_ad_time", "save_ad_spot", "remove_ad_spot", "save_ad_block", "save_ad_video",
     "save_news", "save_news_source", "trust_news_server", "save_news_time", "remove_news_time", "refresh_news",
     "set_link", "save_bus", "remove_bus", "save_input", "remove_input", "test_card", "save_edition", "open_edition", "remove_edition", "set_trim", "set_players", "set_warning", "join_sync", "leave_sync", "take_lead", "sync_key",
