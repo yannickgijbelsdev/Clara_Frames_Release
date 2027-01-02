@@ -112,3 +112,20 @@ def remember_browser(response: Response, request: Request):
 
 def same_address(email: str) -> dict:
     return {"$regex": f"^{re.escape(email.strip())}$", "$options": "i"}
+
+AGENT_PREFIX = "nox_"
+
+
+def read_agent(token: str) -> Optional[str]:
+    """An agent of Noxdock that works for a colleague. Noxdock signs a pass of two minutes for every call; returns the address of
+    the account it acts as, or None. The caller still checks that the account is linked and not blocked."""
+    if not enabled() or not (token or "").startswith(AGENT_PREFIX) or len(token) > 1500:
+        return None
+    try:
+        claims = jwt.decode(token[len(AGENT_PREFIX):], config()[1], algorithms=["HS256"], audience="noxdock-agent", issuer="noxdock",
+                            options={"require": ["exp", "iat", "email", "app"]})
+    except jwt.PyJWTError:
+        return None
+    if claims["app"] != "frames" or claims["exp"] - claims["iat"] > 180:
+        return None
+    return str(claims["email"]).strip().lower() or None

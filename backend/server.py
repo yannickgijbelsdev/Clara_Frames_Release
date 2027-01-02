@@ -7184,6 +7184,8 @@ async def startup():
     await everything.noxdock_logins.create_index("expires_at", expireAfterSeconds=0)
     await seed_admin()
 
+import mcp_server  # noqa: E402  the agents of Noxdock
+api_router.include_router(mcp_server.router)
 app.include_router(api_router)
 
 ALLOWED_ORIGINS = [os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")]
