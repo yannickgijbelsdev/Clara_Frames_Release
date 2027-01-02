@@ -262,6 +262,15 @@ def test_the_same_at_two_places(two):
     wait(lambda: started(b, "Second song"), 10)
     assert started(b, "Second song") == started(a, "Second song")
     assert "no longer in the playlist" in b.refuse("play", id="unknown")
+    # The watchdog is off at both, whoever switches it, and only what is about one computer stays there.
+    b.do("set_watchdog", on={"silence": False, "empty": False, "stream": False})
+    on = lambda place: json.loads((place.home / "config.json").read_text())["watchdog"]["on"]  # noqa: E731
+    wait(lambda: not any(on(p)[k] for p in (a, b) for k in ("silence", "empty")))
+    assert on(a)["stream"] and not on(b)["stream"]
+    time.sleep(3)
+    assert not on(b)["empty"] and not b.state["watchdog"]["on"]["empty"]
+    a.do("set_watchdog", on={"silence": True, "empty": True})
+    wait(lambda: on(b)["empty"] and on(b)["silence"])
     a.do("save_ad_time", first=9, last=10, minute=30, days=[0])
     wait(lambda: json.loads((b.home / "config.json").read_text())["ads"]["times"])
     # One stream, from the first.

@@ -20,7 +20,7 @@ DEFAULTS = {
     "buses": [],       # virtual outputs
     "headphones": "",
     "carts": [{"name": "Carts", "slots": [None] * 16}],
-    "watchdog": {"silence": 5, "on": {"silence": True, "player": True, "stream": True, "file": True, "device": False}, "backup": "",
+    "watchdog": {"silence": 5, "on": {"silence": True, "empty": True, "player": True, "stream": True, "file": True, "device": False}, "backup": "",
                  "plays": "", "template": [], "source": "", "only": False, "through": True, "back": True, "first": "playlist"},     # plays: music, template, or empty: a template when there is no emergency music
     # source: an input that is guarded. When it is silent Clara Studio takes over, and gives way when it is `back`. only: the players do nothing else.
     # through: it goes to the outputs. first: playlist, or watchdog: what plays then.
@@ -126,6 +126,9 @@ def load() -> dict:
     saved = read(home() / "config.json", {})
     conf = {**json.loads(json.dumps(DEFAULTS)), **{k: v for k, v in saved.items() if k in DEFAULTS}}
     conf["watchdog"] = {**DEFAULTS["watchdog"], **conf["watchdog"], "on": {**DEFAULTS["watchdog"]["on"], **conf["watchdog"].get("on", {})}}
+    told = saved.get("watchdog", {}).get("on", {})
+    if "silence" in told and "empty" not in told:       # before 1.13.1 "empty" was always on: who switched it off meant both
+        conf["watchdog"]["on"]["empty"] = told["silence"]
     conf["ready"] = bool(conf["ready"] or conf["outputs"])
     if WEB:
         conf["video"], conf["remote"] = False, {"on": False, "key": "", "id": ""}

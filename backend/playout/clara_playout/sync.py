@@ -42,6 +42,7 @@ ANSWER = 8              # seconds that a command to the other location may take
 PIECE = 4 * 2**20       # files are encrypted in pieces
 LARGEST = 5 * 2**30 - 2**20
 CONF = ("mode", "carts", "templates", "schedule", "ads", "news", "rules", "warn")
+DOG_ON = ("silence", "empty")       # when the watchdog starts: the same at every location
 ROW = ("id", "title", "artist", "kind", "category", "year", "seconds", "cue_in", "cue_out", "next", "intro", "gain", "trim", "lufs", "added", "owner", "hash")
 LATER = ("clip", "clip_loop", "asset")       # a location with an older version does not tell these
 # What changes the programme happens at the location that leads. All the rest is about this computer.
@@ -470,7 +471,7 @@ class Sync:
             live = {"items": [{k: v for k, v in i.items() if k != "letter"} for i in engine.items], "follows": engine.follows, "emergency": engine.emergency, "fed": engine.fed,
                     "ads_fed": engine.ads_fed, "count": engine.count, "action": engine._action, "title": engine.title, "fill": getattr(engine, "_fill", {}),
                     "carts": [[v.key, v.media, v.start, v.end, v.offset, v.env, v.loop, v.role] for v in engine.carts_now if v.end > engine.clock.samples()]}
-            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "dog": {k: engine.conf["watchdog"][k] for k in ("plays", "template")}, "news": engine.news.status if engine.news else None, "many": engine.conf["many"]}
+            conf = {"conf": {k: engine.conf[k] for k in CONF}, "silence": engine.conf["watchdog"]["silence"], "dog": {k: engine.conf["watchdog"][k] for k in ("plays", "template")}, "dog_on": {k: engine.conf["watchdog"]["on"][k] for k in DOG_ON}, "news": engine.news.status if engine.news else None, "many": engine.conf["many"]}
             live, conf = json.dumps(live), json.dumps(conf)
         parts = {"live": live, "conf": conf}
         version = engine.library.version
@@ -506,6 +507,7 @@ class Sync:
             with engine.lock:
                 engine.conf.update({k: v for k, v in value["conf"].items() if k in CONF})
                 engine.conf["watchdog"].update(value.get("dog") or {}, silence=value["silence"])
+                engine.conf["watchdog"]["on"].update({k: bool(v) for k, v in (value.get("dog_on") or {}).items() if k in DOG_ON})      # a location with an older version does not tell it
                 if engine.news and value["news"]:
                     engine.news.status = value["news"]
                 config.save(engine.conf)
@@ -529,6 +531,16 @@ class Sync:
             if name in ("add", "record_in_hour"):
                 self._bring(args["media"] if name == "add" else [args["media"]])
             return self._order(name, args)
+        if name == "set_watchdog" and self.following:       # when it starts and what it plays is that of the leader, the rest is about this computer
+            shared = {k: args[k] for k in ("silence", "plays", "template") if args.get(k) is not None}
+            on = args.get("on") or {}
+            if any(k in DOG_ON for k in on):
+                shared["on"] = {k: v for k, v in on.items() if k in DOG_ON}
+            if shared:
+                if self.watch:
+                    raise Problem(ELSEWHERE)
+                self._order(name, shared)
+            args = {**{k: v for k, v in args.items() if k not in ("silence", "plays", "template")}, "on": {k: v for k, v in on.items() if k not in DOG_ON}}
         return getattr(self.engine, name)(**args)
 
     def _bring(self, media: list):
@@ -601,7 +613,7 @@ class Sync:
                 raise Problem("The other computer does not allow this any more")
             if data["cmd"] == "_files":
                 self._others_files([r for r in data["args"]["rows"] if not watches or r["kind"] == "voice"])
-            elif data["cmd"] in LEADER:
+            elif data["cmd"] in LEADER or data["cmd"] == "set_watchdog" and not watches:
                 if watches:
                     only_voice(self.engine, data["cmd"], data["args"])
                 reply["result"] = getattr(self.engine, data["cmd"])(**data["args"])

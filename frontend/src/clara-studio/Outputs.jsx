@@ -166,12 +166,13 @@ function Watchdog() {
   const { watchdog: dog, events, outputs } = state;
   const [editing, setEditing] = useState(false);
   const template = dog.plays === "template";
+  const active = dog.on.silence || dog.on.empty;
   const broken = (o) => o.on && !["running", "standby"].includes(o.state);
-  const wrong = state.guard?.over ? "Clara Studio took over" : state.emergency ? "The watchdog is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : !state.emergency_ready ? "There is no music yet" : "";
+  const wrong = state.guard?.over ? "Clara Studio took over" : state.emergency ? "The watchdog is playing" : outputs.find(broken) ? `${outputs.find(broken).name} is not running` : active && !state.emergency_ready ? "There is no music yet" : "";
   const Shield = wrong ? ShieldAlert : ShieldCheck;
   const rows = [
     ["silence", "No sound for", <Picker key="s" label="Seconds without sound" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => act("set_watchdog", { silence: Number(silence) })} />, template ? "The template starts" : "Emergency music starts"],
-    [null, "Nothing is left to play", `After ${dog.silence} seconds of silence`, template ? "The template starts" : "Emergency music starts"],
+    ["empty", "Nothing is left to play", `After ${dog.silence} seconds of silence`, template ? "The template starts" : "Emergency music starts"],
     ["player", "A player stops by itself", "At once", "The next item starts"],
     [null, "Clara Studio crashes", "At once", "Restarts and goes on at the right place"],
     ["stream", "A stream drops", "At once", "Warns you, and connects again until it works"],
@@ -179,10 +180,11 @@ function Watchdog() {
     ["device", "The sound card disappears", "At once", dog.on.device ? <CardPicker key="b" label="Backup sound card" value={dog.backup} onChange={(backup) => act("set_watchdog", { backup })} /> : "Switches to the backup sound card"]].slice(0, state.web ? -1 : undefined);
   return (
     <div className="scroll">
-      <section className="outb"><div className="out"><Shield size={34} color={wrong ? "#e5453a" : undefined} /><div className="grow"><b className="on1">{wrong || "Everything is running"}</b>
-        <div className="dim">{!state.emergency_ready ? "Import music on the page Database" : state.since ? `Clara Studio runs for ${lasting(time - state.since)}` : ""}</div></div>
-        <Btn disabled={!state.emergency_ready || !!state.emergency} onClick={() => window.confirm("The watchdog starts for real, on every output. Go on?") && act("test_watchdog")}>Test the watchdog</Btn></div>
-        {dog.plays && <div className="out dogs"><div className="grow"><b>What the watchdog plays</b><div className="dim">{template ? "Chosen from the database with your template, until there is something to play again" : "The files under Emergency, until the playlist goes on"}</div></div>
+      <section className="outb"><div className="out"><Shield size={34} color={wrong ? "#e5453a" : undefined} /><div className="grow"><b className="on1">{wrong || (active ? "Everything is running" : "The watchdog is off")}</b>
+        <div className="dim">{!active ? "Nothing starts by itself when it goes silent or when the playlist is empty" : !state.emergency_ready ? "Import music on the page Database" : state.since ? `Clara Studio runs for ${lasting(time - state.since)}` : ""}</div></div>
+        <Btn disabled={!active || !state.emergency_ready || !!state.emergency} onClick={() => window.confirm("The watchdog starts for real, on every output. Go on?") && act("test_watchdog")}>Test the watchdog</Btn>
+        <Switch label="Watchdog" on={active} onChange={(on) => act("set_watchdog", { on: { silence: on, empty: on } })} /></div>
+        {active && dog.plays && <div className="out dogs"><div className="grow"><b>What the watchdog plays</b><div className="dim">{template ? "Chosen from the database with your template, until there is something to play again" : "The files under Emergency, until the playlist goes on"}</div></div>
           {template && <Btn onClick={() => setEditing(true)}>Edit template</Btn>}
           <Choice value={template} options={[[false, "Emergency music"], [true, "Template"]]} onChange={(on) => (on && !dog.template.length ? setEditing(true) : act("set_watchdog", { plays: on ? "template" : "music" }))} /></div>}</section>
       <Guard />

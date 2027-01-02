@@ -9,6 +9,7 @@ import Quality from "./Quality";
 export default function Guard() {
   const { watchdog: dog, routing, guard } = useStudio();
   const [dialog, setDialog] = useState(null); // {input}
+  const off = !dog.on.empty; // the watchdog does not help with an empty playlist
   const source = routing.inputs.find((i) => i.id === dog.source);
   const set = (change) => act("set_watchdog", change);
   const choose = (id) => (id === "new" ? setDialog({}) : set(id ? { source: id } : { source: "", only: false }));
@@ -25,7 +26,7 @@ export default function Guard() {
         <Quality name={source.name} quality={source.quality} />
         {row("Watchguard only players", dog.only ? `The players only play when ${source.name} is silent` : "Now the players can also be used by hand", <Switch label="Watchguard only players" on={dog.only} onChange={(only) => set({ only })} />)}
         {row("Takes over after", `${source.name} has to be silent for so long`, <Picker label="Seconds of silence" value={dog.silence} options={[...new Set([3, 5, 8, 10, 15, 30, dog.silence])].sort((a, b) => a - b).map((s) => [s, `${s} seconds`])} onChange={(silence) => set({ silence: Number(silence) })} />)}
-        {row("Then it plays", dog.first === "playlist" ? "The playlist, from where it should be then. The music of the watchdog when it is empty" : "What the watchdog plays", <Choice value={dog.first} options={[["playlist", "Playlist"], ["watchdog", "Watchdog"]]} onChange={(first) => set({ first })} />)}
+        {row("Then it plays", dog.first === "playlist" || (off && !dog.on.silence) ? `The playlist, from where it should be then. ${off ? "Nothing when it is empty, the watchdog is off for that" : "The music of the watchdog when it is empty"}` : "What the watchdog plays", <Choice value={off && !dog.on.silence ? "playlist" : dog.first} disabled={off && !dog.on.silence} options={[["playlist", "Playlist"], ["watchdog", "Watchdog"]]} onChange={(first) => set({ first })} />)}
         {row("Gives way by itself", dog.back ? `As soon as ${source.name} is heard again for 10 seconds` : "Only when somebody presses Back", <Switch label="Gives way by itself" on={dog.back} onChange={(back) => set({ back })} />)}
         {row("Goes to the outputs", dog.through ? `${source.name} is heard on every output that has the playlist, while the players do not play` : "Clara Studio only listens", <Switch label="Goes to the outputs" on={dog.through} onChange={(through) => set({ through })} />)}</>}
       {dialog && <InputDialog input={dialog.input} stream onClose={() => setDialog(null)} onDone={(id) => !dialog.input && set({ source: id })} />}

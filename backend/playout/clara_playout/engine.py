@@ -62,7 +62,7 @@ class Engine:
         self._idle, self._taking = None, False
         self.events = deque(saved.get("events", []), maxlen=100)
         self.count = saved.get("count", 0)
-        self._warned = False
+        self._warned = self._vain = False
         self._dogs, self._dog_at, self._dog_of = deque(), 0, None    # what the watchdog plays next, from its template
         self.last, self.played = next(iter(library.history(1, kinds=LAST)), None), 0       # what was heard last, and how often something was added to the history
         self.quiet_since = None     # clock, when sound disappeared that should be there
@@ -548,7 +548,7 @@ class Engine:
             self.quiet_since = self.clock.now()
         if not expected:
             self.quiet_since = None
-        if expected and (dog["on"]["silence"] or not playing):      # nothing left to play: that always counts
+        if expected and dog["on"]["silence" if playing else "empty"]:
             # Quiet before this item started does not count.
             since = max(i["started"] for i in playing) if playing else samples(self.quiet_since)
             quiet = min(main.silent, edge - since) / RATE
@@ -597,21 +597,32 @@ class Engine:
             return
         if self.over and dog["back"] and min(source.back(), self.clock.now() - self.over["started"]) >= BACK:
             self._give_way(f"{self.over['name']} is back")
-        elif self._idle is not None and min(source.quiet(), now - self._idle) >= dog["silence"]:
+        elif source.quiet() < 2:
+            self._vain = False
+        elif self._idle is not None and min(source.quiet(), now - self._idle) >= dog["silence"] and self._has_something():
             self._take_over(source, f"{source.spec['name']} was silent for {source.quiet():.0f} seconds")
+
+    def _has_something(self) -> bool:
+        """Can Clara Studio play anything when it takes over? With the watchdog off only the playlist."""
+        dog = self.conf["watchdog"]
+        return bool(dog["on"]["empty"] or dog["on"]["silence"] and dog["first"] == "watchdog" or any(i.get("started") is None for i in self.items)
+                    or dog["only"] and self.scheduler and self.scheduler.about["now"])
 
     def _take_over(self, source, why: str):
         now = self.clock.now()
         self.over = {"since": now - source.quiet(), "started": now, "name": source.spec["name"]}
         self._taking = True
-        self.event("silence", why, "Clara Studio took over")
+        if not self._vain:
+            self.event("silence", why, "Clara Studio took over")
         self._changed()
         threading.Thread(target=self._start_guard, args=(source.quiet(),), name="take over", daemon=True).start()
 
     def _start_guard(self, quiet):
         """The playlist, from where it should be now, or what the watchdog plays."""
         try:
-            if self.conf["watchdog"]["first"] == "playlist":
+            dog = self.conf["watchdog"]
+            by_dog = dog["first"] == "watchdog" and (dog["on"]["silence"] or dog["on"]["empty"])
+            if not by_dog:
                 try:
                     show = self.scheduler.about["now"] if self.scheduler and self.conf["watchdog"]["only"] else None
                     if show:
@@ -623,9 +634,15 @@ class Engine:
                 except Problem as e:
                     log.info("Taking over without the playlist: %s", e)
             with self.lock:
-                if self.over:
+                if self.over and (by_dog or dog["on"]["empty"]):
                     self._start_emergency(None, quiet, empty=True)
                     self._replan()
+                elif self.over:         # the watchdog is off: it is tried again later, without telling it every time
+                    self.over = None
+                    if not self._vain:
+                        self._vain = True
+                        self.event("silence", "The playlist could not play", "Nothing started, the watchdog is off")
+                    self._changed()
         except Exception:  # noqa: BLE001 - it is tried again
             log.exception("Taking over failed")
         finally:
@@ -1021,6 +1038,29 @@ class Engine:
                 return self.stop_item(next(i["id"] for i in reversed(self.items) if i["kind"] == "emergency" or i.get("dog")))
         self.play()
 
+    def _stop_dogs(self):
+        """The watchdog is switched off while it plays: the playlist goes on, or it is quiet."""
+        with self.lock:
+            if not self.emergency:
+                return
+            waiting = next((i for i in self.items if i.get("started") is None and not i.get("dog")), None)
+            goes_on = waiting and self.mode == "auto" and not self.held and planning.hard_time(waiting, self.mode) is None
+        if goes_on:
+            try:
+                return self.back_to_playlist()
+            except Problem as e:
+                log.info("The watchdog stops without the playlist: %s", e)
+        with self.lock:
+            at = self._act()
+            for item in self.items:
+                if item.get("started") is not None and not item.get("cut") and (item["kind"] == "emergency" or item.get("dog")):
+                    item["cut"], item["linked"] = {"at": at, "fade": 0.5}, False
+            self._no_dogs()
+            self.over = self.emergency = None
+            self.follows, self.title = False, ""
+            self._changed()
+            self._replan()
+
     def set_mode(self, mode: str):
         if mode not in planning.MODES:
             raise Problem("Unknown mode")
@@ -1335,6 +1375,7 @@ class Engine:
         """source, only, through, back, first: see config.py. plays: music or template. template: what the watchdog plays, again and again, when nothing is left to play."""
         from .scheduler import clean_slots
         dog = self.conf["watchdog"]
+        before = {n: dog["on"][n] for n in ("silence", "empty")}
         if silence is not None:
             dog["silence"] = min(60, max(2, round(float(silence))))
         for name, value in (on or {}).items():
@@ -1360,11 +1401,21 @@ class Engine:
             dog["first"] = first
         self._hurry.set()
         config.save(self.conf)
+        after = {n: dog["on"][n] for n in before}
+        if after != before:
+            self.quiet_since, self._vain = None, False      # it waits the whole time again
+            if not any(after.values()):
+                self.event("silence", "The watchdog was switched off", "Nothing starts by itself when it goes silent")
+                self._stop_dogs()
+            elif not any(before.values()):
+                self.event("silence", "The watchdog was switched on")
         self.on_change()
 
     def test_watchdog(self):
         """Emergency music for real, as if the sound was gone."""
         with self.lock:
+            if not (self.conf["watchdog"]["on"]["silence"] or self.conf["watchdog"]["on"]["empty"]):
+                raise Problem("The watchdog is off")
             if self.emergency or self.over:
                 raise Problem("The watchdog already plays")
             if self._listens() and not self._taking and not any(i.get("started") is not None for i in self.items):

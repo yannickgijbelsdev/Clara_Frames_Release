@@ -139,6 +139,25 @@ def test_taking_over_when_the_players_are_free(studio, home, radio):  # noqa: F8
 
 
 @pytest.mark.timeout(90)
+def test_guarding_with_the_watchdog_off(studio, home, radio):  # noqa: F811
+    e = studio()
+    ids = files(e, home, [("one", "song", 60), ("help", "emergency", 30)])
+    id = e.save_input(name="Programme", url=radio.url)
+    wait(lambda: e.routing.inputs[id].level > -20, 15)
+    e.set_watchdog(source=id, silence=2, first="watchdog")
+    radio.loud = False
+    wait(lambda: e.over and e.emergency, 15)
+    e.set_watchdog(on={"silence": False, "empty": False})       # also while it plays
+    assert not e.emergency and not e.over
+    wait(lambda: not e.items, 3)
+    time.sleep(6)
+    assert not e.items and not e.emergency and not e.over
+    e.add([ids["one"]])         # the playlist still takes over
+    wait(lambda: e.over and any(x["state"] == "playing" for x in e.state()["items"]), 15)
+    assert e.state()["items"][0]["title"] == "one" and not e.emergency
+
+
+@pytest.mark.timeout(90)
 def test_the_quality_of_our_own_stream(studio, home, radio, monkeypatch):  # noqa: F811
     monkeypatch.setattr("clara_playout.listen.WARN", 3)
     server, e = Fake(), studio()

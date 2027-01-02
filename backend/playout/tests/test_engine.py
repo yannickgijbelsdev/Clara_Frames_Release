@@ -424,3 +424,78 @@ def test_the_volume_only_changes_when_somebody_bends_it(studio, home):
     e.set_bend(two["id"], [[1, 0.5]])
     e.set_bend(two["id"])
     assert item(e, "two")["bend"] == [] and item(e, "one")["bend"] == [[10, 1], [12, 0.5]]
+
+
+@pytest.mark.parametrize("template", [False, True])
+def test_a_watchdog_that_is_off_never_starts(studio, home, template):
+    e = studio()
+    ids = files(e, home, [("one", "song", 2), ("a", "song", 5), ("two", "song", 20), ("bed", "emergency", 3)])
+    e.set_watchdog(silence=2, on={"silence": False, "empty": False}, plays="template" if template else "music", template=[{"kind": "song"}])
+    e.add([ids["one"]])
+    warm(e)
+    e.play()
+    wait(lambda: not e.items, 5)
+    time.sleep(4)       # nothing is left to play
+    assert not e.emergency and not e.items
+    with pytest.raises(Problem, match="off"):
+        e.test_watchdog()
+    e.add([ids["one"], ids["two"]])
+    e.set_start(item(e, "two")["id"], hard=e.clock.now() + 600)
+    warm(e)
+    e.play()
+    wait(lambda: item(e, "one") is None, 5)
+    time.sleep(4)       # a hole before a hard start
+    assert not e.emergency and len(e.items) == 1
+    e.set_start(item(e, "two")["id"], hard=None)
+    warm(e)
+    e.library._sounds[ids["two"]] = np.zeros((20 * RATE, 2), np.int16)
+    e.play()
+    time.sleep(4)       # it plays, but nothing is heard
+    assert not e.emergency and item(e, "two")["state"] == "playing" and len(e.items) == 1
+    # On again: it waits the whole time first.
+    e.stop_item(item(e, "two")["id"])
+    wait(lambda: not e.items)
+    e.set_watchdog(on={"silence": True, "empty": True})
+    assert not e.emergency
+
+
+@pytest.mark.parametrize("template", [False, True])
+def test_switching_the_watchdog_off_while_it_plays(studio, home, template):
+    e = studio()
+    ids = files(e, home, [("one", "song", 1), ("a", "jingle", 3), ("two", "song", 60), ("bed", "emergency", 3)])
+    e.set_watchdog(silence=2, plays="template" if template else "music", template=[{"kind": "jingle"}])
+    e.add([ids["one"]])
+    warm(e)
+    e.play()
+    wait(lambda: e.emergency, 8)
+    e.set_watchdog(on={"silence": False, "empty": False})
+    assert not e.emergency
+    wait(lambda: not e.items, 3)
+    time.sleep(4)
+    assert not e.items and not e.emergency and e.outputs["main"].silent > 3 * RATE
+    # Silence in the middle of the playlist: the playlist goes on.
+    e.set_watchdog(on={"silence": True, "empty": True})
+    e.add([ids["one"]])
+    warm(e)
+    e.play()
+    wait(lambda: e.emergency, 8)
+    e.emergency["empty"] = False
+    e.items[-1]["linked"] = False
+    e.add([ids["two"]])
+    warm(e)
+    e.set_watchdog(on={"silence": False, "empty": False})
+    wait(lambda: item(e, "two")["state"] == "playing" and not e.emergency and len(e.items) == 1, 4)
+    assert "The watchdog was switched off" in [x["what"] for x in e.events]
+
+
+def test_a_watchdog_that_was_off_stays_off(home):
+    from clara_playout import config
+    conf = config.load()
+    assert conf["watchdog"]["on"]["empty"] and conf["watchdog"]["on"]["silence"]
+    conf["watchdog"]["on"].update(silence=False, empty=False)
+    config.save(conf)
+    assert not config.load()["watchdog"]["on"]["empty"]
+    for was in (False, True):       # from before there was a switch for an empty playlist
+        conf["watchdog"]["on"] = {"silence": was, "player": True, "stream": True, "file": True, "device": False}
+        config.save(conf)
+        assert config.load()["watchdog"]["on"] == {"silence": was, "empty": was, "player": True, "stream": True, "file": True, "device": False}
