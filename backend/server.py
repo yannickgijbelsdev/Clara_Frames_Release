@@ -6981,8 +6981,12 @@ function listen(){
   // A live stream that runs dry for a moment goes on where it was, so from then on it is later than the picture.
   // What came in meanwhile is still waiting: play a little faster until it is as late as at the start.
   var began=null, usual=0, steady=0;
+  // A server can keep the line open without sending anything, as when the radio itself starts again. That gives no error, so it would stay silent for good.
+  var at=-1, moved=performance.now();
   var watch=setInterval(function(){
     if(sound!==a){ clearInterval(watch); return; }
+    if(a.currentTime!==at){ at=a.currentTime; moved=performance.now(); }
+    else if(performance.now()-moved>10000){ a.onerror=a.onended=null; a.pause(); a.removeAttribute('src'); a.load(); again(); return; }
     if(isFinite(a.duration) || a.paused || a.readyState<3 || !a.buffered.length){ steady=0; a.playbackRate=1; return; }
     steady+=1; if(steady<5) return;
     var behind=performance.now()/1000-a.currentTime, ahead=a.buffered.end(a.buffered.length-1)-a.currentTime;
