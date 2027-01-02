@@ -826,6 +826,25 @@ async def noxdock_login(token: str, request: Request):
     logger.info("Signed in through Noxdock: %s", user["_id"])
     return response
 
+@api_router.post("/noxdock/tenants")
+async def noxdock_tenants(request: Request):
+    """Signed by Noxdock: the projects here, to link a customer of Noxdock to one. Id, name and the customer's name only."""
+    if not noxdock.enabled():
+        raise HTTPException(status_code=404, detail="Noxdock is not set up")
+    body = await request.body()
+    if len(body) > 10_000 or not noxdock.verify(request, body):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    try:
+        q = str(json.loads(body or b"{}").get("q") or "").strip()[:80]
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="Bad body")
+    names = {c["id"]: c["name"] async for c in everything.customers.find({}, {"_id": 0, "id": 1, "name": 1})}
+    rx = {"$regex": re.escape(q), "$options": "i"}
+    query = {"$or": [{"name": rx}, {"customer_id": {"$in": [i for i, n in names.items() if q.lower() in n.lower()]}}]} if q else {}
+    rows = await everything.workspaces.find(query, {"_id": 0, "id": 1, "name": 1, "customer_id": 1}).sort("name", 1).to_list(300)
+    return {"platform": "frames", "tenants": [{"tenant_id": w["id"], "tenant_name": w.get("name") or w["id"], "detail": names.get(w.get("customer_id"), "")} for w in rows]}
+
+
 @api_router.post("/noxdock/sync")
 async def noxdock_sync(request: Request):
     """Noxdock tells which accounts belong to a colleague (signed). With "lookup" it asks which colleagues without a

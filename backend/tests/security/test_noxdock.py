@@ -140,3 +140,22 @@ def test_without_the_link_nothing_changes(api, monkeypatch):
     assert come_in(api, "boss@koodh.com")[1].status_code == 404
     assert sync(api, {"staff": []}).status_code == 404
     assert api.login("boss@koodh.com", secret).get("/api/users").status_code == 200
+
+
+def test_noxdock_lists_the_projects_to_link_a_customer_to(api):
+    c = api.user("boss@koodh.com", "admin")
+    k = c.post("/api/customers", json={"name": "Bakkerij Smets", "color": "#004cb4", "project": "Etalage"}).json()["customer"]
+    w = c.post("/api/workspaces", json={"name": "Winkel tv", "color": "#004cb4", "customer_id": k["id"]}).json()
+
+    def ask(payload, secret=SECRET):
+        body, ts = json.dumps(payload).encode(), int(time.time())
+        text = f"{ts}\nPOST\n/api/noxdock/tenants\n{hashlib.sha256(body).hexdigest()}".encode()
+        sig = hmac.new(secret.encode(), text, hashlib.sha256).hexdigest()
+        return api.session().post("/api/noxdock/tenants", content=body, headers={"Authorization": f"Noxdock noxdock:{ts}:{sig}"})
+    want = {"tenant_id": w["id"], "tenant_name": "Winkel tv", "detail": "Bakkerij Smets"}
+    assert want in ask({}).json()["tenants"]
+    assert [t["tenant_name"] for t in ask({"q": "smets"}).json()["tenants"]] == ["Etalage", "Winkel tv"]
+    assert ask({"q": "winkel"}).json()["tenants"] == [want]
+    assert ask({"q": "("}).json()["tenants"] == []
+    assert ask({}, secret="wrong").status_code == 401
+    assert api.session().post("/api/noxdock/tenants", json={}).status_code == 401

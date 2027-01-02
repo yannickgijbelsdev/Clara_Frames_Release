@@ -40,7 +40,7 @@ def test_every_endpoint_says_who_may_use_it():
     """A new endpoint without a right would be open to a presenter."""
     own_login = {"clara_session", "change_password", "update_profile", "reset_2fa", "confirm_2fa", "regen_backup_codes", "me", "upload_file"}
     open_to_all = {"setup_verify", "login", "mfa_verify", "logout", "root",
-                   "noxdock_start", "noxdock_login", "noxdock_sync",  # the last two: signed by Noxdock
+                   "noxdock_start", "noxdock_login", "noxdock_tenants", "noxdock_sync",  # the last two: signed by Noxdock
                    "clara_browser_line",    # looks itself, before it answers: test_clara_browser.py
                    "clara_assets"}          # the same: test_clara_overlays.py
     for route in every_route():
