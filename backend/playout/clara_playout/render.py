@@ -57,6 +57,7 @@ class Head:
         self.plan = None
         self.hurry = False          # somebody wants the full lead at once, in the middle of an item
         self.next = None            # the first sample of the programme that was not made yet
+        self.made = None            # until which moment of the clock there is sound, so without the lead
         self.split = False          # each player apart, see render
         self._tail = None           # (plan, lead, samples done, samples in total): the sound that disappears
 
@@ -93,7 +94,7 @@ class Head:
                 self._leave(CATCH_UP)
                 self.lead = target
         self.hurry = False
-        self.next = wall + self.lead
+        self.next, self.made = wall + self.lead, wall
         return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
 
     def _change(self, wall, count, plan):

@@ -188,9 +188,12 @@ class Engine:
         return running[0] if running else None
 
     def _edge(self) -> int:
-        """The first sample of the programme that the main output did not make yet."""
-        head = self.main and self.main.head
-        return head.next if head and head.next else self.clock.samples() + samples(0.25)
+        """The first sample of the programme that the main output did not make yet. Without a sound card that is a stream:
+        its lead does not count here, else a player starts that much later after a press on Play."""
+        main = self.main
+        head = main and main.head
+        at = head and (head.next if main.spec["kind"] == "soundcard" else head.made)
+        return at or self.clock.samples() + samples(0.25)
 
     def device_for(self, output) -> str:
         return self.conf["watchdog"]["backup"] if output.on_backup else output.spec.get("device", "")

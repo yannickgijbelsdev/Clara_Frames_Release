@@ -131,3 +131,30 @@ def test_a_jam_does_not_make_listeners_later():
     sender.close()
     ages = [sent - made for made, sent in got[1:]]
     assert 0.9 + OLD < max(ages) < 1.1 + OLD and ages[-1] < 0.2
+
+
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("card", [True, False])
+def test_a_player_starts_at_once_whatever_the_delay_is(studio, home, card):  # noqa: F811
+    """Also without a sound card, when a stream is all there is. Only the picture waits for the stream, never the player."""
+    server = Fake()
+    e = studio()
+    songs = files(e, home, [("a", "song", 60), ("b", "song", 60)])
+    id = e.save_output(name="Web", kind="icecast", url=f"http://127.0.0.1:{server.port}/live", password="secret", bitrate=128, lead=6)
+    if not card:
+        for o in [o["id"] for o in e.conf["outputs"] if o["id"] != id]:
+            e.remove_output(o)
+    e.add([songs["a"], songs["b"], songs["a"]])
+    warm(e)
+    wait(lambda: e.outputs[id].state == "running")
+    wait(lambda: abs(e.outputs[id].head.lead / RATE - 6) < 0.1)
+    for press in range(3):
+        if press == 2:      # the button "Now"
+            e.catch_up(id)
+            wait(lambda: abs(e.outputs[id].head.lead / RATE - 6) < 0.1)
+        at = e.clock.now()
+        e.play()
+        assert max(i["started"] for i in e.items if i.get("started") is not None) / RATE - at < 0.6
+        wait(lambda: e.outputs[id].head.lead < RATE)        # listeners hear all of it from its first second
+    assert e.assets.late == 6 * RATE
+    server.door.close()
